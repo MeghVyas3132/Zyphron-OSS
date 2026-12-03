@@ -1,0 +1,210 @@
+// Package notify emails release decisions and incidents to the owner. Every
+// event is in the activity feed (the events table); only state changes email.
+package notify
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+)
+
+// KindEmailFailed is the feed event recorded when an email could not be sent.
+const KindEmailFailed = "notify.email_failed"
+
+// DefaultKinds are the events that email (spec §7.11); "x.*" matches a prefix.
+var DefaultKinds = []string{release.KindPromoted, release.KindRolledBack, release.KindFailed, "incident.*"}
+
+// Message is one email.
+type Message struct {
+	From    string
+	To      []string
+	Subject string
+	Text    string
+}
+
+// Mailer sends email.
+type Mailer interface {
+	Send(ctx context.Context, m Message) error
+}
+
+// Feed records events in the activity feed.
+type Feed interface {
+	RecordEvents(ctx context.Context, evs []release.Event) ([]release.Event, error)
+}
+
+// Notifier emails the events that change a release's or an incident's state,
+// retrying with backoff; a delivery that never succeeds is recorded in the feed.
+type Notifier struct {
+	Mailer   Mailer
+	From     string
+	To       []string
+	Kinds    []string                                                                    // nil: DefaultKinds
+	Feed     Feed                                                                        // optional
+	Timeline func(ctx context.Context, service, release string) ([]release.Event, error) // optional
+	Backoff  []time.Duration                                                             // waits between attempts (default 10s, 1m, 5m, 30m)
+	Log      *slog.Logger
+
+	queue chan release.Event
+	once  sync.Once
+}
+
+func (n *Notifier) init() {
+	n.once.Do(func() {
+		n.queue = make(chan release.Event, 1000)
+		if n.Log == nil {
+			n.Log = slog.New(slog.DiscardHandler)
+		}
+	})
+}
+
+// Emails reports whether events of kind send an email.
+func (n *Notifier) Emails(kind string) bool {
+	kinds := n.Kinds
+	if kinds == nil {
+		kinds = DefaultKinds
+	}
+	for _, k := range kinds {
+		if k == kind || strings.HasSuffix(k, ".*") && strings.HasPrefix(kind, strings.TrimSuffix(k, "*")) {
+			return true
+		}
+	}
+	return false
+}
+
+// Notify queues the events that email; it never blocks. Call it only with
+// events stored for the first time, so a retried delivery does not email twice.
+func (n *Notifier) Notify(evs []release.Event) {
+	if n == nil || n.Mailer == nil || len(n.To) == 0 {
+		return
+	}
+	n.init()
+	for _, e := range evs {
+		if !n.Emails(e.Kind) {
+			continue
+		}
+		select {
+		case n.queue <- e:
+		default:
+			n.Log.Error("email queue full; event only in the feed", "event", e.ID)
+		}
+	}
+}
+
+// Run delivers queued emails until ctx ends. Start it before Notify is called.
+func (n *Notifier) Run(ctx context.Context) {
+	if n == nil {
+		return
+	}
+	n.init()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case e := <-n.queue:
+			n.deliver(ctx, e)
+		}
+	}
+}
+
+func (n *Notifier) deliver(ctx context.Context, e release.Event) {
+	var timeline []release.Event
+	if n.Timeline != nil && e.Release != "" {
+		var err error
+		if timeline, err = n.Timeline(ctx, e.Service, e.Release); err != nil {
+			n.Log.Warn("timeline for email", "event", e.ID, "err", err)
+		}
+	}
+	m := Render(e, timeline)
+	m.From, m.To = n.From, n.To
+	backoff := n.Backoff
+	if backoff == nil {
+		backoff = []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 30 * time.Minute}
+	}
+	var err error
+	for attempt := 0; ; attempt++ {
+		sendCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		err = n.Mailer.Send(sendCtx, m)
+		cancel()
+		if err == nil {
+			return
+		}
+		if attempt >= len(backoff) || ctx.Err() != nil {
+			break
+		}
+		n.Log.Warn("email not sent; retrying", "event", e.ID, "attempt", attempt+1, "err", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(backoff[attempt]):
+		}
+	}
+	n.Log.Error("email not sent", "event", e.ID, "err", err)
+	if n.Feed != nil {
+		f := release.Event{ID: e.ID + "-email-failed", Service: e.Service, Release: e.Release, Kind: KindEmailFailed,
+			Message: fmt.Sprintf("email about %s was not sent: %v", e.Kind, err), At: time.Now()}
+		if _, ferr := n.Feed.RecordEvents(context.WithoutCancel(ctx), []release.Event{f}); ferr != nil {
+			n.Log.Error("record email failure", "err", ferr)
+		}
+	}
+}
+
+// Render writes the email for e: the subject names the service and the
+// decision, the body gives the reason, the numbers and the release's timeline.
+func Render(e release.Event, timeline []release.Event) Message {
+	what := map[string]string{
+		release.KindPromoted:        "release %s promoted",
+		release.KindRolledBack:      "release %s rolled back",
+		release.KindFailed:          "release %s failed",
+		release.KindStableUnhealthy: "incident: stable has no healthy replica during release %s",
+	}[e.Kind]
+	var headline string
+	if what != "" {
+		headline = fmt.Sprintf(what, e.Release)
+	} else {
+		headline = strings.ReplaceAll(e.Kind, "_", " ")
+		if e.Release != "" {
+			headline += " (" + e.Release + ")"
+		}
+	}
+	subject := "[Zyphron] " + e.Service + ": " + headline
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: %s\n\n", e.Service, headline)
+	if e.Message != "" {
+		fmt.Fprintf(&b, "%s\n\n", e.Message)
+	}
+	if len(e.Numbers) > 0 {
+		b.WriteString("Numbers\n")
+		for _, k := range slices.Sorted(maps.Keys(e.Numbers)) {
+			fmt.Fprintf(&b, "  %-24s %s\n", k, number(k, e.Numbers[k]))
+		}
+		b.WriteString("\n")
+	}
+	if len(timeline) > 0 {
+		b.WriteString("Timeline (UTC)\n")
+		for _, t := range timeline {
+			fmt.Fprintf(&b, "  %s  %-26s %s\n", t.At.UTC().Format("15:04:05"), t.Kind, t.Message)
+		}
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "At %s UTC.\n", e.At.UTC().Format("2006-01-02 15:04:05"))
+	return Message{Subject: subject, Text: b.String()}
+}
+
+func number(key string, v float64) string {
+	switch {
+	case strings.HasSuffix(key, "_rate"):
+		return fmt.Sprintf("%.2f%%", v*100)
+	case strings.HasSuffix(key, "_ms"):
+		return fmt.Sprintf("%.0f ms", v)
+	case key == "weight":
+		return fmt.Sprintf("%.0f%%", v)
+	default:
+		return fmt.Sprintf("%g", v)
+	}
+}

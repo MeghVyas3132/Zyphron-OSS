@@ -41,18 +41,20 @@ func (f *fakeStore) PutPlan(_ context.Context, p plan.Plan) (int64, error) {
 	f.plans = append(f.plans, p)
 	return p.Revision, nil
 }
-func (f *fakeStore) RecordEvents(_ context.Context, evs []release.Event) error {
+func (f *fakeStore) RecordEvents(_ context.Context, evs []release.Event) ([]release.Event, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.events == nil {
 		f.events = map[string]release.Event{}
 	}
+	var fresh []release.Event
 	for _, e := range evs {
 		if _, ok := f.events[e.ID]; !ok {
 			f.events[e.ID] = e
+			fresh = append(fresh, e)
 		}
 	}
-	return nil
+	return fresh, nil
 }
 func (f *fakeStore) LatestRevision(context.Context) (int64, error) {
 	f.mu.Lock()
@@ -228,5 +230,32 @@ func TestAgentEventsAreIdempotent(t *testing.T) {
 	}
 	if rec := do(t, h, "POST", "/v1/agent/events", "agent-t", `[{"id":""}]`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("event without id: %d", rec.Code)
+	}
+}
+
+type notified struct {
+	mu  sync.Mutex
+	ids []string
+}
+
+func (n *notified) Notify(evs []release.Event) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, e := range evs {
+		n.ids = append(n.ids, e.ID)
+	}
+}
+
+func TestAgentEventsNotifyOnce(t *testing.T) {
+	n := &notified{}
+	h := NewWith(Config{Store: newFake(), Notifier: n})
+	body := `[{"id":"demo-web-r2-6","service":"demo-web","release":"r2","kind":"release.rolled_back","message":"m","at":"2026-12-04T10:00:00Z"}]`
+	for range 3 { // the agent retries a delivery whose reply it lost
+		if rec := do(t, h, "POST", "/v1/agent/events", "agent-t", body); rec.Code != http.StatusNoContent {
+			t.Fatalf("post: %d", rec.Code)
+		}
+	}
+	if len(n.ids) != 1 {
+		t.Fatalf("notified %v, want the event once", n.ids)
 	}
 }

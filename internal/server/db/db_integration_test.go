@@ -200,9 +200,17 @@ func TestDB(t *testing.T) {
 				Numbers: map[string]float64{"weight": 5}, At: time.Now()},
 		}
 		for i := 0; i < 2; i++ {
-			if err := d.RecordEvents(ctx, evs); err != nil {
+			fresh, err := d.RecordEvents(ctx, evs)
+			if err != nil {
 				t.Fatal(err)
 			}
+			if want := map[int]int{0: 2, 1: 0}[i]; len(fresh) != want {
+				t.Fatalf("delivery %d: %d new events, want %d", i, len(fresh), want)
+			}
+		}
+		tl, err := d.ReleaseTimeline(ctx, "demo-web", "r2")
+		if err != nil || len(tl) != 2 || tl[0].Kind != release.KindStarted || tl[1].Numbers["weight"] != 5 {
+			t.Fatalf("timeline = %+v, %v", tl, err)
 		}
 		var n int
 		if err := d.pool.QueryRow(ctx, "select count(*) from events where service = 'demo-web'").Scan(&n); err != nil || n != 2 {

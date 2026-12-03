@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 )
 
@@ -32,7 +33,13 @@ type Config struct {
 	Model         Model // nil: no project API (plans only)
 	Base          compile.Base
 	AllocatableMB int // memory the server may hand out to app containers; 0 disables admission
+	Notifier      Notifier
 	Log           *slog.Logger
+}
+
+// Notifier is told about agent events stored for the first time.
+type Notifier interface {
+	Notify(evs []release.Event)
 }
 
 // publisher recompiles the plan whenever the model changes. One change at a

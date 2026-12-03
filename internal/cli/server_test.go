@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 )
 
 func TestDBURLWithPasswordFile(t *testing.T) {
@@ -51,5 +53,35 @@ func TestAllocatableFromMeminfo(t *testing.T) {
 	}
 	if got := allocatableFrom("garbage", 2048); got != 0 {
 		t.Fatalf("unparsable meminfo should disable admission, got %d", got)
+	}
+}
+
+func TestNotifierFromMailSettings(t *testing.T) {
+	if n, err := notifierFrom(mailSettings{}); err != nil || n != nil {
+		t.Fatalf("no mail settings: %v, %v (want no notifier)", n, err)
+	}
+	n, err := notifierFrom(mailSettings{smtpURL: "smtp://127.0.0.1:1025", from: "ops@zyphron.test", to: "a@x.test, b@x.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := n.Mailer.(*notify.SMTP); !ok || len(n.To) != 2 || n.To[1] != "b@x.test" || n.Kinds != nil {
+		t.Fatalf("smtp notifier: %+v", n)
+	}
+	n, err = notifierFrom(mailSettings{resendKeyFile: "/etc/zyphron/secrets/resend.key", from: "ops@zyphron.test", to: "a@x.test",
+		events: "release.rolled_back,incident.*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := n.Mailer.(*notify.Resend); !ok || r.KeyFile != "/etc/zyphron/secrets/resend.key" || len(n.Kinds) != 2 {
+		t.Fatalf("resend notifier: %+v", n)
+	}
+	for _, bad := range []mailSettings{
+		{smtpURL: "smtp://h", resendKeyFile: "k", from: "f@x", to: "t@x"}, // both
+		{smtpURL: "smtp://h", to: "t@x"},                                  // no from
+		{smtpURL: "smtp://h", from: "f@x"},                                // no to
+	} {
+		if _, err := notifierFrom(bad); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
 	}
 }

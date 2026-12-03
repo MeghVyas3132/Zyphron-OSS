@@ -25,7 +25,7 @@ type Store interface {
 	PutPlan(ctx context.Context, p plan.Plan) (int64, error)
 	WaitForPlanAfter(ctx context.Context, rev int64) (plan.Plan, bool, error)
 	LatestRevision(ctx context.Context) (int64, error)
-	RecordEvents(ctx context.Context, evs []release.Event) error
+	RecordEvents(ctx context.Context, evs []release.Event) ([]release.Event, error)
 	AdvanceRevisions(ctx context.Context, past int64) error
 	RecordAgentStatus(ctx context.Context, s plan.Status) error
 	Audit(ctx context.Context, actor, action string, detail any) error
@@ -42,7 +42,7 @@ func NewWith(cfg Config) http.Handler {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	s := &server{store: cfg.Store, log: log, model: cfg.Model, allocMB: cfg.AllocatableMB,
+	s := &server{store: cfg.Store, log: log, model: cfg.Model, allocMB: cfg.AllocatableMB, notifier: cfg.Notifier,
 		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base}}
 	mux := http.NewServeMux()
 	if s.model != nil {
@@ -65,11 +65,12 @@ func NewWith(cfg Config) http.Handler {
 }
 
 type server struct {
-	store   Store
-	log     *slog.Logger
-	model   Model
-	allocMB int
-	pub     *publisher
+	store    Store
+	log      *slog.Logger
+	model    Model
+	allocMB  int
+	notifier Notifier
+	pub      *publisher
 }
 
 func (s *server) auth(kind string, next http.HandlerFunc) http.Handler {
@@ -154,10 +155,14 @@ func (s *server) postEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.store.RecordEvents(r.Context(), evs); err != nil {
+	fresh, err := s.store.RecordEvents(r.Context(), evs)
+	if err != nil {
 		s.log.Error("record events", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
+	}
+	if s.notifier != nil {
+		s.notifier.Notify(fresh) // only events seen for the first time: a retry emails nothing
 	}
 	// A finished release changes stable and candidate: recompile the plan.
 	if s.model != nil && slices.ContainsFunc(evs, func(e release.Event) bool {

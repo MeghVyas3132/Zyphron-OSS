@@ -16,14 +16,17 @@ var outcomes = map[string]string{
 	release.KindFailed:     StatusFailed,
 }
 
-// RecordEvents stores agent events (ids already stored are ignored) and moves
-// releases that the events finish to their outcome.
-func (d *DB) RecordEvents(ctx context.Context, evs []release.Event) error {
-	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if err := insertEvents(ctx, tx, evs); err != nil {
+// RecordEvents stores agent events (ids already stored are ignored), moves
+// releases that the events finish to their outcome, and returns the events that
+// were new.
+func (d *DB) RecordEvents(ctx context.Context, evs []release.Event) ([]release.Event, error) {
+	var fresh []release.Event
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		var err error
+		if fresh, err = insertEvents(ctx, tx, evs); err != nil {
 			return err
 		}
-		for _, e := range evs {
+		for _, e := range fresh {
 			status, ok := outcomes[e.Kind]
 			if !ok || e.Release == "" {
 				continue
@@ -38,22 +41,51 @@ func (d *DB) RecordEvents(ctx context.Context, evs []release.Event) error {
 		}
 		return nil
 	})
+	return fresh, err
 }
 
-func insertEvents(ctx context.Context, tx pgx.Tx, evs []release.Event) error {
-	batch := &pgx.Batch{}
+func insertEvents(ctx context.Context, tx pgx.Tx, evs []release.Event) ([]release.Event, error) {
+	var fresh []release.Event
 	for _, e := range evs {
 		var nums []byte
 		if len(e.Numbers) > 0 {
 			b, err := json.Marshal(e.Numbers)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			nums = b
 		}
-		batch.Queue(`insert into events (id, service, release, kind, message, numbers, at)
+		tag, err := tx.Exec(ctx, `insert into events (id, service, release, kind, message, numbers, at)
 			values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing`,
 			e.ID, e.Service, e.Release, e.Kind, e.Message, nums, e.At)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() == 1 {
+			fresh = append(fresh, e)
+		}
 	}
-	return tx.SendBatch(ctx, batch).Close()
+	return fresh, nil
+}
+
+// ReleaseTimeline returns a release's events in order.
+func (d *DB) ReleaseTimeline(ctx context.Context, service, rel string) ([]release.Event, error) {
+	rows, err := d.pool.Query(ctx, `select id, service, release, kind, message, numbers, at from events
+		where service = $1 and release = $2 order by at, seq limit 500`, service, rel)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (release.Event, error) {
+		var e release.Event
+		var nums []byte
+		if err := r.Scan(&e.ID, &e.Service, &e.Release, &e.Kind, &e.Message, &nums, &e.At); err != nil {
+			return e, err
+		}
+		if nums != nil {
+			if err := json.Unmarshal(nums, &e.Numbers); err != nil {
+				return e, err
+			}
+		}
+		return e, nil
+	})
 }

@@ -70,7 +70,7 @@ func TestProjectsCRUDAndEventsIdempotent(t *testing.T) {
 	promoted := release.Event{ID: "demo-web-" + r1 + "-9", Service: "demo-web", Release: r1, Kind: release.KindPromoted,
 		Message: "first deploy", At: time.Now()}
 	for range 2 {
-		if err := d.RecordEvents(ctx, []release.Event{promoted}); err != nil {
+		if _, err := d.RecordEvents(ctx, []release.Event{promoted}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -87,11 +87,11 @@ func TestProjectsCRUDAndEventsIdempotent(t *testing.T) {
 		t.Fatalf("r2 status = %q", st)
 	}
 	// A late event about the superseded release changes nothing.
-	_ = d.RecordEvents(ctx, []release.Event{{ID: "demo-web-" + r2 + "-5", Service: "demo-web", Release: r2, Kind: release.KindPromoted, Message: "late", At: time.Now()}})
+	_, _ = d.RecordEvents(ctx, []release.Event{{ID: "demo-web-" + r2 + "-5", Service: "demo-web", Release: r2, Kind: release.KindPromoted, Message: "late", At: time.Now()}})
 	if st, _ := d.ReleaseStatus(ctx, r2); st != StatusSuperseded {
 		t.Fatalf("late event revived r2: %q", st)
 	}
-	_ = d.RecordEvents(ctx, []release.Event{{ID: "demo-web-" + r3 + "-4", Service: "demo-web", Release: r3, Kind: release.KindRolledBack,
+	_, _ = d.RecordEvents(ctx, []release.Event{{ID: "demo-web-" + r3 + "-4", Service: "demo-web", Release: r3, Kind: release.KindRolledBack,
 		Message: "5xx 4.0% > 1.0%", Numbers: map[string]float64{"candidate_error_rate": 0.04}, At: time.Now()}})
 	if got := service(t, d, "demo", "web"); got.Stable.ID != r1 || got.Candidate != nil {
 		t.Fatalf("after rollback: stable %+v candidate %+v", got.Stable, got.Candidate)

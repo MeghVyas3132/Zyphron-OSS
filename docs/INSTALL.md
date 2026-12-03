@@ -53,6 +53,28 @@ sh install.sh --dry-run     # see every step first
    sudo systemctl enable --now zyphron-server
    ```
 
+## Email about releases
+
+Every release decision is in the activity feed (`zyphron events --follow`).
+To also get an email when a release is promoted, rolled back or fails, or an
+incident opens, give the server a mailer and addresses (in the server's
+environment file or as flags):
+
+```sh
+# either a mail server
+ZYPHRON_SMTP_URL=smtps://user:password@smtp.example.com:465
+# or Resend, with the API key in a file only the server can read
+ZYPHRON_RESEND_KEY_FILE=/etc/zyphron/secrets/resend.key
+
+ZYPHRON_MAIL_FROM="Zyphron <ops@example.com>"
+ZYPHRON_MAIL_TO=you@example.com
+# optional: which events email (default: promoted, rolled back, failed, incidents)
+ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
+```
+
+Resend only sends from a domain you have verified with them (DNS records).
+An email that cannot be sent after several tries is recorded in the feed.
+
 ## Backups
 
 Create `/etc/zyphron/backup.yaml` (any restic repository: a local path, S3,

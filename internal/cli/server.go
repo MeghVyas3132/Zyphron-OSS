@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
@@ -62,6 +63,7 @@ func writeSecret(path, secret string) error {
 func newServerCmd() *cobra.Command {
 	var rawDB, dbPasswordFile, listen, domain, network string
 	var allocMB, defaultMemMB int
+	var mail mailSettings
 	open := func(ctx context.Context) (*db.DB, error) {
 		u, err := dbURL(rawDB, dbPasswordFile)
 		if err != nil {
@@ -85,9 +87,19 @@ func newServerCmd() *cobra.Command {
 			if err := d.Migrate(ctx); err != nil {
 				return err
 			}
+			notifier, err := notifierFrom(mail)
+			if err != nil {
+				return err
+			}
+			if notifier != nil {
+				notifier.Feed, notifier.Timeline, notifier.Log = d, d.ReleaseTimeline, log
+				go notifier.Run(ctx)
+			} else {
+				log.Info("no mail settings: release events go to the activity feed only")
+			}
 			srv := &http.Server{Addr: listen, Handler: api.NewWith(api.Config{Store: d, Model: d, Log: log,
 				Base:          compile.Base{Domain: domain, Network: network, DefaultMemoryMB: defaultMemMB},
-				AllocatableMB: allocatable(allocMB)}), ReadHeaderTimeout: 10 * time.Second}
+				AllocatableMB: allocatable(allocMB), Notifier: notifier}), ReadHeaderTimeout: 10 * time.Second}
 			errc := make(chan error, 1)
 			go func() { errc <- srv.ListenAndServe() }()
 			log.Info("zyphron server listening", "addr", listen)
@@ -114,6 +126,11 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&domain, "domain", envOr("ZYPHRON_DOMAIN", "localhost"), "base domain: projects answer at <project>.<domain> (or ZYPHRON_DOMAIN)")
 	cmd.Flags().StringVar(&network, "network", "zyphron", "Docker network app containers join (the one Caddy is on)")
 	cmd.Flags().IntVar(&defaultMemMB, "default-memory-mb", 256, "memory limit for services that set none")
+	cmd.Flags().StringVar(&mail.smtpURL, "smtp-url", os.Getenv("ZYPHRON_SMTP_URL"), "send email through smtp://user:pass@host:port or smtps://... (or ZYPHRON_SMTP_URL)")
+	cmd.Flags().StringVar(&mail.resendKeyFile, "resend-key-file", os.Getenv("ZYPHRON_RESEND_KEY_FILE"), "send email through Resend with the API key in this file (or ZYPHRON_RESEND_KEY_FILE)")
+	cmd.Flags().StringVar(&mail.from, "mail-from", os.Getenv("ZYPHRON_MAIL_FROM"), "sender address (or ZYPHRON_MAIL_FROM)")
+	cmd.Flags().StringVar(&mail.to, "mail-to", os.Getenv("ZYPHRON_MAIL_TO"), "comma-separated recipients (or ZYPHRON_MAIL_TO)")
+	cmd.Flags().StringVar(&mail.events, "mail-events", os.Getenv("ZYPHRON_MAIL_EVENTS"), "comma-separated event kinds that email; x.* matches a prefix (default: promoted, rolled back, failed, incidents)")
 	cmd.Flags().IntVar(&allocMB, "allocatable-mb", -1, "memory limits the server may hand out in all; -1: host memory minus 2 GiB, 0: no admission check")
 
 	var agentTokenFile string
@@ -180,4 +197,37 @@ func allocatableFrom(meminfo string, reserveMB int) int {
 		}
 	}
 	return 0
+}
+
+type mailSettings struct {
+	smtpURL, resendKeyFile, from, to, events string
+}
+
+// notifierFrom builds the email notifier; no mailer configured means none.
+func notifierFrom(m mailSettings) (*notify.Notifier, error) {
+	var mailer notify.Mailer
+	switch {
+	case m.smtpURL != "" && m.resendKeyFile != "":
+		return nil, errors.New("set either --smtp-url or --resend-key-file, not both")
+	case m.smtpURL != "":
+		mailer = &notify.SMTP{URL: m.smtpURL}
+	case m.resendKeyFile != "":
+		mailer = &notify.Resend{KeyFile: m.resendKeyFile}
+	default:
+		return nil, nil
+	}
+	split := func(s string) []string {
+		var out []string
+		for _, x := range strings.Split(s, ",") {
+			if x = strings.TrimSpace(x); x != "" {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	n := &notify.Notifier{Mailer: mailer, From: m.from, To: split(m.to), Kinds: split(m.events)}
+	if n.From == "" || len(n.To) == 0 {
+		return nil, errors.New("email needs --mail-from and --mail-to")
+	}
+	return n, nil
 }
