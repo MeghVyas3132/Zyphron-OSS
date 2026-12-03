@@ -1,34 +1,20 @@
 package agent
 
 import (
-	"fmt"
-
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
 
-// LabelRelease marks a version container of a plan service. Such containers
-// belong to the release machine; the plan reconciler never touches them.
-const LabelRelease = "art.zyphron.release"
+// LabelRelease marks a version container of a plan service (owned by the
+// release machine).
+const LabelRelease = release.LabelRelease
 
-// versionContainers returns the replicas of one version, named
-// <project>-<service>-<release>-<n>. Each is reachable only by its own name, so
-// two versions never share a DNS name and Caddy can weight them separately.
 func versionContainers(s plan.Service, v plan.Version) []plan.Container {
-	out := make([]plan.Container, 0, s.ReplicaCount())
-	for n := 1; n <= s.ReplicaCount(); n++ {
-		c := v.Container
-		c.Service = s.ID()
-		c.Name = fmt.Sprintf("%s-%s-%d", s.ID(), v.ReleaseID, n)
-		c.Aliases = []string{c.Name}
-		c.System = false
-		out = append(out, c)
-	}
-	return out
+	return release.VersionContainers(s, v)
 }
 
-// versionLabels are the labels of every container of version v.
 func versionLabels(s plan.Service, v plan.Version) map[string]string {
-	return map[string]string{LabelManaged: "true", LabelService: s.ID(), LabelRelease: v.ReleaseID}
+	return release.VersionLabels(s, v)
 }
 
 // expandUpstreams replaces each upstream that names a plan service with one

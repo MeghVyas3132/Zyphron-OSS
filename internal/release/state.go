@@ -1,0 +1,114 @@
+package release
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// Phases of a release.
+const (
+	PhaseStarting   = "starting"    // candidate containers start and pass readiness
+	PhaseReady      = "ready"       // ready; the release command runs here
+	PhaseReleasing  = "releasing"   // traffic shifts step by step
+	PhaseWatching   = "watching"    // at 100 %, post-release watch
+	PhasePromoted   = "promoted"    // done
+	PhaseRolledBack = "rolled-back" // analysis breach: back on stable
+	PhaseAborted    = "aborted"     // the owner aborted: back on stable
+	PhaseFailed     = "failed"      // never ready, or the release command failed
+	PhasePaused     = "paused"
+)
+
+func terminal(phase string) bool {
+	return phase == PhasePromoted || phase == PhaseRolledBack || phase == PhaseAborted || phase == PhaseFailed
+}
+
+// Release command states.
+const (
+	cmdRunning = "running"
+	cmdDone    = "done"
+)
+
+// State is everything the machine needs to resume a service's release after an
+// agent restart. One file per service.
+type State struct {
+	Service     string         `json:"service"`
+	Stable      string         `json:"stable,omitempty"`    // release id serving before this release
+	Previous    string         `json:"previous,omitempty"`  // the stable before the last promotion, kept for rollback
+	WarmUntil   time.Time      `json:"warm_until,omitzero"` // Previous keeps running until then (blue-green hold)
+	Release     string         `json:"release,omitempty"`   // candidate release id
+	Phase       string         `json:"phase,omitempty"`     // see Phase*
+	PausedOf    string         `json:"paused_of,omitempty"` // phase to resume
+	Step        int            `json:"step"`                // canary step index
+	Rolled      int            `json:"rolled"`              // rolling: candidate replicas taking traffic
+	RollStop    bool           `json:"roll_stop,omitempty"` // rolling: stop stable replica Rolled next tick
+	Recreated   bool           `json:"recreated,omitempty"` // recreate: old version stopped
+	Weights     map[string]int `json:"weights,omitempty"`
+	ReadyPasses int            `json:"ready_passes,omitempty"`
+	Cmd         string         `json:"cmd,omitempty"` // release command: "", running, done
+	Started     time.Time      `json:"started,omitzero"`
+	PhaseSince  time.Time      `json:"phase_since,omitzero"`
+	StepSince   time.Time      `json:"step_since,omitzero"`
+	StableDown  bool           `json:"stable_down,omitempty"`
+	Pending     string         `json:"pending_rollback,omitempty"` // breach seen while stable was down
+	Seq         int            `json:"seq"`
+	ActionRev   int64          `json:"action_revision,omitempty"`
+}
+
+func statePath(dir, service string) string { return filepath.Join(dir, service+".json") }
+
+func loadState(dir, service string) (*State, error) {
+	b, err := os.ReadFile(statePath(dir, service))
+	if errors.Is(err, fs.ErrNotExist) {
+		return &State{Service: service}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var st State
+	if err := json.Unmarshal(b, &st); err != nil {
+		return nil, fmt.Errorf("release state %s: %w", service, err)
+	}
+	return &st, nil
+}
+
+// saveState writes atomically: temp file, fsync, rename, fsync the directory.
+func saveState(dir string, st *State) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, st.Service+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if _, err := f.Write(b); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, statePath(dir, st.Service)); err != nil {
+		return err
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
+}

@@ -1,0 +1,793 @@
+package release
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/metrics"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
+)
+
+// Event kinds.
+const (
+	KindStarted         = "release.started"
+	KindStep            = "release.step"
+	KindPromoted        = "release.promoted"
+	KindRolledBack      = "release.rolled_back"
+	KindFailed          = "release.failed"
+	KindPaused          = "release.paused"
+	KindResumed         = "release.resumed"
+	KindLowTraffic      = "release.low_traffic"
+	KindStableUnhealthy = "incident.stable_unhealthy"
+)
+
+// Event is one decision of a release, with the numbers behind it. ID is unique
+// and stable (release id + sequence), so delivery can be retried.
+type Event struct {
+	ID      string             `json:"id"`
+	Service string             `json:"service"`
+	Release string             `json:"release"`
+	Kind    string             `json:"kind"`
+	Message string             `json:"message"`
+	Numbers map[string]float64 `json:"numbers,omitempty"`
+	At      time.Time          `json:"at"`
+}
+
+// StatsSource gives per-upstream request stats (metrics.Window satisfies it).
+type StatsSource interface {
+	Stats(upstreams []string, since time.Time) metrics.Stats
+}
+
+// JobRunner runs the release command (runtime.Docker satisfies it).
+type JobRunner interface {
+	RunJob(ctx context.Context, j runtime.Job, stdin io.Reader, stdout, stderr io.Writer) (int, error)
+}
+
+// Machine runs the releases of plan services. Step is called on every tick for
+// each service and never waits: each call moves a release forward at most as far
+// as the clock, health and metrics allow. State survives agent restarts.
+type Machine struct {
+	RT          runtime.Runtime
+	Jobs        JobRunner // optional; required for services with a release command
+	Metrics     StatsSource
+	Now         func() time.Time
+	StateDir    string
+	StopTimeout time.Duration // grace period for stopping a version (default 30s)
+
+	mu     sync.Mutex
+	states map[string]*State
+	jobs   map[string]chan jobResult // service/release -> finished release command
+}
+
+type jobResult struct {
+	code int
+	err  error
+}
+
+// pass is the context of one Step call.
+type pass struct {
+	m      *Machine
+	ctx    context.Context
+	s      plan.Service
+	st     *State
+	pol    plan.ReleasePolicy
+	now    time.Time
+	events []Event
+	have   map[string]runtime.Observed // version container name -> observed
+}
+
+// Step advances the release of s and returns the route weights (release id ->
+// weight) and the events it produced.
+func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []Event, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.states == nil {
+		m.states, m.jobs = map[string]*State{}, map[string]chan jobResult{}
+	}
+	st, ok := m.states[s.ID()]
+	if !ok {
+		var err error
+		if st, err = loadState(m.StateDir, s.ID()); err != nil {
+			return nil, nil, err
+		}
+		m.states[s.ID()] = st
+	}
+	before := cloneState(st)
+	p := &pass{m: m, ctx: ctx, s: s, st: st, now: m.Now(), pol: plan.DefaultReleasePolicy()}
+	if s.Release != nil {
+		p.pol = *s.Release
+	}
+	if err := p.observe(); err != nil {
+		return nil, nil, err
+	}
+	var err error
+	if s.Candidate == nil {
+		err = p.steady()
+	} else {
+		err = p.release()
+	}
+	if !reflect.DeepEqual(before, *st) {
+		if serr := saveState(m.StateDir, st); serr != nil {
+			err = errors.Join(err, serr)
+		}
+	}
+	return maps.Clone(st.Weights), p.events, err
+}
+
+func cloneState(st *State) State {
+	c := *st
+	c.Weights = maps.Clone(st.Weights)
+	return c
+}
+
+func (p *pass) observe() error {
+	obs, err := p.m.RT.List(p.ctx)
+	if err != nil {
+		return err
+	}
+	p.have = map[string]runtime.Observed{}
+	for _, o := range obs {
+		if o.Labels[runtime.LabelService] == p.s.ID() && o.Labels[LabelRelease] != "" {
+			p.have[o.Name] = o
+		}
+	}
+	return nil
+}
+
+func (p *pass) emit(kind, msg string, numbers map[string]float64) {
+	p.st.Seq++
+	rel := p.st.Release
+	if rel == "" {
+		rel = p.st.Stable
+	}
+	p.events = append(p.events, Event{ID: fmt.Sprintf("%s-%s-%d", p.s.ID(), rel, p.st.Seq), Service: p.s.ID(),
+		Release: rel, Kind: kind, Message: msg, Numbers: numbers, At: p.now})
+}
+
+func (p *pass) stopTimeout() time.Duration {
+	if p.m.StopTimeout > 0 {
+		return p.m.StopTimeout
+	}
+	return 30 * time.Second
+}
+
+// ---- containers ----
+
+// ensure makes the first n replicas of v exist and run.
+func (p *pass) ensure(v plan.Version, n int) error { return p.ensureRange(v, 1, n) }
+
+// ensureRange makes replicas from..to (1-based, inclusive) of v exist and run.
+func (p *pass) ensureRange(v plan.Version, from, to int) error {
+	var errs []error
+	for i, c := range VersionContainers(p.s, v) {
+		if i+1 < from || i+1 > to {
+			continue
+		}
+		if o, ok := p.have[c.Name]; ok {
+			if !o.Running {
+				if err := p.m.RT.Start(p.ctx, o.ID); err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				o.Running = true
+				p.have[c.Name] = o
+			}
+			continue
+		}
+		if have, err := p.m.RT.HasImage(p.ctx, c.Image); err != nil || !have {
+			if err := p.m.RT.Pull(p.ctx, c.Image); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		for _, n := range c.Networks {
+			if err := p.m.RT.EnsureNetwork(p.ctx, n); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		id, err := p.m.RT.Create(p.ctx, c, VersionLabels(p.s, v))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := p.m.RT.Start(p.ctx, id); err != nil {
+			errs = append(errs, err)
+		}
+		p.have[c.Name] = runtime.Observed{ID: id, Name: c.Name, Image: c.Image, Labels: VersionLabels(p.s, v), Running: err == nil}
+	}
+	return errors.Join(errs...)
+}
+
+// healthy reports whether the first n replicas of release all run and pass their checks.
+func (p *pass) healthy(release string, n int) bool {
+	for i := 1; i <= n; i++ {
+		o, ok := p.have[fmt.Sprintf("%s-%s-%d", p.s.ID(), release, i)]
+		if !ok || !o.Running {
+			return false
+		}
+		if ok, err := p.m.RT.Healthy(p.ctx, o.ID); err != nil || !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// anyHealthy reports whether at least one of replicas from..to of release serves.
+func (p *pass) anyHealthy(release string, from, to int) bool {
+	for i := from; i <= to; i++ {
+		o, ok := p.have[fmt.Sprintf("%s-%s-%d", p.s.ID(), release, i)]
+		if ok && o.Running {
+			if ok, err := p.m.RT.Healthy(p.ctx, o.ID); err == nil && ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// stop stops the running replicas of release (they are kept for rollback);
+// only replica n when n > 0.
+func (p *pass) stop(release string, n int) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(p.ctx), p.stopTimeout()+30*time.Second)
+	defer cancel()
+	var errs []error
+	for name, o := range p.have {
+		if o.Labels[LabelRelease] != release || !o.Running {
+			continue
+		}
+		if n > 0 && name != fmt.Sprintf("%s-%s-%d", p.s.ID(), release, n) {
+			continue
+		}
+		if err := p.m.RT.Stop(cleanup, o.ID, p.stopTimeout()); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		o.Running = false
+		p.have[name] = o
+	}
+	return errors.Join(errs...)
+}
+
+// prune removes the containers of releases not in keep.
+func (p *pass) prune(keep ...string) error {
+	var errs []error
+	for name, o := range p.have {
+		rel := o.Labels[LabelRelease]
+		if rel == "" || containsStr(keep, rel) {
+			continue
+		}
+		if o.Running {
+			if err := p.m.RT.Stop(p.ctx, o.ID, p.stopTimeout()); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		if err := p.m.RT.Remove(p.ctx, o.ID); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		delete(p.have, name)
+	}
+	return errors.Join(errs...)
+}
+
+func containsStr(list []string, s string) bool {
+	for _, x := range list {
+		if x != "" && x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- steady state (no release in progress) ----
+
+func (p *pass) steady() error {
+	st := p.st
+	if st.Release != "" {
+		if !terminal(st.Phase) {
+			// The server dropped a release in progress: back to stable.
+			_ = p.stop(st.Release, 0)
+		}
+		st.Release, st.Phase, st.PausedOf, st.Pending, st.StableDown = "", "", "", "", false
+	}
+	if p.s.Stable == nil {
+		st.Weights = map[string]int{}
+		return nil
+	}
+	stable := p.s.Stable.ReleaseID
+	if st.Stable != stable {
+		if st.Stable != "" {
+			st.Previous = st.Stable
+		}
+		st.Stable = stable
+	}
+	var errs []error
+	if err := p.ensure(*p.s.Stable, p.s.ReplicaCount()); err != nil {
+		errs = append(errs, err)
+	}
+	if st.Previous != "" && !p.now.Before(st.WarmUntil) {
+		if err := p.stop(st.Previous, 0); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := p.prune(stable, st.Previous); err != nil {
+		errs = append(errs, err)
+	}
+	st.Weights = map[string]int{stable: 100}
+	return errors.Join(errs...)
+}
+
+// ---- a release in progress ----
+
+func (p *pass) release() error {
+	st, cand := p.st, p.s.Candidate.ReleaseID
+	if st.Release != cand {
+		p.begin()
+	}
+	if p.s.ActionRevision > st.ActionRev && p.s.Action != "" {
+		st.ActionRev = p.s.ActionRevision
+		if err := p.action(p.s.Action); err != nil {
+			return err
+		}
+	}
+	var errs []error
+	for range 6 { // phases may advance several times in one tick (ready -> shift)
+		phase := st.Phase
+		var err error
+		switch phase {
+		case PhaseStarting:
+			err = p.starting()
+		case PhaseReady:
+			err = p.ready()
+		case PhaseReleasing:
+			err = p.releasing()
+		case PhaseWatching:
+			err = p.watching()
+		case PhasePaused:
+			err = p.keepBoth()
+		default: // terminal
+			err = p.settled()
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if st.Phase == phase {
+			break
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (p *pass) begin() {
+	st := p.st
+	stable := ""
+	if p.s.Stable != nil {
+		stable = p.s.Stable.ReleaseID
+	}
+	if st.Stable != "" && st.Stable != stable {
+		st.Previous = st.Stable
+	}
+	*st = State{Service: st.Service, Stable: stable, Previous: st.Previous, WarmUntil: st.WarmUntil, Seq: st.Seq,
+		ActionRev: st.ActionRev, Release: p.s.Candidate.ReleaseID, Phase: PhaseStarting, Started: p.now, PhaseSince: p.now}
+	if stable != "" {
+		st.Weights = map[string]int{stable: 100}
+	} else {
+		st.Weights = map[string]int{}
+	}
+	_ = p.prune(stable, st.Release, st.Previous)
+	p.emit(KindStarted, fmt.Sprintf("releasing %s (%s) over %s", st.Release, p.s.Candidate.Container.Image,
+		orNone(stable)), nil)
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "nothing (first deploy)"
+	}
+	return s
+}
+
+func (p *pass) setPhase(phase string) {
+	p.st.Phase, p.st.PhaseSince = phase, p.now
+}
+
+// candidateReplicas is how many candidate replicas should run now.
+func (p *pass) candidateReplicas() int {
+	if p.s.EffectiveStrategy() == plan.StrategyRolling && p.st.Stable != "" && !terminal(p.st.Phase) && p.st.Phase != PhaseWatching {
+		return min(p.st.Rolled+1, p.s.ReplicaCount())
+	}
+	return p.s.ReplicaCount()
+}
+
+func (p *pass) starting() error {
+	st := p.st
+	if p.s.EffectiveStrategy() == plan.StrategyRecreate && st.Stable != "" && !st.Recreated {
+		if err := p.stop(st.Stable, 0); err != nil {
+			return err
+		}
+		st.Recreated = true
+		st.Weights = map[string]int{}
+	}
+	n := p.candidateReplicas()
+	err := p.ensure(*p.s.Candidate, n)
+	if p.healthy(st.Release, n) {
+		st.ReadyPasses++
+	} else {
+		st.ReadyPasses = 0
+	}
+	if st.ReadyPasses >= max(p.pol.ReadyPasses, 1) {
+		p.setPhase(PhaseReady)
+		return err
+	}
+	if p.now.Sub(st.PhaseSince) > p.pol.ReadyTimeout.D() {
+		return errors.Join(err, p.fail(fmt.Sprintf("candidate %s never became ready within %s", st.Release, p.pol.ReadyTimeout.D())))
+	}
+	return err
+}
+
+func (p *pass) ready() error {
+	st := p.st
+	if len(p.s.Candidate.ReleaseCommand) > 0 && st.Cmd != cmdDone {
+		key := p.s.ID() + "/" + st.Release
+		switch st.Cmd {
+		case "":
+			if p.m.Jobs == nil {
+				return p.fail("the release command cannot run: no job runner")
+			}
+			ch := make(chan jobResult, 1)
+			p.m.jobs[key] = ch
+			c := p.s.Candidate.Container
+			job := runtime.Job{Image: c.Image, Cmd: p.s.Candidate.ReleaseCommand, Env: c.Env}
+			if len(c.Networks) > 0 {
+				job.Network = c.Networks[0]
+			}
+			ctx := context.WithoutCancel(p.ctx)
+			go func() {
+				code, err := p.m.Jobs.RunJob(ctx, job, nil, io.Discard, io.Discard)
+				ch <- jobResult{code, err}
+			}()
+			st.Cmd = cmdRunning
+			return nil
+		case cmdRunning:
+			ch, ok := p.m.jobs[key]
+			if !ok {
+				return p.fail("the agent restarted while the release command ran; its outcome is unknown, so the release stops here")
+			}
+			select {
+			case r := <-ch:
+				delete(p.m.jobs, key)
+				if r.err != nil {
+					return p.fail(fmt.Sprintf("release command: %v", r.err))
+				}
+				if r.code != 0 {
+					return p.fail(fmt.Sprintf("release command %q exited with %d", strings.Join(p.s.Candidate.ReleaseCommand, " "), r.code))
+				}
+				st.Cmd = cmdDone
+			default:
+				return nil
+			}
+		}
+	}
+	return p.shift()
+}
+
+// shift moves the first traffic to the candidate.
+func (p *pass) shift() error {
+	st, cand := p.st, p.st.Release
+	switch {
+	case st.Stable == "" || p.s.EffectiveStrategy() == plan.StrategyRecreate:
+		st.Weights = map[string]int{cand: 100}
+		p.setPhase(PhasePromoted)
+		st.Previous, st.WarmUntil = st.Stable, p.now
+		msg := "first deploy: promoted on readiness alone"
+		if st.Stable != "" {
+			msg = "recreated: promoted on readiness alone"
+		}
+		p.emit(KindPromoted, msg, nil)
+		return nil
+	case p.s.EffectiveStrategy() == plan.StrategyBlueGreen:
+		st.Weights = map[string]int{cand: 100}
+		st.WarmUntil = p.now.Add(p.pol.BlueGreenHold.D())
+		p.setPhase(PhaseWatching)
+		st.StepSince = p.now
+		p.emit(KindStep, fmt.Sprintf("blue-green: 100%% to %s; %s kept warm until %s", cand, st.Stable,
+			st.WarmUntil.UTC().Format(time.RFC3339)), map[string]float64{"weight": 100})
+		return nil
+	case p.s.EffectiveStrategy() == plan.StrategyRolling:
+		st.Rolled = 1
+		st.RollStop = true
+		p.rollingWeights()
+		p.setPhase(PhaseReleasing)
+		st.StepSince = p.now
+		p.emit(KindStep, fmt.Sprintf("rolling: replica 1 of %d on %s", p.s.ReplicaCount(), cand),
+			map[string]float64{"replicas": 1})
+		return nil
+	default: // canary
+		st.Step = 0
+		p.canaryWeights()
+		p.setPhase(PhaseReleasing)
+		st.StepSince = p.now
+		w := p.pol.CanarySteps[0]
+		p.emit(KindStep, fmt.Sprintf("canary: %d%% to %s", w, cand), map[string]float64{"weight": float64(w)})
+		return nil
+	}
+}
+
+func (p *pass) canaryWeights() {
+	w := p.pol.CanarySteps[p.st.Step]
+	p.st.Weights = map[string]int{p.st.Release: w}
+	if w < 100 {
+		p.st.Weights[p.st.Stable] = 100 - w
+	}
+}
+
+func (p *pass) rollingWeights() {
+	n, k := p.s.ReplicaCount(), p.st.Rolled
+	p.st.Weights = map[string]int{p.st.Release: k}
+	if n-k > 0 {
+		p.st.Weights[p.st.Stable] = n - k
+	}
+}
+
+// keepBoth keeps the containers of both versions as they are (paused).
+func (p *pass) keepBoth() error {
+	var errs []error
+	if p.st.Stable != "" && p.s.Stable != nil && p.st.Weights[p.st.Stable] > 0 {
+		from, to := p.stableRange()
+		errs = append(errs, p.ensureRange(*p.s.Stable, from, to))
+	}
+	errs = append(errs, p.ensure(*p.s.Candidate, p.candidateReplicas()))
+	return errors.Join(errs...)
+}
+
+func (p *pass) stats(since time.Time) (stable, cand metrics.Stats) {
+	if p.st.Stable != "" {
+		stable = p.m.Metrics.Stats(Upstreams(p.s, p.st.Stable), since)
+	}
+	return stable, p.m.Metrics.Stats(Upstreams(p.s, p.st.Release), since)
+}
+
+func numbers(stable, cand metrics.Stats, extra map[string]float64) map[string]float64 {
+	n := map[string]float64{
+		"candidate_requests": float64(cand.Requests), "candidate_error_rate": cand.ErrorRate,
+		"candidate_p95_ms": float64(cand.P95.Milliseconds()),
+		"stable_requests":  float64(stable.Requests), "stable_error_rate": stable.ErrorRate,
+		"stable_p95_ms": float64(stable.P95.Milliseconds()),
+	}
+	maps.Copy(n, extra)
+	return n
+}
+
+func (p *pass) releasing() error {
+	st := p.st
+	// Stable must be able to take traffic back before the release goes on.
+	from, to := p.stableRange()
+	if st.Stable != "" && p.s.Stable != nil && from <= to && !p.anyHealthy(st.Stable, from, to) {
+		if !st.StableDown {
+			st.StableDown = true
+			p.emit(KindStableUnhealthy, fmt.Sprintf("stable %s has no healthy replica; the release is held and traffic stays on what serves", st.Stable), nil)
+		}
+		_ = p.ensureRange(*p.s.Stable, from, to)
+		_, cand := p.stats(st.StepSince)
+		if v := Judge(p.pol, metrics.Stats{}, cand, p.now.Sub(st.StepSince)); v.Decision == Breach && st.Pending == "" {
+			st.Pending = v.Reason
+		}
+		return nil
+	}
+	if st.StableDown {
+		st.StableDown = false
+		if st.Pending != "" {
+			return p.rollback(PhaseRolledBack, "rolled back once stable recovered: "+st.Pending, nil)
+		}
+		st.StepSince = p.now // the outage window says nothing about the candidate
+	}
+
+	stable, cand := p.stats(st.StepSince)
+	waited := p.now.Sub(st.StepSince)
+	v := Judge(p.pol, stable, cand, waited)
+	if v.Decision == Breach {
+		return p.rollback(PhaseRolledBack, v.Reason, numbers(stable, cand, map[string]float64{"weight": float64(st.Weights[st.Release])}))
+	}
+	if p.s.EffectiveStrategy() == plan.StrategyRolling {
+		return p.rolling()
+	}
+	if waited < p.pol.StepHold.D() {
+		return nil
+	}
+	switch {
+	case v.Decision == PromoteOnHealth:
+		p.emit(KindLowTraffic, v.Reason, numbers(stable, cand, nil))
+	case v.Decision == Continue && (cand.Requests >= p.pol.MinRequests || waited >= p.pol.LowTrafficWait.D()):
+	default:
+		return nil
+	}
+	st.Step++
+	st.StepSince = p.now
+	p.canaryWeights()
+	w := st.Weights[st.Release]
+	if w >= 100 {
+		p.setPhase(PhaseWatching)
+		p.emit(KindStep, fmt.Sprintf("canary: 100%% to %s; watching for %s", st.Release, p.pol.Watch.D()),
+			numbers(stable, cand, map[string]float64{"weight": 100}))
+		return nil
+	}
+	p.emit(KindStep, fmt.Sprintf("canary: %d%% to %s (%s)", w, st.Release, v.Reason),
+		numbers(stable, cand, map[string]float64{"weight": float64(w)}))
+	return nil
+}
+
+// stableRange is which stable replicas should still run (1-based, inclusive):
+// rolling has already stopped replicas 1..Rolled (except one pending a stop).
+func (p *pass) stableRange() (from, to int) {
+	if p.s.EffectiveStrategy() == plan.StrategyRolling {
+		from = p.st.Rolled + 1
+		if p.st.RollStop {
+			from = p.st.Rolled
+		}
+		return max(from, 1), p.s.ReplicaCount()
+	}
+	return 1, p.s.ReplicaCount()
+}
+
+// rolling replaces stable replicas one at a time: start candidate k+1, wait until
+// it is ready, give it its share, then stop stable replica k+1 on the next tick
+// (after the proxy has the new weights).
+func (p *pass) rolling() error {
+	st, n := p.st, p.s.ReplicaCount()
+	if st.RollStop {
+		st.RollStop = false
+		return p.stop(st.Stable, st.Rolled)
+	}
+	if st.Rolled >= n {
+		st.Weights = map[string]int{st.Release: 100}
+		p.setPhase(PhaseWatching)
+		st.StepSince = p.now
+		p.emit(KindStep, fmt.Sprintf("rolling: all %d replicas on %s; watching for %s", n, st.Release, p.pol.Watch.D()),
+			map[string]float64{"replicas": float64(n)})
+		return nil
+	}
+	next := st.Rolled + 1
+	err := p.ensure(*p.s.Candidate, next)
+	if !p.healthy(st.Release, next) {
+		st.ReadyPasses = 0
+		if p.now.Sub(st.StepSince) > p.pol.ReadyTimeout.D() {
+			return errors.Join(err, p.rollback(PhaseFailed, fmt.Sprintf("replica %d of %s never became ready within %s", next, st.Release, p.pol.ReadyTimeout.D()), nil))
+		}
+		return err
+	}
+	st.ReadyPasses++
+	if st.ReadyPasses < max(p.pol.ReadyPasses, 1) {
+		return err
+	}
+	st.ReadyPasses = 0
+	st.Rolled = next
+	st.RollStop = true
+	st.StepSince = p.now
+	p.rollingWeights()
+	p.emit(KindStep, fmt.Sprintf("rolling: replica %d of %d on %s", next, n, st.Release), map[string]float64{"replicas": float64(next)})
+	return err
+}
+
+func (p *pass) watching() error {
+	st := p.st
+	// Stable's baseline is its traffic since the release started; the candidate's
+	// is the watch window.
+	var stable metrics.Stats
+	if st.Stable != "" {
+		stable = p.m.Metrics.Stats(Upstreams(p.s, st.Stable), st.Started)
+	}
+	cand := p.m.Metrics.Stats(Upstreams(p.s, st.Release), st.PhaseSince)
+	if v := Judge(p.pol, stable, cand, p.now.Sub(st.PhaseSince)); v.Decision == Breach {
+		return p.rollback(PhaseRolledBack, "post-release watch: "+v.Reason, numbers(stable, cand, map[string]float64{"weight": 100}))
+	}
+	if p.now.Sub(st.PhaseSince) < p.pol.Watch.D() {
+		return p.keepWatching()
+	}
+	return p.promote(fmt.Sprintf("watched %s at 100%%: candidate 5xx %.1f%%, p95 %s over %d requests",
+		p.pol.Watch.D(), cand.ErrorRate*100, cand.P95.Round(time.Millisecond), cand.Requests), numbers(stable, cand, nil))
+}
+
+// keepWatching keeps the candidate fully up and stable warm for a rollback.
+func (p *pass) keepWatching() error {
+	errs := []error{p.ensure(*p.s.Candidate, p.s.ReplicaCount())}
+	if p.s.Stable != nil && p.s.EffectiveStrategy() != plan.StrategyRolling {
+		errs = append(errs, p.ensure(*p.s.Stable, p.s.ReplicaCount()))
+	}
+	return errors.Join(errs...)
+}
+
+func (p *pass) promote(msg string, nums map[string]float64) error {
+	st := p.st
+	st.Weights = map[string]int{st.Release: 100}
+	if p.s.EffectiveStrategy() != plan.StrategyBlueGreen || st.WarmUntil.Before(p.now) {
+		st.WarmUntil = p.now
+	}
+	st.Previous = st.Stable
+	p.setPhase(PhasePromoted)
+	p.emit(KindPromoted, msg, nums)
+	return p.settled()
+}
+
+// rollback puts all traffic back on stable and stops the candidate (kept).
+func (p *pass) rollback(phase, reason string, nums map[string]float64) error {
+	st := p.st
+	var errs []error
+	if st.Stable != "" && p.s.Stable != nil {
+		errs = append(errs, p.ensure(*p.s.Stable, p.s.ReplicaCount()))
+		st.Weights = map[string]int{st.Stable: 100}
+	} else {
+		st.Weights = map[string]int{}
+	}
+	p.setPhase(phase)
+	kind := KindRolledBack
+	if phase == PhaseFailed {
+		kind = KindFailed
+	}
+	p.emit(kind, reason, nums)
+	errs = append(errs, p.stop(st.Release, 0))
+	return errors.Join(errs...)
+}
+
+func (p *pass) fail(reason string) error { return p.rollback(PhaseFailed, reason, nil) }
+
+// settled keeps a finished release's outcome in place until the server sends the
+// next plan.
+func (p *pass) settled() error {
+	st := p.st
+	switch st.Phase {
+	case PhasePromoted:
+		errs := []error{p.ensure(*p.s.Candidate, p.s.ReplicaCount())}
+		if st.Stable != "" && !p.now.Before(st.WarmUntil) {
+			errs = append(errs, p.stop(st.Stable, 0))
+		}
+		st.Weights = map[string]int{st.Release: 100}
+		return errors.Join(errs...)
+	default: // rolled back, aborted or failed: stable serves
+		if st.Stable != "" && p.s.Stable != nil {
+			return p.ensure(*p.s.Stable, p.s.ReplicaCount())
+		}
+		return nil
+	}
+}
+
+// action applies a manual control once.
+func (p *pass) action(a string) error {
+	st := p.st
+	if terminal(st.Phase) {
+		return nil
+	}
+	switch a {
+	case plan.ActionPause:
+		if st.Phase != PhasePaused {
+			st.PausedOf = st.Phase
+			p.setPhase(PhasePaused)
+			p.emit(KindPaused, "paused by the owner", nil)
+		}
+	case plan.ActionResume:
+		if st.Phase == PhasePaused {
+			p.setPhase(st.PausedOf)
+			st.PausedOf = ""
+			st.StepSince = p.now // the hold starts again
+			p.emit(KindResumed, "resumed by the owner", nil)
+		}
+	case plan.ActionPromote:
+		if st.Phase == PhaseStarting || st.Phase == PhaseReady {
+			return nil // nothing is proven ready yet
+		}
+		if err := p.ensure(*p.s.Candidate, p.s.ReplicaCount()); err != nil {
+			return err
+		}
+		return p.promote("promoted manually by the owner", nil)
+	case plan.ActionAbort:
+		return p.rollback(PhaseAborted, "aborted by the owner", nil)
+	}
+	return nil
+}

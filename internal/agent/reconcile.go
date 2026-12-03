@@ -11,14 +11,12 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
 
-// Labels the agent puts on every container it owns. Containers without
-// LabelManaged=true are never stopped, removed or recreated.
+// Labels the agent puts on every container it owns (see runtime/labels.go).
 const (
-	LabelManaged = "art.zyphron.managed"
-	// LabelSystem marks bootstrap components from system.yaml.
-	LabelSystem  = "art.zyphron.system"
-	LabelService = "art.zyphron.service"
-	LabelSpec    = "art.zyphron.spec"
+	LabelManaged = runtime.LabelManaged
+	LabelSystem  = runtime.LabelSystem
+	LabelService = runtime.LabelService
+	LabelSpec    = runtime.LabelSpec
 )
 
 // Result summarises one reconcile pass, by service name.

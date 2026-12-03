@@ -76,6 +76,7 @@ type ReleasePolicy struct {
 	BlueGreenHold   Duration `json:"blue_green_hold"`
 	Watch           Duration `json:"watch"`
 	LowTrafficWait  Duration `json:"low_traffic_wait"`
+	ReadyTimeout    Duration `json:"ready_timeout"` // how long a candidate may take to pass readiness
 	MinRequests     int      `json:"min_requests"`
 	MinSamples      int      `json:"min_samples"`
 	ReadyPasses     int      `json:"ready_passes"`
@@ -94,6 +95,7 @@ func DefaultReleasePolicy() ReleasePolicy {
 		BlueGreenHold:   Duration(15 * time.Minute),
 		Watch:           Duration(10 * time.Minute),
 		LowTrafficWait:  Duration(10 * time.Minute),
+		ReadyTimeout:    Duration(5 * time.Minute),
 		MinRequests:     100,
 		MinSamples:      50,
 		ReadyPasses:     3,

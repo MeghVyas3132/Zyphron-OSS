@@ -18,6 +18,7 @@ func TestDefaultReleasePolicyMatchesSpec(t *testing.T) {
 		"BlueGreenHold":  {p.BlueGreenHold.D(), 15 * time.Minute},
 		"Watch":          {p.Watch.D(), 10 * time.Minute},
 		"LowTrafficWait": {p.LowTrafficWait.D(), 10 * time.Minute},
+		"ReadyTimeout":   {p.ReadyTimeout.D(), 5 * time.Minute},
 	} {
 		if got.got != got.want {
 			t.Errorf("%s = %s, want %s", name, got.got, got.want)

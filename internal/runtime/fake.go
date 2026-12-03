@@ -96,6 +96,9 @@ func (f *Fake) Pull(_ context.Context, image string) error {
 // CrashAfter makes containers of image pass n health checks, then exit.
 func (f *Fake) CrashAfter(image string, n int) { f.mu.Lock(); f.crashAfter[image] = n; f.mu.Unlock() }
 
+// Recover undoes Unhealthy for image.
+func (f *Fake) Recover(image string) { f.mu.Lock(); delete(f.unhealthy, image); f.mu.Unlock() }
+
 // AddImage marks image as present locally.
 func (f *Fake) AddImage(image string) { f.mu.Lock(); f.images[image] = true; f.mu.Unlock() }
 
