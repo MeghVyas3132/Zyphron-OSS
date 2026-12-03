@@ -6,8 +6,10 @@ package plan
 type Plan struct {
 	Revision   int64       `json:"revision"`
 	Containers []Container `json:"containers"`
-	Routes     []Route     `json:"routes"`
-	Networks   []string    `json:"networks,omitempty"`
+	// Services are released by the agent itself (versions, strategies, analysis).
+	Services []Service `json:"services,omitempty"`
+	Routes   []Route   `json:"routes"`
+	Networks []string  `json:"networks,omitempty"`
 }
 
 // Container is one container the agent keeps running.

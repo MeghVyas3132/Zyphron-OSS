@@ -34,6 +34,22 @@ func (p Plan) Validate() error {
 		}
 		services[c.Service] = true
 	}
+	routed := map[string]bool{}
+	for _, r := range p.Routes {
+		for _, u := range r.Upstreams {
+			routed[u.Service] = true
+		}
+	}
+	for _, s := range p.Services {
+		id := s.ID()
+		if services[id] {
+			return fmt.Errorf("duplicate service %q", id)
+		}
+		if err := validateService(s, routed[id]); err != nil {
+			return err
+		}
+		services[id] = true
+	}
 	for i, r := range p.Routes {
 		if len(r.Hosts) == 0 {
 			return fmt.Errorf("route %d: at least one host is required", i)
