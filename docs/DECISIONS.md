@@ -42,7 +42,7 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
 - **Why:** predictable, explainable, testable.
 
 ## D6. Own domain: `zyphron.art` (2026-12-04)
-- **Decided:** projects default to `<project>.zyphron.art`; the dashboard is at
+- **Decided:** on the reference install, projects default to `<project>.zyphron.art`; the dashboard is at
   `zyphron.art`; Zyphron's self-deployed project answers at `zyphron.zyphron.art`.
 - **Why:** one wildcard DNS record and one wildcard certificate cover every
   project and preview; the owner's other domains are untouched and mapped per project.
@@ -50,7 +50,7 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   (`pr-42-app.zyphron.art`) so that Cloudflare's free certificate still covers
   them when the proxy is on.
 
-## D7. Cloudflare for DNS only; proxy off by default (2026-12-04)
+## D7. DNS providers for DNS only; Cloudflare proxy off by default (2026-12-04)
 - **Why:** with the proxy off, Zyphron sees real client IPs and true latency
   (which the canary analysis needs), and there are no proxy limits on request
   time or upload size. A per-project switch turns the proxy on where DDoS
@@ -76,3 +76,31 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   restarts of single-instance stateful services are scheduled and announced, not
   hidden. Uptime is measured and published per service.
 - **Why:** one server cannot promise 100%; the second node is the path beyond this.
+
+## D12. Open source, installable by anyone (2026-12-04)
+- **Decided:** Zyphron supports Linux amd64 and arm64, any base domain, the common
+  DNS providers (wildcard certificates via their APIs, per-host certificates
+  without one), any S3-compatible, SFTP or local backup target, a `lite` profile
+  for 2 GB servers, a one-command installer, signed releases and a licence. Each
+  install has one owner.
+- **Why:** it is an open-source project, not only the maintainer's platform.
+- **Cost:** every component and test runs on both architectures; the installer
+  and first-run wizard become v1 work.
+
+## D13. Existing stateful containers are adopted, never restarted (2026-12-04)
+- **Decided:** containers Zyphron did not create and must not interrupt (for
+  example a production Postgres) become an "adopted" resource. Zyphron monitors,
+  backs up, routes to them and changes networks and limits live, but never
+  stops, restarts or recreates them on its own.
+- **Considered:** one announced restart of a few seconds to bring them fully under
+  Zyphron. Rejected by the maintainer: no downtime for the paying app.
+- **Why it's a feature:** "import a running server without restarting anything"
+  is something Coolify and Dokploy don't offer.
+
+## D14. Phase 1 staging behind the existing edge (2026-12-04)
+- **Decided:** with no second server available, Zyphron's own hostnames are
+  served on the reference server through one added site file in the existing
+  Caddy (graceful reload, other sites untouched, removable), until the edge
+  handover in Phase 2. Zyphron runs under strict CPU and memory caps.
+- **Considered:** handing over the edge at the end of Phase 0 (riskier, earlier);
+  a separate staging server (not available).

@@ -2,8 +2,9 @@
 
 **Your own cloud, on your own server, with an SRE team built in.**
 
-Zyphron turns a Linux server into a personal cloud. Push to GitHub and your app is
-tested, built and live at `app.zyphron.art`, or on any domain you own, with HTTPS.
+Zyphron is an open-source platform that turns a Linux server (amd64 or arm64)
+into a personal cloud. Push to GitHub and your app is tested, built and live at
+`app.<your-domain>`, or on any other domain you own, with HTTPS.
 Then Zyphron runs production the way an SRE team would, using rules rather than
 guesswork: canary releases that promote or roll themselves back based on real
 error rates and latency, zero-downtime deploys, incidents with timelines, and
@@ -35,9 +36,17 @@ in seconds and emails you the numbers that triggered it.
 **Zero downtime for everything Zyphron does:** deploys, rollbacks, scaling, domain
 and config changes, for single apps and multi-service stacks.
 
-**Domains and HTTPS.** Every project gets `<project>.zyphron.art`, covered by a
-wildcard certificate. Add any other domain: Zyphron shows the DNS record to
-create, checks it and issues the certificate.
+**Domains and HTTPS.** Every project gets `<project>.<your-domain>`, covered by a
+wildcard certificate through your DNS provider's API (Cloudflare, Route 53,
+DigitalOcean, Hetzner, Porkbun and others), or per-host certificates without one.
+No domain yet? `sslip.io` names work out of the box. Add any other domain:
+Zyphron shows the DNS record to create, checks it and issues the certificate.
+
+**Import a running server without restarting anything.** Point Zyphron at a
+server full of hand-run Docker and Compose apps. Stateless services move to
+Zyphron releases with zero downtime; databases and other stateful containers
+are adopted as they are, then backed up, monitored and routed by Zyphron,
+without ever being restarted.
 
 **Your own AWS on your own server.**
 
@@ -59,10 +68,11 @@ a public status page, outside-in monitoring, stress testing with generated traff
 (k6) and chaos testing. Every automatic decision, from a rollback to raising a
 memory limit, is emailed and shown in the dashboard.
 
-**Disaster-proof.** Encrypted off-server backups (restic) with weekly automated
-restore tests, and `zyphron restore` to rebuild a whole server from them.
+**Disaster-proof.** Encrypted off-server backups (restic, to any S3-compatible
+store, SFTP or a local disk) with weekly automated restore tests, and `zyphron restore` to rebuild a whole server from them.
 
-**Zyphron deploys Zyphron.** It runs as its own project at `zyphron.zyphron.art`.
+**Zyphron deploys Zyphron.** It runs as its own project (on the reference install,
+at `zyphron.zyphron.art`).
 If a self-update goes bad, its agent reverts it automatically.
 
 ## How it is different
@@ -76,6 +86,7 @@ If a self-update goes bad, its agent reverts it automatically.
 | Tracing for every app | no | OpenTelemetry-native |
 | Chaos and stress testing | no | from the dashboard |
 | Rebuild the server from backups | no | one command |
+| Import a running server without restarts | no | yes |
 | Paywalled features | some (Dokploy Enterprise) | none |
 | What you install | PHP or Node app plus several services | one Go binary plus standard components |
 
@@ -100,6 +111,19 @@ Comparison based on public docs and reviews as of December 2026.
 - **Traffic never flows through the Zyphron server.** If the dashboard crashes,
   every app keeps serving and a rollback in progress still finishes.
 
+## Who it's for
+
+Anyone running their own server. Each install has one owner; there are no
+sign-ups and no other people's code inside an install. Zyphron is being built
+against a real production server first: the maintainer's Oracle Cloud ARM
+server with live apps, one of them with paying users. That is the reference
+install, and version 1 counts as done only when everything on it runs through
+Zyphron with zero failed requests.
+
+Planned install, once released: one command on Ubuntu 22.04/24.04 or Debian
+12/13 with Docker, a `lite` profile for 2 GB servers and a `full` profile for
+larger ones. No telemetry; nothing phones home.
+
 Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-12-04-zyphron-design.md).
 
 ## Roadmap
@@ -108,7 +132,7 @@ Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-
 |---|---|---|
 | 0. Foundation | Go agent and server, desired state, Caddy integration, backups | designing |
 | 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, dashboard, CLI, self-deploy | planned |
-| 2. Migration | move a live production server's apps into Zyphron with zero downtime | planned |
+| 2. Migration | move the reference server's apps into Zyphron with zero downtime, adopting its databases without restarts | planned |
 | 3. Own AWS | managed databases, buckets, functions, queues | planned |
 | 4. SRE layer | SLOs, status page, outside-in checks, tracing, stress, chaos | planned |
 | 5. High availability | second node, rebuild-from-scratch drill | planned |

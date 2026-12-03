@@ -24,7 +24,8 @@ The earlier TypeScript architecture is in [legacy/TRD.md](legacy/TRD.md).
 - **`zyphron agent`** runs on the host under systemd. It is the only process that
   touches Docker and Caddy. It makes the machine match the plan, keeps the last
   plan on disk and keeps enforcing it if the server is down.
-- **`zyphron`** is the CLI. All three are the same Go binary.
+- **`zyphron`** is the CLI. All three are the same Go binary, built for linux
+  amd64 and arm64 (the CLI also for macOS and Windows).
 - **Traffic never passes through the server.** The one exception is waking a
   sleeping function, which goes through the agent.
 
@@ -35,7 +36,7 @@ The earlier TypeScript architecture is in [legacy/TRD.md](legacy/TRD.md).
 | Control plane | Go (`zyphron server`) | API, dashboard, GitHub App, pipelines, scheduler, rules, notifications |
 | Node agent / keeper | Go (`zyphron agent`, systemd) | reconcile, releases, health, metrics, ballast, self-upgrade |
 | State | Postgres | projects, releases, domains, jobs, audit log; job queue on Postgres (no Redis or Kafka) |
-| Edge | Caddy 2, custom build with `caddy-dns/cloudflare` | TLS (wildcard + on-demand), weighted routing, health checks, access logs per upstream |
+| Edge | Caddy 2, custom build with the common `caddy-dns` provider modules | TLS (wildcard + on-demand), weighted routing, health checks, access logs per upstream |
 | Builds | rootless BuildKit; Zyphron framework detector; Railpack fallback | arm64 images |
 | Registry | zot | images, with retention that pins rollback images |
 | Dashboard | server-rendered HTML (templ / html/template) + htmx + Server-Sent Events | no Node at runtime |
@@ -47,9 +48,10 @@ The earlier TypeScript architecture is in [legacy/TRD.md](legacy/TRD.md).
 | Queues / cache | NATS JetStream / Valkey | managed services |
 | Databases | Postgres, MySQL/MariaDB, MongoDB, Valkey | managed services |
 | Load tests | k6 | stress testing from the dashboard |
-| Backups | restic → OCI Object Storage (S3 API) | encrypted, off-server, restore-tested |
+| Backups | restic → any S3-compatible store, SFTP or local disk | encrypted, off-server, restore-tested |
 | Outside-in checks | Gatus on a separate free instance | detects whole-server outages |
-| Email | Resend (SMTP supported) | notifications |
+| Email | SMTP or Resend | notifications |
+| Releases / install | GoReleaser, cosign, install script | signed builds for every platform |
 
 ## 3. Key flows
 
@@ -73,7 +75,14 @@ hostnames.
 executes the blue-green switch of `zyphron server`, checks its health and reverts
 on failure.
 
-**Disaster recovery.** `zyphron restore` on a fresh ARM VM: install the agent and
+**Adopting an existing container.** The agent records the running container's
+full spec and attaches to it by ID. From then on it monitors it, backs it up
+(`docker exec` dumps or volume snapshots), connects networks and updates limits
+live (`docker network connect`, `docker update`), and routes traffic to it, but
+never stops, restarts or recreates it. Only disaster recovery recreates it, from
+the recorded spec and the latest backup.
+
+**Disaster recovery.** `zyphron restore` on a fresh supported host: install the agent and
 system components, restore state from restic, and the agent reconciles every project.
 
 ## 4. Security model
@@ -85,11 +94,14 @@ system components, restore state from restic, and the agent reconciles every pro
 - Passkey login for the single owner; API tokens for the CLI.
 - Secrets AES-256-GCM encrypted at rest; master key and backup password kept offline by the owner.
 - Webhook HMAC, CSRF protection, rate-limited login, audit log of every human and automatic action.
-- Least-privilege tokens: Cloudflare (one zone, DNS only), GitHub App (selected repos).
+- Least-privilege tokens: DNS provider (one zone, DNS only), GitHub App (selected repos).
+- No telemetry; nothing phones home.
 
-## 5. Resource budget (target server: 2 OCPU, 11 GB, arm64)
+## 5. Resource budget
 
-Platform components should total roughly 1–1.5 GB of RAM at idle. Builds and CI
+The `full` profile's platform components should total roughly 1–1.5 GB of RAM
+at idle; the `lite` profile targets servers with 2 GB in total.
+The reference install has 2 OCPU and 11 GB on arm64. Builds and CI
 are capped (default 1 CPU, 2 GB) and run one at a time below live apps' CPU
-weight. A ballast manager keeps memory use above the provider's idle-reclamation
-threshold and gives the memory back as real usage grows.
+weight. An optional ballast manager (for providers that reclaim idle free-tier servers)
+keeps memory use above the threshold and gives it back as real usage grows.

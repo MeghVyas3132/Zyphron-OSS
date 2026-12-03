@@ -15,11 +15,15 @@ Pitch: *Your own cloud, on your own server, with an SRE team built in.*
 It is the **single source of truth** for the server it runs on: every app,
 domain, job and setting is created and changed through Zyphron, never by hand.
 
-## 2. User
+## 2. Users
 
-One owner, who runs their own live projects, including ones with paying users,
-on a single Oracle Cloud Always Free ARM server. No sign-ups and no other
-people's code.
+- **Anyone who runs their own server.** Zyphron is open source and installs on
+  Linux amd64 or arm64 with any domain and DNS provider.
+- **Each install has one owner.** No sign-ups and no other people's code inside
+  an install.
+- **Reference install:** the maintainer's own production server (Oracle Cloud
+  Always Free ARM) with live apps, one of them with paying users. It is the first
+  and hardest user, and version 1 is measured against it.
 
 ## 3. Jobs to be done
 
@@ -30,13 +34,15 @@ people's code.
    watching dashboards.
 5. Get databases, buckets, queues, functions and cron without a cloud bill.
 6. Survive the loss of the server.
+7. Bring an existing, hand-built Docker server under Zyphron without restarting anything.
 
 ## 4. Requirements
 
 ### 4.1 Deploy
 - Any language/framework, Dockerfile, Docker Compose stack, pre-built image or static site.
 - Monolith and microservices (multi-service stacks deployed and versioned together).
-- All builds for `linux/arm64`; a clear early error when a base image has no arm64 variant.
+- Builds for the host's architecture (amd64 or arm64); a clear early error when a
+  base image has no variant for it.
 - Optional `zyphron.yaml` in the repo describes build, run, health, scaling,
   strategy, tests, cron, domains and env.
 
@@ -58,10 +64,12 @@ people's code.
 - The last N release images per service are always kept.
 
 ### 4.4 Domains and HTTPS
-- Default `<project>.zyphron.art` with a wildcard certificate.
+- Default `<project>.<base-domain>` (the reference install uses `zyphron.art`)
+  with a wildcard certificate via the DNS provider's API, or per-host
+  certificates without one. `sslip.io` names work before any DNS exists.
 - Any number of custom domains per project on any domain the owner holds.
   Zyphron shows the record, verifies DNS and issues the certificate.
-- Optional per-project Cloudflare proxy switch.
+- Optional per-project Cloudflare proxy switch on installs whose DNS is on Cloudflare.
 
 ### 4.5 Dashboard, CLI, notifications
 - Everything is doable from the dashboard at `zyphron.art` and from the CLI.
@@ -81,7 +89,21 @@ resource rules (limits, OOM handling, admission control).
 Encrypted off-server backups, weekly automated restore tests, rebuild the
 server from backups with one command, second node later.
 
-### 4.9 Self-hosting
+### 4.9 Import an existing server
+- Running containers are taken over in place.
+- Stateless services move to Zyphron releases with zero downtime.
+- Stateful containers are **adopted permanently and never restarted by
+  Zyphron**: it backs them up, monitors them, routes to them and can adjust
+  limits and networks live, but never stops or recreates them.
+
+### 4.10 Install and upgrade
+- One-command installer for Ubuntu 22.04/24.04 and Debian 12/13 (others best
+  effort); a first-run wizard for domain, DNS provider, email, backups and GitHub.
+- `lite` profile for 2 GB servers, `full` for larger ones.
+- Signed releases; `zyphron upgrade` with stable and beta channels.
+- Backups to any S3-compatible store, SFTP or a local disk.
+
+### 4.11 Self-hosting
 Zyphron deploys itself (`zyphron.zyphron.art`); its agent reverts a bad self-update.
 
 ## 5. Non-goals
@@ -89,8 +111,9 @@ Zyphron deploys itself (`zyphron.zyphron.art`); its agent reverts a bad self-upd
 - AI making operational decisions.
 - Kubernetes, Swarm or Nomad.
 - A large one-click app catalog (any Dockerfile/Compose app is the catalog).
-- Git providers other than GitHub in v1.
-- Depending on Cloudflare beyond DNS records and certificates.
+- Git providers other than GitHub in v1 (GitLab and Gitea/Forgejo later).
+- Telemetry or phoning home of any kind.
+- Lock-in to any DNS or cloud provider.
 
 ## 6. Anti-goals
 - Zyphron causing an outage of a live app, including during migration.
@@ -103,14 +126,18 @@ Zyphron deploys itself (`zyphron.zyphron.art`); its agent reverts a bad self-upd
 ## 7. Uptime promise
 Zero downtime for every change Zyphron makes to serving paths. Not covered on a
 single node, and therefore scheduled and announced: host reboots or provider
-maintenance, and restarts of single-instance stateful services. Real uptime is
+maintenance, and restarts of single-instance stateful services (which Zyphron
+never does on its own to adopted containers). Real uptime is
 measured and reported per service. The second node is the path beyond this.
 
 ## 8. Version 1 is done when
 - A push deploys through a canary, and a deliberately broken push is rolled back
   automatically with an email showing why.
 - Zyphron deploys itself at `zyphron.zyphron.art`.
-- Every app on the owner's production server is served through Zyphron, cut over
-  with zero failed requests measured from outside.
+- Every app on the reference install is served through Zyphron, cut over with
+  zero failed requests measured from outside, and its stateful containers are
+  adopted without a restart.
 - Off-server backups run and the restore test passes.
 - No hand-managed Compose project or host cron job is left.
+- A fresh amd64 and a fresh arm64 server can be installed with one command and
+  deploy a sample app.
