@@ -43,6 +43,7 @@ func TestJudge(t *testing.T) {
 		// Not in the plan's table: a candidate failing every request must not wait
 		// out the low-traffic limit and then be promoted on health.
 		{"low traffic but already certain breach", stable, stats(10, 10, 10*ms), time.Second, Breach, []string{"10 of"}},
+		{"one early 5xx is not a certain breach", stable, stats(10, 1, 10*ms), time.Second, Wait, nil},
 		{"low traffic, limit reached, errors over limit", stable, stats(10, 1, 10*ms), 10 * time.Minute, Breach, nil},
 	}
 	for _, tc := range cases {

@@ -42,11 +42,11 @@ func Judge(p plan.ReleasePolicy, stable, candidate metrics.Stats, waited time.Du
 	}
 
 	if candidate.Requests < p.MinSamples {
-		// Even if every remaining request up to MinSamples succeeded, the rate
-		// would be over the limit: no need to wait.
-		if p.MinSamples > 0 && float64(candidate.Errors5xx)/float64(p.MinSamples) > limit {
-			return Verdict{Breach, fmt.Sprintf("candidate 5xx %d of %d requests already exceeds %s of the %d needed",
-				candidate.Errors5xx, candidate.Requests, limitText, p.MinSamples)}
+		// Even if every further request a step needs (MinRequests) succeeded, the
+		// rate would be over the limit: no need to wait.
+		if need := max(p.MinSamples, p.MinRequests); need > 0 && float64(candidate.Errors5xx)/float64(need) > limit {
+			return Verdict{Breach, fmt.Sprintf("candidate 5xx %d of %d requests already exceeds %s of the %d a step needs",
+				candidate.Errors5xx, candidate.Requests, limitText, need)}
 		}
 		if waited < p.LowTrafficWait.D() {
 			return Verdict{Wait, fmt.Sprintf("%d of %d requests needed after %s; waiting up to %s",
