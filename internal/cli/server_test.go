@@ -85,3 +85,19 @@ func TestNotifierFromMailSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestInitWritesMasterKeyOnce(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "secrets", "master.key")
+	msg, err := ensureMasterKey(p)
+	if err != nil || !strings.Contains(msg, "written") {
+		t.Fatalf("first: %q %v", msg, err)
+	}
+	before, _ := os.ReadFile(p)
+	msg, err = ensureMasterKey(p)
+	if err != nil || !strings.Contains(msg, "kept") {
+		t.Fatalf("second: %q %v", msg, err)
+	}
+	if after, _ := os.ReadFile(p); string(after) != string(before) {
+		t.Fatal("master key replaced")
+	}
+}

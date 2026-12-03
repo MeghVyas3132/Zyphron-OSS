@@ -48,6 +48,7 @@ sh install.sh --dry-run     # see every step first
 7. Create the tokens, then start the server. The agent notices its token file and
    starts fetching plans:
    ```sh
+   # also writes the master key /etc/zyphron/secrets/master.key: back it up with the database
    sudo zyphron server init --db-password-file /etc/zyphron/secrets/postgres-password \
      --agent-token-file /etc/zyphron/agent.token     # prints the owner token once
    sudo systemctl enable --now zyphron-server

@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/secret"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
@@ -133,7 +134,7 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&mail.events, "mail-events", os.Getenv("ZYPHRON_MAIL_EVENTS"), "comma-separated event kinds that email; x.* matches a prefix (default: promoted, rolled back, failed, incidents)")
 	cmd.Flags().IntVar(&allocMB, "allocatable-mb", -1, "memory limits the server may hand out in all; -1: host memory minus 2 GiB, 0: no admission check")
 
-	var agentTokenFile string
+	var agentTokenFile, masterKeyFile string
 	initCmd := &cobra.Command{
 		Use:   "init",
 		Short: "Create the database schema, print a new owner token and write or print an agent token",
@@ -145,6 +146,13 @@ func newServerCmd() *cobra.Command {
 			}
 			defer d.Close()
 			if err := d.Migrate(cmd.Context()); err != nil {
+				return err
+			}
+			msg, err := ensureMasterKey(masterKeyFile)
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), msg); err != nil {
 				return err
 			}
 			owner, err := d.CreateToken(cmd.Context(), db.KindOwner)
@@ -168,8 +176,24 @@ func newServerCmd() *cobra.Command {
 		},
 	}
 	initCmd.Flags().StringVar(&agentTokenFile, "agent-token-file", "", "write the agent token to this file (mode 0600) instead of printing it")
+	initCmd.Flags().StringVar(&masterKeyFile, "master-key-file", defaultMasterKey,
+		"key that seals stored credentials; created if missing, never replaced (back it up with the database)")
 	cmd.AddCommand(initCmd)
 	return cmd
+}
+
+const defaultMasterKey = "/etc/zyphron/secrets/master.key"
+
+// ensureMasterKey creates the master key unless it exists.
+func ensureMasterKey(path string) (string, error) {
+	created, err := secret.Generate(path)
+	if err != nil {
+		return "", fmt.Errorf("master key: %w", err)
+	}
+	if created {
+		return "Master key written to " + path + " (back it up: stored credentials cannot be read without it)", nil
+	}
+	return "Master key kept at " + path, nil
 }
 
 // allocatable resolves --allocatable-mb: -1 reads the host's memory.
