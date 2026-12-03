@@ -18,7 +18,9 @@ while the server is stopped, state restores from backup, and the edge handover
 shows zero failed requests under load.
 
 ## Phase 1 — Deploy, release, CI/CD
-Split into three plans: **1a** projects, releases, analysis, rollback, notifications, CLI;
+Split into three plans: **1a** projects, releases, analysis, rollback, notifications, CLI
+(✅ 2026-12-04: canary, blue-green, rolling and recreate with automatic rollback and email,
+proven end to end under load);
 **1b** registry, builds, GitHub App, pipelines, previews; **1c** domains and TLS,
 dashboard, self-deploy, resource rules, outside-in check, staging.
 

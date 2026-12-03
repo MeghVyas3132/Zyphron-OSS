@@ -1,6 +1,6 @@
 # Phase 1a — Projects, Release Engine and Notifications Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** The owner deploys an image to a project from the CLI. The agent releases it blue-green, by canary or rolling. Each step is judged against the stable version using per-version error rate and p95 latency from Caddy's access logs, with an automatic rollback on a breach. Every decision is emailed and recorded in an activity feed, with the numbers that caused it.
 
@@ -70,13 +70,13 @@
   func DefaultReleasePolicy() ReleasePolicy   // the Global Constraints values
   ```
   `Plan.Services []Service`. `Route.Upstreams[].Service` can name a plan `Service` id, and the agent expands it to version containers. `Duration` is a JSON string (`"2m"`).
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `TestDefaultReleasePolicyMatchesSpec`: every Global Constraints value.
   - `TestValidateServices`: unique ids, port 1–65535, strategy enum, `recreate` refused for a routed service, canary steps strictly increasing and ending at 100, `Candidate` requires `Release`, the version container image is required.
   - `TestRouteMayReferenceService`.
   - `TestDurationJSONRoundTrip`.
-- [ ] **Steps 2–4:** FAIL → implement → PASS (`go test ./internal/plan/...`).
-- [ ] **Step 5:** commit `feat(plan): services, versions and release policies`.
+- [x] **Steps 2–4:** FAIL → implement → PASS (`go test ./internal/plan/...`).
+- [x] **Step 5:** commit `feat(plan): services, versions and release policies`.
 
 ### Task 2: Version containers with their own addresses
 
@@ -89,12 +89,12 @@
   - `func versionContainers(s plan.Service, v plan.Version) []plan.Container`: replicas named `<project>-<service>-<release>-<n>`, service label `<project>-<service>`, plus label `art.zyphron.release=<release id>`.
   - `func (a *Agent) upstreams(route plan.Route, weights map[string]map[string]int) []plan.Upstream`: expands a service reference into one upstream per running version container, dialled by container name. `weights` is service id → release id → weight, split evenly across replicas.
   - The Docker network alias is the container name only. The shared service alias is removed, so two versions never share a DNS name.
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `TestVersionContainerNamesAreUnique`.
   - `TestUpstreamsSplitWeightAcrossReplicas`: 90/10 over 2 and 1 replicas gives 45, 45, 10.
   - `TestUpstreamsSkipStoppedContainers`.
   - `TestPlainContainersStillReconcile`: Phase 0 behaviour is unchanged for `Containers`.
-- [ ] **Steps 2–4**, commit `feat(agent): per-version containers and upstreams`.
+- [x] **Steps 2–4**, commit `feat(agent): per-version containers and upstreams`.
 
 ### Task 3: Access-log tailer and per-version RED windows
 
@@ -108,15 +108,15 @@
   - `func Tail(ctx, path string, out chan<- Sample) error`. It follows the file across rotation (reopens when the inode changes or the size shrinks) and starts at the end of the file.
   - `type Window` (ring of samples per upstream with a max age) with `func (w *Window) Stats(upstreams []string, since time.Time) Stats`.
   - `type Stats struct { Requests, Errors5xx int; ErrorRate float64; P95 time.Duration }`.
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `TestParseCaddyLine`: a real Caddy 2.11 access line captured in `testdata/`.
   - `TestSkipsLinesWithoutUpstream`.
   - `TestSkipsMalformedJSON`.
   - `TestTailFollowsRotation`: write, rename, create a new file, write; every new line is seen once.
   - `TestWindowP95`: known distribution gives the known p95.
   - `TestStatsAggregateReplicas`.
-- [ ] **Step 2: Integration** `TestCaddyAccessLogHasUpstream` (`integration`): real Caddy with `AccessLogFile` in a bind-mounted temp dir, a request through it, and the tailer sees the upstream `name:port`.
-- [ ] **Steps 3–5**, commit `feat(agent): caddy access log tailer and RED windows`.
+- [x] **Step 2: Integration** `TestCaddyAccessLogHasUpstream` (`integration`): real Caddy with `AccessLogFile` in a bind-mounted temp dir, a request through it, and the tailer sees the upstream `name:port`.
+- [x] **Steps 3–5**, commit `feat(agent): caddy access log tailer and RED windows`.
 
 ### Task 4: Analysis rules
 
@@ -125,7 +125,7 @@
 
 **Interfaces:**
 - Produces: `func Judge(p plan.ReleasePolicy, stable, candidate metrics.Stats, waited time.Duration) Verdict`. `type Verdict struct { Decision string /* continue | wait | breach | promote-on-health */; Reason string }`. The reason contains the numbers ("candidate 5xx 4.2% > max(1%, 2×0.3%)").
-- [ ] **Step 1: Failing table test** `TestJudge`:
+- [x] **Step 1: Failing table test** `TestJudge`:
   - healthy → continue
   - 5xx above both the absolute and the relative limit → breach
   - 5xx 0.8 % with stable 0.1 % (relative ×8 but below the 1 % floor) → continue
@@ -134,7 +134,7 @@
   - samples < MinSamples and waited < LowTrafficWait → wait
   - samples < MinSamples and waited ≥ LowTrafficWait → promote-on-health
   - stable with 0 requests → compare against the absolute thresholds only (5xx ≤ 1 %, no latency rule)
-- [ ] **Steps 2–4**, commit `feat(release): analysis rules`.
+- [x] **Steps 2–4**, commit `feat(release): analysis rules`.
 
 ### Task 5: Release state machine in the agent
 
@@ -157,7 +157,7 @@
   - On the first deploy (no stable): readiness only, then 100.
 - The release command runs as a one-off job from the candidate image before any traffic shifts; a non-zero exit fails the release and the stable version keeps 100 %.
 - Manual actions from the plan apply once per revision: promote now, pause, resume, abort (back to stable).
-- [ ] **Step 1: Failing tests** (fake runtime, fake clock, fake window):
+- [x] **Step 1: Failing tests** (fake runtime, fake clock, fake window):
   - `TestBlueGreenHappyPath`
   - `TestCanaryWalksStepsAndHolds` (no step advances before `StepHold` and `MinRequests`)
   - `TestCanaryBreachRollsBack` (weights back to stable 100 within one Step; candidate containers stopped; event carries the numbers)
@@ -170,7 +170,7 @@
   - `TestRecreateRefusedForRoutedService`
   - `TestStableDiesDuringCanary` (Review Focus 5)
   - `TestFirstDeployHasNoAnalysis`
-- [ ] **Steps 2–4**, commit `feat(release): release state machine`.
+- [x] **Steps 2–4**, commit `feat(release): release state machine`.
 
 ### Task 6: Agent wiring: weights to Caddy, events to the server
 
@@ -181,11 +181,11 @@
 **Interfaces:**
 - Produces: `POST /v1/agent/events` with `[]release.Event`. The server answers 204 and ignores duplicate ids.
 - The agent loop ticks releases every `Interval/5` (1 s minimum in production, any value in tests). It applies Caddy only when the computed config changes.
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `TestEventsQueuedWhileServerDown` (server 500 → files on disk → server back → delivered once, files gone)
   - `TestWeightsReachProxy` (recording proxy sees 95/5 then 75/25 …)
   - `TestReleaseContinuesWithServerDown` (Review Focus 2)
-- [ ] **Steps 2–4**, commit `feat(agent): run releases, push weights, queue events`.
+- [x] **Steps 2–4**, commit `feat(agent): run releases, push weights, queue events`.
 
 ### Task 7: Server model and plan compiler
 
@@ -201,13 +201,13 @@
   - `routes(service_id, host)`
 - `func Compile(snapshot Snapshot, base Base) plan.Plan` (pure): base system networks, one `plan.Service` per service, stable = last promoted release, candidate = the release in progress, a route `<project>.<base domain>` for each service with a port (the first web service of a project gets the bare project name, the others `<service>-<project>`; names stay one label deep, spec §7.7).
 - Admission (§7.12): `func Admit(snapshot, newService) error` refuses when the sum of memory limits would exceed the configured allocatable memory.
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `TestCompileFirstDeploy`
   - `TestCompileReleaseInProgress`
   - `TestCompileHostnamesOneLabelDeep`
   - `TestAdmitRefusesOverMemory`
   - integration `TestProjectsCRUDAndEventsIdempotent`
-- [ ] **Steps 2–4**, commit `feat(server): projects, services, releases and plan compiler`.
+- [x] **Steps 2–4**, commit `feat(server): projects, services, releases and plan compiler`.
 
 ### Task 8: API and CLI for deploys and manual controls
 
@@ -229,10 +229,10 @@
   - `zyphron releases <project>/<service>`
   - `zyphron promote|pause|resume|abort|rollback …`
   - `zyphron events --follow`
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - API: `TestDeployCreatesReleaseAndPlan`, `TestSecondDeployWhileReleasingIsRefused` (409 with the release in progress), `TestManualActionsBumpRevision`
   - CLI: `TestDeployCommand` (httptest)
-- [ ] **Steps 2–4**, commit `feat: deploy, releases and manual controls`.
+- [x] **Steps 2–4**, commit `feat: deploy, releases and manual controls`.
 
 ### Task 9: Notifications: email and activity feed
 
@@ -244,12 +244,12 @@
 - `type Mailer interface { Send(ctx, Message) error }` with SMTP and Resend implementations. `func Render(e release.Event) Message`: the subject names the project, service and decision; the body lists the numbers and the timeline.
 - Which events email by default (§7.11): `rolled_back`, `failed`, `incident.*`, and `promoted` (configurable). Every event goes into the feed.
 - Delivery is retried with backoff, and failures are recorded in the feed. One email per release state change, never one per step.
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `TestRenderRollbackShowsNumbers`
   - `TestResendRequest` (httptest checks the JSON body and the Bearer header from the key file)
   - `TestOnlyStateChangesEmail`
   - integration `TestSMTPDeliversToMailpit` (`axllent/mailpit`, read back through its API)
-- [ ] **Steps 2–4**, commit `feat(notify): email and activity feed`.
+- [x] **Steps 2–4**, commit `feat(notify): email and activity feed`.
 
 ### Task 10: Phase 1a end-to-end
 
@@ -257,15 +257,15 @@
 - Create: `test/e2e/release_integration_test.go`, `test/e2e/testdata/flaky/` (a tiny Go HTTP server image built in the test. `FAIL_RATE` env makes it return 500 at that rate; `VERSION` env is echoed)
 
 **Steps:**
-- [ ] `TestE2ECanaryPromotes` (`integration`): Postgres, server, agent and Caddy as in Phase 0.
+- [x] `TestE2ECanaryPromotes` (`integration`): Postgres, server, agent and Caddy as in Phase 0.
   - `zyphron deploy demo/web --image flaky:v1` → serves v1.
   - `deploy … flaky:v2 --strategy canary` with a 50 rps load generator and test timings (step hold 3 s, watch 3 s) → weights 5/25/50/100 observed → v2 serves 100 %.
   - Zero failed requests from the load generator other than the app's own 500s.
-- [ ] `TestE2EBrokenCanaryRollsBackAndEmails`:
+- [x] `TestE2EBrokenCanaryRollsBackAndEmails`:
   - `deploy … flaky:v3` with `FAIL_RATE=0.3` → breach at the first step → traffic back to v2 within one tick.
   - The mailpit inbox has one email whose body contains the candidate's 5xx rate and the threshold.
   - `zyphron releases` shows `rolled_back`.
-- [ ] Update `docs/PROGRESS.md`, `docs/DEVELOPMENT.md` (deploy walkthrough), `docs/ROADMAP.md`. Commit `test: phase 1a end-to-end canary and rollback`.
+- [x] Update `docs/PROGRESS.md`, `docs/DEVELOPMENT.md` (deploy walkthrough), `docs/ROADMAP.md`. Commit `test: phase 1a end-to-end canary and rollback`.
 
 ---
 

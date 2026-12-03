@@ -7,12 +7,16 @@
 
 ## Layout
 - `cmd/zyphron` — the single binary
-- `internal/cli` — commands (`server`, `agent`, `plan`, `backup`, `version`)
+- `internal/cli` — commands (`server`, `agent`, `plan`, `backup`, `projects`, `services`, `deploy`,
+  `releases`, `promote`/`pause`/`resume`/`abort`/`rollback`, `events`, `version`)
 - `internal/plan` — the node plan: the contract between server and agent
 - `internal/runtime` — Docker access (only the agent uses it)
 - `internal/proxy` — Caddy configuration through its admin API
-- `internal/agent` — plan store, reconciler, agent loop
-- `internal/server` — API and Postgres store
+- `internal/agent` — plan store, reconciler, agent loop, event queue
+- `internal/agent/metrics` — Caddy access-log tail and per-version request windows
+- `internal/release` — release state machine and analysis (runs in the agent)
+- `internal/server` — API, Postgres store, plan compiler (`compile`)
+- `internal/notify` — email (SMTP, Resend) about release decisions
 - `internal/backup` — restic backups and restore tests
 - `deploy/` — systemd units, system components, edge handover scripts
 - Legacy TypeScript: `backend/`, `cli/`, `landing/`, `helm/` (reference only)
@@ -25,7 +29,10 @@
 | `make test-rehearsal` | the edge-handover rehearsal in a privileged Docker-in-Docker container | Docker |
 
 Integration and rehearsal tests pull `postgres:17-alpine`, `caddy:2.11-alpine`,
-`traefik/whoami:v1.10`, `restic/restic:0.18.1` and `docker:29-dind` on first run.
+`traefik/whoami:v1.10`, `restic/restic:0.18.1`, `axllent/mailpit:v1.27` and
+`docker:29-dind` on first run. The release end-to-end test
+(`test/e2e/release_integration_test.go`) builds a small app image
+(`test/e2e/testdata/flaky`) with the local `go` and `docker`.
 On macOS, the file-path part of the backup test runs only on Linux (Docker
 Desktop's file sharing breaks restic's `O_NOATIME` reads); CI covers it.
 
@@ -54,6 +61,27 @@ A plan is JSON (see `internal/plan/plan.go`):
 ```json
 {"containers": [{"service": "web", "name": "web", "image": "traefik/whoami:v1.10"}]}
 ```
+
+## Deploy something
+
+With a server, an agent and Caddy running (the installer sets them up), an
+image released through a canary looks like this:
+
+```sh
+export ZYPHRON_TOKEN=<owner token>
+zyphron projects create demo                       # answers at demo.<domain>
+zyphron services set demo/web --port 8080 --health-path /healthz --memory 256
+zyphron deploy demo/web --image ghcr.io/you/web:1  # first deploy: live once ready
+zyphron deploy demo/web --image ghcr.io/you/web:2 --strategy canary
+zyphron events --follow                            # 5% → 25% → 50% → 100%, with the numbers
+zyphron releases demo/web                          # every release and its outcome
+```
+
+The agent moves traffic, compares the new version's 5xx rate and p95 with the
+running one, and rolls back by itself on a breach (also while the server is
+down). `pause`, `resume`, `promote` and `abort` take over by hand; `rollback
+demo/web <release>` releases an earlier image again. Without `--strategy`, a
+service with one replica uses blue-green and one with several uses rolling.
 
 ## Releases
 

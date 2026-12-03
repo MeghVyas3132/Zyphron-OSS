@@ -6,7 +6,8 @@ Updated at the end of every work session.
 ## Now
 - Phase 1a plan: [plans/2026-12-04-phase-1a-releases.md](plans/2026-12-04-phase-1a-releases.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1a Task 7 (server model: projects, services, releases; plan compiler)
+- Current task: Phase 1a final review of the whole branch, then the Phase 1b plan
+  (registry, builds, GitHub App, pipelines, previews)
 
 ## Done
 - 2026-12-04: product locked, design, docs, Apache-2.0 licence, legacy Next.js dashboard removed, CNCF research ([CNCF.md](CNCF.md)), Phase 0 plan.
@@ -65,6 +66,18 @@ Updated at the end of every work session.
   - the agent runs releases on its own tick, pushes weights to Caddy, and queues
     events on disk until the server has them (exactly once)
   - CI actions moved to Node 24
+- 2026-12-04, Phase 1a Tasks 7–10:
+  - projects, services and releases in Postgres; the server compiles them into
+    the agent's plan (hostnames one label under the base domain) and refuses a
+    deploy whose memory limits would not fit
+  - owner API and CLI: `projects create`, `services set`, `deploy` (409 while a
+    release runs, unless `--replace`), `releases`, `promote`, `pause`, `resume`,
+    `abort`, `rollback`, `events --follow`
+  - email through SMTP or Resend: promoted, rolled back, failed, incidents (one
+    per state change, never per step; a retried agent delivery never emails twice)
+  - end to end on real Docker, Postgres, Caddy and Mailpit under 50 rps: a canary
+    walks 5/25/50/100 with zero failed requests; a broken canary rolls back on
+    its first step and the email shows the 5xx rate and the limit
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
@@ -78,7 +91,24 @@ Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
 - The Caddy admin API is a Unix socket, so app containers cannot reconfigure it.
 - Backups are two restic snapshots (database, files); a dump that fails part-way
   is forgotten.
-- CI actions still run on Node 20; to bump in Phase 1a.
+
+## Decisions made without the owner (Phase 1a)
+Full list with costs in the Phase 1a ledger and commits.
+- Release analysis runs in the agent, so a rollback never waits for the server;
+  email is sent by the server (events wait in the agent's disk queue).
+- Readiness is "running and not restarting" (plus the image's own healthcheck)
+  on 3 consecutive ticks; the HTTP health path is Caddy's active check.
+- A release command (migrations) runs once before traffic shifts; if the agent
+  restarts while it runs, the release fails rather than running it twice.
+- If stable dies during a canary, the release holds; a breach seen meanwhile
+  rolls back once stable is healthy again.
+- `rollback` releases an earlier image again under the service's strategy
+  (blue-green by default, so traffic moves at once after readiness).
+- Admission control defaults to host memory minus 2 GiB (`--allocatable-mb`).
+- Emails waiting for a retry are lost if the server restarts (the events stay
+  in the feed).
+- Image retention ("keep 5") moves to 1b with the registry; until then the
+  agent never deletes images.
 
 ## Known small issues (deferred)
 - Status reports can arrive out of order; an older one may overwrite a newer one.
@@ -100,7 +130,9 @@ Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
 These are never done automatically:
 - Any change on the production server (Phase 1 staging site file, Phase 2 migration).
 - Creating the GitHub App, moving `zyphron.art` DNS to Cloudflare, creating API tokens.
-- Creating an email account for notifications (Resend or SMTP) and putting its key on the server.
+- Creating an email account for notifications (Resend or SMTP), verifying the
+  sender domain's DNS records with Resend, and putting the key on the server
+  (`ZYPHRON_RESEND_KEY_FILE` or `ZYPHRON_SMTP_URL`, see docs/INSTALL.md).
 - Opening a pull request from `go-rewrite` and merging it (PR #1 holds the design docs).
 - Tagging the first release (`v0.1.0`): the release workflow signs and publishes a draft.
 - Merging pull requests into `main`.
