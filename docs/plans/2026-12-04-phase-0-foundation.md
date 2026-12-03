@@ -153,8 +153,8 @@
 **Interfaces:**
 - Produces: `type Target struct { Repo string; PasswordFile string; Env map[string]string }` (any restic repo URL: local path, `s3:…`, `sftp:…`); `func Run(ctx, rt runtime.Runtime, t Target, src Sources) (snapshotID string, err error)` where `Sources{ PostgresContainer, DBName, DBUser string; Paths []string }`: `pg_dump` via `docker exec` streamed into `restic backup --stdin --stdin-filename zyphron.sql` plus the paths, run in `restic/restic:0.18.1`; `func RestoreTest(ctx, rt, t Target) error`: `restic dump latest zyphron.sql` into a throwaway `postgres:17-alpine`, then `select count(*) from schema_migrations` ≥ 1, then remove it.
 - CLI: `zyphron backup run|test|init` reading `/etc/zyphron/backup.yaml`.
-- [ ] **Step 1: Failing integration tests:** `TestBackupAndRestoreTest` with a local repo in `t.TempDir()`; `TestRestoreTestFailsOnEmptyRepo`; `TestBackupFailsWithWrongPassword` (error mentions restic, no snapshot).
-- [ ] **Steps 2–5:** FAIL → implement → PASS → commit `feat(backup): restic backups and automated restore test`.
+- [x] **Step 1: Failing integration tests:** `TestBackupAndRestoreTest` with a local repo in `t.TempDir()`; `TestRestoreTestFailsOnEmptyRepo`; `TestBackupFailsWithWrongPassword` (error mentions restic, no snapshot).
+- [x] **Steps 2–5:** FAIL → implement → PASS → commit `feat(backup): restic backups and automated restore test`.
 
 ### Task 10: Edge handover rehearsal
 
