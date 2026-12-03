@@ -1,0 +1,90 @@
+package db
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+// Token kinds.
+const (
+	KindOwner = "owner"
+	KindAgent = "agent"
+)
+
+// CreateToken issues a new random token of kind and stores only its SHA-256.
+// The plain token is returned once and never again.
+func (d *DB) CreateToken(ctx context.Context, kind string) (string, error) {
+	if kind != KindOwner && kind != KindAgent {
+		return "", fmt.Errorf("unknown token kind %q", kind)
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	plain := "zy_" + kind + "_" + base64.RawURLEncoding.EncodeToString(b)
+	sum := sha256.Sum256([]byte(plain))
+	if _, err := d.pool.Exec(ctx, "insert into tokens(kind, hash) values ($1, $2)", kind, sum[:]); err != nil {
+		return "", fmt.Errorf("store token: %w", err)
+	}
+	return plain, nil
+}
+
+// CheckToken reports whether plain is a live token of kind. Lookup is by hash,
+// so comparison time does not depend on how much of the token matches.
+func (d *DB) CheckToken(ctx context.Context, plain, kind string) (bool, error) {
+	sum := sha256.Sum256([]byte(plain))
+	var ok bool
+	err := d.pool.QueryRow(ctx,
+		"select true from tokens where hash = $1 and kind = $2 and revoked_at is null", sum[:], kind).Scan(&ok)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return ok, err
+}
+
+// RevokeToken disables a token.
+func (d *DB) RevokeToken(ctx context.Context, plain string) error {
+	sum := sha256.Sum256([]byte(plain))
+	_, err := d.pool.Exec(ctx, "update tokens set revoked_at = now() where hash = $1 and revoked_at is null", sum[:])
+	return err
+}
+
+// RecordAgentStatus stores the agent's latest report.
+func (d *DB) RecordAgentStatus(ctx context.Context, s plan.Status) error {
+	body, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	_, err = d.pool.Exec(ctx, `insert into agent_status(id, revision, body, reported_at) values (1, $1, $2, now())
+		on conflict (id) do update set revision = excluded.revision, body = excluded.body, reported_at = now()`, s.Revision, body)
+	return err
+}
+
+// AgentStatus returns the agent's latest report.
+func (d *DB) AgentStatus(ctx context.Context) (plan.Status, error) {
+	var body []byte
+	if err := d.pool.QueryRow(ctx, "select body from agent_status where id = 1").Scan(&body); err != nil {
+		return plan.Status{}, err
+	}
+	var s plan.Status
+	return s, json.Unmarshal(body, &s)
+}
+
+// Audit records an action by a human or by Zyphron itself.
+func (d *DB) Audit(ctx context.Context, actor, action string, detail any) error {
+	body, err := json.Marshal(detail)
+	if err != nil {
+		return err
+	}
+	_, err = d.pool.Exec(ctx, "insert into audit_log(actor, action, detail) values ($1, $2, $3)", actor, action, body)
+	return err
+}

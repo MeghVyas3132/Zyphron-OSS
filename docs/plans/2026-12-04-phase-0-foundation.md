@@ -122,8 +122,8 @@
 **Interfaces:**
 - Produces: `func Open(ctx, url string) (*DB, error)`; `func (d *DB) Migrate(ctx) error` (embedded files, table `schema_migrations(version int primary key, applied_at timestamptz)`, each file in a transaction, idempotent); `func (d *DB) PutPlan(ctx, p plan.Plan) (int64, error)` (assigns next revision; validates); `func (d *DB) LatestPlan(ctx) (plan.Plan, error)`; `func (d *DB) WaitForPlanAfter(ctx, rev int64) (plan.Plan, bool, error)` (LISTEN/NOTIFY `zyphron_plan`); `func (d *DB) CreateToken(ctx, kind string) (plain string, err error)` (stores sha256 only; kind ∈ {owner, agent}); `func (d *DB) CheckToken(ctx, plain, kind string) (bool, error)`; `func (d *DB) RecordAgentStatus(ctx, s AgentStatus) error`; `func (d *DB) Audit(ctx, actor, action string, detail any) error`.
 - Schema `0001_init.sql`: `plan_revisions(revision bigserial pk, body jsonb not null, created_at)`, `tokens(id, kind, hash bytea unique, created_at, revoked_at)`, `agent_status(id pk default 1, revision bigint, body jsonb, reported_at)`, `audit_log(id, at, actor, action, detail jsonb)`.
-- [ ] **Step 1: Failing integration tests:** `TestMigrateIdempotent` (twice → no error, version 1 once); `TestPutPlanAssignsIncreasingRevisions`; `TestPutPlanRejectsInvalid`; `TestWaitForPlanAfterWakesOnPut` (waiter returns within 1 s of a put); `TestTokensHashedAndChecked` (raw token not present in table; wrong kind → false; revoked → false).
-- [ ] **Steps 2–5:** FAIL → implement → PASS → commit `feat(server): postgres store, migrations, plans and tokens`.
+- [x] **Step 1: Failing integration tests:** `TestMigrateIdempotent` (twice → no error, version 1 once); `TestPutPlanAssignsIncreasingRevisions`; `TestPutPlanRejectsInvalid`; `TestWaitForPlanAfterWakesOnPut` (waiter returns within 1 s of a put); `TestTokensHashedAndChecked` (raw token not present in table; wrong kind → false; revoked → false).
+- [x] **Steps 2–5:** FAIL → implement → PASS → commit `feat(server): postgres store, migrations, plans and tokens`.
 
 ### Task 8: Server API and agent loop
 
