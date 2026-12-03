@@ -261,8 +261,11 @@ func TestE2EReleases(t *testing.T) {
 	}
 	target := project + "/web"
 
-	zyphron("deploy", target, "--image", img("v1"))
+	v1 := strings.Fields(zyphron("deploy", target, "--image", img("v1")))[1]
 	waitFor(t, 90*time.Second, "v1 serving", func() bool { return get() == "200 version v1" })
+	// The server counts v1 as in progress until the agent's promoted event
+	// arrives; a deploy before that is refused with 409, as it should be.
+	waitFor(t, 30*time.Second, "v1 promoted on the server", func() bool { return eventFor(v1, release.KindPromoted) != nil })
 
 	var v2 string
 	t.Run("CanaryPromotes", func(t *testing.T) {
