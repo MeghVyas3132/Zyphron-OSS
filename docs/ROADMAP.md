@@ -1,14 +1,14 @@
 # Zyphron — Roadmap
 
-Version 1 = phases 0–2. Status as of 2026-12-04: **designing**.
+Version 1 = phases 0–2. Status as of 2026-12-04: **Phase 0 done; Phase 1a (releases) next**.
 
-## Phase 0 — Foundation
+## Phase 0 — Foundation ✅ (2026-12-04)
 - Licence and project hygiene (CONTRIBUTING, CODE_OF_CONDUCT, SECURITY).
 - Go module, repo layout, CI on amd64 and arm64, tests.
 - Release pipeline (signed builds for every platform) and installer skeleton.
-- Local replica of the production server (Ubuntu 22.04 arm64 VM) to rehearse everything.
+- Local replica of the production server to rehearse everything (Docker-based for Phase 0; an Ubuntu 22.04 arm64 VM rehearsal comes before Phase 2).
 - `zyphron agent`: reconcile loop, last-plan persistence, system components.
-- `zyphron server`: Postgres state, node plans, owner login (passkey).
+- `zyphron server`: Postgres state, node plans, owner API token (passkey login moves to Phase 1 with the dashboard).
 - Caddy integration through the admin API.
 - Off-server backups (restic) and an automated restore test.
 - Edge handover rehearsed on the replica.
@@ -18,6 +18,10 @@ while the server is stopped, state restores from backup, and the edge handover
 shows zero failed requests under load.
 
 ## Phase 1 — Deploy, release, CI/CD
+Split into three plans: **1a** projects, releases, analysis, rollback, notifications, CLI;
+**1b** registry, builds, GitHub App, pipelines, previews; **1c** domains and TLS,
+dashboard, self-deploy, resource rules, outside-in check, staging.
+
 - GitHub App, webhooks, pipelines (test → build → release), previews per PR,
   Check Runs and Deployments on GitHub.
 - BuildKit builds, framework detection, Railpack fallback, zot registry with retention.

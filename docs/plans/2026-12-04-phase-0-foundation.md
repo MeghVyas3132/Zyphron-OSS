@@ -178,9 +178,9 @@
 
 ### Task 12: Phase 0 verification
 
-- [ ] `go test -race ./...` and `go test -tags integration ./...` pass locally; CI green on amd64 and arm64.
-- [ ] Rehearsal test passes.
-- [ ] `docs/DEVELOPMENT.md` documents how to run everything; `docs/ROADMAP.md` marks Phase 0 done; `docs/PROGRESS.md` updated.
+- [x] `go test -race ./...` and `go test -tags integration ./...` pass locally; CI green on amd64 and arm64.
+- [x] Rehearsal test passes.
+- [x] `docs/DEVELOPMENT.md` documents how to run everything; `docs/ROADMAP.md` marks Phase 0 done; `docs/PROGRESS.md` updated.
 
 ## Deviations from the design (decided here)
 
