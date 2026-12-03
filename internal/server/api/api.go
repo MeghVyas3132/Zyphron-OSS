@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
 
 // Store is what the API needs from the database.
@@ -22,6 +23,7 @@ type Store interface {
 	PutPlan(ctx context.Context, p plan.Plan) (int64, error)
 	WaitForPlanAfter(ctx context.Context, rev int64) (plan.Plan, bool, error)
 	LatestRevision(ctx context.Context) (int64, error)
+	RecordEvents(ctx context.Context, evs []release.Event) error
 	AdvanceRevisions(ctx context.Context, past int64) error
 	RecordAgentStatus(ctx context.Context, s plan.Status) error
 	Audit(ctx context.Context, actor, action string, detail any) error
@@ -41,6 +43,7 @@ func New(store Store, log *slog.Logger) http.Handler {
 	})
 	mux.Handle("GET /v1/agent/plan", s.auth("agent", s.getPlan))
 	mux.Handle("POST /v1/agent/status", s.auth("agent", s.postStatus))
+	mux.Handle("POST /v1/agent/events", s.auth("agent", s.postEvents))
 	mux.Handle("PUT /v1/plan", s.auth("owner", s.putPlan))
 	return mux
 }
@@ -117,6 +120,27 @@ func (s *server) getPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, p)
+}
+
+// postEvents stores release events from the agent. Duplicate ids are ignored,
+// so the agent can retry a delivery whose reply it never saw.
+func (s *server) postEvents(w http.ResponseWriter, r *http.Request) {
+	var evs []release.Event
+	if !decode(w, r, &evs) {
+		return
+	}
+	for _, e := range evs {
+		if e.ID == "" || e.Service == "" || e.Kind == "" {
+			writeError(w, http.StatusBadRequest, "every event needs id, service and kind")
+			return
+		}
+	}
+	if err := s.store.RecordEvents(r.Context(), evs); err != nil {
+		s.log.Error("record events", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) postStatus(w http.ResponseWriter, r *http.Request) {

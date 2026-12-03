@@ -27,7 +27,7 @@ sh install.sh --dry-run     # see every step first
 3. Install the binary: `sudo install -m 0755 zyphron /usr/local/bin/zyphron`.
 4. Configuration:
    ```sh
-   sudo install -d -m 0700 /etc/zyphron /etc/zyphron/secrets /var/lib/zyphron
+   sudo install -d -m 0700 /etc/zyphron /etc/zyphron/secrets /var/lib/zyphron /var/log/zyphron
    sudo install -m 0600 deploy/system.yaml /etc/zyphron/system.yaml
    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | sudo tee /etc/zyphron/secrets/postgres-password >/dev/null
    sudo chmod 0600 /etc/zyphron/secrets/postgres-password

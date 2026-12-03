@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/testutil"
 )
 
@@ -189,6 +190,23 @@ func TestDB(t *testing.T) {
 		}
 		if got, _ := d.LatestRevision(ctx); got != cur+101 {
 			t.Fatalf("LatestRevision = %d", got)
+		}
+	})
+
+	t.Run("EventsIdempotent", func(t *testing.T) {
+		evs := []release.Event{
+			{ID: "demo-web-r2-1", Service: "demo-web", Release: "r2", Kind: release.KindStarted, Message: "m", At: time.Now()},
+			{ID: "demo-web-r2-2", Service: "demo-web", Release: "r2", Kind: release.KindStep, Message: "m",
+				Numbers: map[string]float64{"weight": 5}, At: time.Now()},
+		}
+		for i := 0; i < 2; i++ {
+			if err := d.RecordEvents(ctx, evs); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var n int
+		if err := d.pool.QueryRow(ctx, "select count(*) from events where service = 'demo-web'").Scan(&n); err != nil || n != 2 {
+			t.Fatalf("events = %d, %v", n, err)
 		}
 	})
 }

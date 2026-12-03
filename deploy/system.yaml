@@ -30,11 +30,13 @@ containers:
       - sh
       - -c
       - >-
-        mkdir -p /run/zyphron/caddy &&
+        mkdir -p /run/zyphron/caddy /var/log/zyphron/caddy &&
         printf '%s' '{"admin":{"listen":"unix//run/zyphron/caddy/admin.sock"}}' > /tmp/boot.json &&
         exec caddy run --resume --config /tmp/boot.json
     volumes:
       - {source: /run/zyphron/caddy, target: /run/zyphron/caddy}
+      # Access log for release analysis, read by the agent at the same path.
+      - {source: /var/log/zyphron/caddy, target: /var/log/zyphron/caddy}
       - {source: zyphron-caddy-data, target: /data}
       - {source: zyphron-caddy-config, target: /config}
     # On a host whose 80/443 are still served by another proxy, use other host ports

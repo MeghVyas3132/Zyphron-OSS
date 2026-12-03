@@ -133,7 +133,7 @@ if ! command -v systemctl >/dev/null 2>&1; then
   exit 0
 fi
 say "6. write /etc/zyphron (kept if it exists) and the systemd unit"
-run $sudo install -d -m 0700 /etc/zyphron /etc/zyphron/secrets /var/lib/zyphron
+run $sudo install -d -m 0700 /etc/zyphron /etc/zyphron/secrets /var/lib/zyphron /var/log/zyphron
 if [ "$DRY_RUN" -eq 1 ] || [ ! -f /etc/zyphron/system.yaml ]; then
   run $sudo install -m 0600 "$tmp/deploy/system.yaml" /etc/zyphron/system.yaml
 fi

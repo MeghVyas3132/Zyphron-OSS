@@ -7,11 +7,14 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/metrics"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
 
@@ -35,6 +38,14 @@ type Config struct {
 	System    plan.Plan    // bootstrap components (LoadSystem), enforced even without a server plan
 	Reconcile Options      // zero value means DefaultOptions
 	Logger    *slog.Logger
+
+	// Releases of plan services.
+	AccessLog   string              // Caddy access log file to tail for release analysis
+	Metrics     release.StatsSource // overrides the access-log window (tests)
+	Jobs        release.JobRunner   // runs release commands
+	ReleaseDir  string              // release state (default: <state dir>/releases)
+	EventsDir   string              // undelivered events (default: <state dir>/events)
+	ReleaseTick time.Duration       // how often releases advance (default Interval/5, at least 1s)
 }
 
 func (c *Config) defaults() {
@@ -55,6 +66,15 @@ func (c *Config) defaults() {
 	}
 	if c.Logger == nil {
 		c.Logger = slog.New(slog.DiscardHandler)
+	}
+	if c.ReleaseDir == "" {
+		c.ReleaseDir = filepath.Join(filepath.Dir(c.StatePath), "releases")
+	}
+	if c.EventsDir == "" {
+		c.EventsDir = filepath.Join(filepath.Dir(c.StatePath), "events")
+	}
+	if c.ReleaseTick == 0 {
+		c.ReleaseTick = max(c.Interval/5, time.Second)
 	}
 }
 
@@ -90,22 +110,72 @@ func Run(ctx context.Context, cfg Config) error {
 	go fetchLoop(ctx, cfg, client, &lastRev, incoming)
 
 	rec := NewReconciler(cfg.Runtime, cfg.Reconcile)
+	stats := cfg.Metrics
+	if stats == nil {
+		w := metrics.NewWindow(time.Hour)
+		stats = w
+		if cfg.AccessLog != "" {
+			go tailInto(ctx, cfg.AccessLog, w, log)
+		}
+	}
+	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Now: time.Now, StateDir: cfg.ReleaseDir}
+	queue := &EventQueue{Dir: cfg.EventsDir}
+	go deliverLoop(ctx, cfg, client, queue)
+	weights := map[string]map[string]int{} // service id -> release id -> weight, from the last release tick
+
 	var routesApplied [32]byte
 	proxyOK := false
 	applyProxy := func(ctx context.Context) error {
 		if cfg.Proxy == nil || !have { // no server plan yet: leave Caddy's config alone
 			return nil
 		}
-		h := routesHash(current.Routes)
+		routes, err := effectiveRoutes(ctx, cfg.Runtime, current, weights)
+		if err != nil {
+			return err
+		}
+		h := routesHash(routes)
 		if proxyOK && h == routesApplied {
 			return nil
 		}
-		if err := cfg.Proxy.Apply(ctx, current.Routes); err != nil {
+		if err := cfg.Proxy.Apply(ctx, routes); err != nil {
 			proxyOK = false
 			return err
 		}
 		proxyOK, routesApplied = true, h
 		return nil
+	}
+	tickReleases := func() {
+		if !have {
+			return
+		}
+		inPlan := map[string]bool{}
+		for _, s := range current.Services {
+			inPlan[s.ID()] = true
+			w, evs, err := machine.Step(ctx, s)
+			if err != nil {
+				log.Error("release", "service", s.ID(), "err", err)
+			}
+			if w != nil {
+				weights[s.ID()] = w
+			}
+			for _, e := range evs {
+				log.Info("release event", "service", e.Service, "release", e.Release, "kind", e.Kind, "message", e.Message)
+			}
+			if err := queue.Put(evs); err != nil {
+				log.Error("queue events", "err", err)
+			}
+		}
+		for id := range weights {
+			if !inPlan[id] {
+				delete(weights, id)
+			}
+		}
+		if err := removeOrphanVersions(ctx, cfg.Runtime, inPlan); err != nil {
+			log.Error("remove versions of removed services", "err", err)
+		}
+		if err := applyProxy(ctx); err != nil {
+			log.Error("proxy", "err", err)
+		}
 	}
 	apply := func() {
 		effective, conflicts := MergeSystem(cfg.System, current)
@@ -146,8 +216,11 @@ func Run(ctx context.Context, cfg Config) error {
 	if enforce() {
 		apply()
 	}
+	tickReleases()
 	tick := time.NewTicker(cfg.Interval)
 	defer tick.Stop()
+	relTick := time.NewTicker(cfg.ReleaseTick)
+	defer relTick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -170,10 +243,13 @@ func Run(ctx context.Context, cfg Config) error {
 			lastRev.Store(p.Revision)
 			log.Info("applying plan", "revision", p.Revision)
 			apply()
+			tickReleases()
 		case <-tick.C:
 			if enforce() {
 				apply()
 			}
+		case <-relTick.C:
+			tickReleases()
 		}
 	}
 }
@@ -233,4 +309,105 @@ func sleep(ctx context.Context, d time.Duration) {
 func routesHash(r []plan.Route) [32]byte {
 	b, _ := json.Marshal(r)
 	return sha256.Sum256(b)
+}
+
+// effectiveRoutes expands routes that name plan services into the running
+// version containers with the release machine's weights. A route left with no
+// upstream (a first deploy still starting) is left out rather than failing the
+// whole proxy config.
+func effectiveRoutes(ctx context.Context, rt runtime.Runtime, p plan.Plan, weights map[string]map[string]int) ([]plan.Route, error) {
+	if len(p.Services) == 0 {
+		return p.Routes, nil
+	}
+	obs, err := rt.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	running := map[string]bool{}
+	for _, o := range obs {
+		if o.Running && o.Labels[LabelRelease] != "" {
+			running[o.Name] = true
+		}
+	}
+	services := map[string]plan.Service{}
+	for _, s := range p.Services {
+		services[s.ID()] = s
+	}
+	out := make([]plan.Route, 0, len(p.Routes))
+	for _, r := range p.Routes {
+		r.Upstreams = expandUpstreams(r, services, running, weights)
+		if len(r.Upstreams) > 0 {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// removeOrphanVersions removes version containers of services no longer in the plan.
+func removeOrphanVersions(ctx context.Context, rt runtime.Runtime, inPlan map[string]bool) error {
+	obs, err := rt.List(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, o := range obs {
+		if o.Labels[LabelManaged] != "true" || o.Labels[LabelRelease] == "" || inPlan[o.Labels[LabelService]] {
+			continue
+		}
+		if o.Running {
+			if err := rt.Stop(ctx, o.ID, 30*time.Second); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		if err := rt.Remove(ctx, o.ID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func tailInto(ctx context.Context, path string, w *metrics.Window, log *slog.Logger) {
+	samples := make(chan metrics.Sample, 1024)
+	go func() {
+		for {
+			if err := metrics.Tail(ctx, path, samples); err != nil {
+				log.Error("access log", "path", path, "err", err)
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			sleep(ctx, 5*time.Second)
+		}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case s := <-samples:
+			w.Add(s)
+		}
+	}
+}
+
+// deliverLoop sends queued events whenever there is a token, with backoff while
+// the server is unreachable.
+func deliverLoop(ctx context.Context, cfg Config, client func() (Client, bool), q *EventQueue) {
+	backoff := cfg.RetryMin
+	for ctx.Err() == nil {
+		wait := cfg.ReleaseTick
+		if c, ok := client(); ok {
+			if err := q.Deliver(ctx, c); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				cfg.Logger.Debug("events not delivered yet", "err", err)
+				wait = backoff
+				backoff = min(backoff*2, cfg.RetryMax)
+			} else {
+				backoff = cfg.RetryMin
+			}
+		}
+		sleep(ctx, wait)
+	}
 }

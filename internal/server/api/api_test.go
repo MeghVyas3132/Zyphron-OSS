@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
 
 type fakeStore struct {
@@ -18,6 +19,7 @@ type fakeStore struct {
 	tokens map[string]string // plain -> kind
 	plans  []plan.Plan
 	seq    int64
+	events map[string]release.Event
 	status plan.Status
 	audits []string
 }
@@ -38,6 +40,19 @@ func (f *fakeStore) PutPlan(_ context.Context, p plan.Plan) (int64, error) {
 	p.Revision = f.seq
 	f.plans = append(f.plans, p)
 	return p.Revision, nil
+}
+func (f *fakeStore) RecordEvents(_ context.Context, evs []release.Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.events == nil {
+		f.events = map[string]release.Event{}
+	}
+	for _, e := range evs {
+		if _, ok := f.events[e.ID]; !ok {
+			f.events[e.ID] = e
+		}
+	}
+	return nil
 }
 func (f *fakeStore) LatestRevision(context.Context) (int64, error) {
 	f.mu.Lock()
@@ -192,5 +207,26 @@ func TestAgentAheadOfServerGets409AndRevisionsJump(t *testing.T) {
 	}
 	if rec := do(t, h, "GET", "/v1/agent/plan?after=40&wait=0", "agent-t", ""); rec.Code != http.StatusOK {
 		t.Fatalf("agent did not get the new plan: %d", rec.Code)
+	}
+}
+
+func TestAgentEventsAreIdempotent(t *testing.T) {
+	f := newFake()
+	h := New(f, nil)
+	body := `[{"id":"demo-web-r2-1","service":"demo-web","release":"r2","kind":"release.started","message":"m","at":"2026-12-04T10:00:00Z"},
+	          {"id":"demo-web-r2-2","service":"demo-web","release":"r2","kind":"release.step","message":"m","numbers":{"weight":5},"at":"2026-12-04T10:00:01Z"}]`
+	for i := 0; i < 2; i++ {
+		if rec := do(t, h, "POST", "/v1/agent/events", "agent-t", body); rec.Code != http.StatusNoContent {
+			t.Fatalf("post %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	if len(f.events) != 2 {
+		t.Fatalf("stored %d events, want 2 (duplicates ignored)", len(f.events))
+	}
+	if rec := do(t, h, "POST", "/v1/agent/events", "owner-t", body); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("owner token posted agent events: %d", rec.Code)
+	}
+	if rec := do(t, h, "POST", "/v1/agent/events", "agent-t", `[{"id":""}]`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("event without id: %d", rec.Code)
 	}
 }
