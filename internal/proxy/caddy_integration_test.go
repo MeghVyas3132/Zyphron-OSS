@@ -8,10 +8,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/metrics"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -129,5 +132,67 @@ func TestCaddyWeightedSplit(t *testing.T) {
 	}
 	if got := share(t, url, "split.test", "b", 50); got != 1 {
 		t.Fatalf("after rejected load the old config should still serve: share b = %.3f", got)
+	}
+}
+
+// The agent's release analysis reads which upstream served each request from
+// Caddy's access log file.
+func TestCaddyAccessLogHasUpstream(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	rt, err := runtime.NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := time.Now().Format("150405")
+	netName := "zyphron-log-it-" + suffix
+	if err := rt.EnsureNetwork(ctx, netName); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
+	web := "zy-log-web-" + suffix
+	run(t, ctx, rt, plan.Container{Service: web, Name: web, Image: "traefik/whoami:v1.10", Networks: []string{netName}})
+
+	logDir := t.TempDir()
+	adminPort, httpPort := freePort(t), freePort(t)
+	boot := `{"admin":{"listen":"0.0.0.0:2019","origins":["127.0.0.1:` + fmt.Sprint(adminPort) + `"]}}`
+	run(t, ctx, rt, plan.Container{Service: "caddy-log", Name: "zy-log-caddy-" + suffix, Image: "caddy:2.11-alpine",
+		Networks: []string{netName},
+		Command:  []string{"sh", "-c", "echo '" + boot + "' > /tmp/boot.json && caddy run --config /tmp/boot.json"},
+		Volumes:  []plan.Mount{{Source: logDir, Target: "/logs"}},
+		Ports: []plan.Port{
+			{HostIP: "127.0.0.1", Host: adminPort, Container: 2019},
+			{HostIP: "127.0.0.1", Host: httpPort, Container: 80},
+		}})
+	c := Client{Admin: fmt.Sprintf("http://127.0.0.1:%d", adminPort)}
+	deadline := time.Now().Add(30 * time.Second)
+	for _, err := c.Current(ctx); err != nil; _, err = c.Current(ctx) {
+		if time.Now().After(deadline) {
+			t.Fatalf("caddy admin never came up: %v", err)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	a := Applier{Client: c, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
+		Options: Options{AdminListen: "0.0.0.0:2019", AdminOrigins: []string{fmt.Sprintf("127.0.0.1:%d", adminPort)},
+			HTTPPort: 80, AccessLog: true, AccessLogFile: "/logs/access.log"}}
+	if err := a.Apply(ctx, []plan.Route{{Hosts: []string{"log.test"},
+		Upstreams: []plan.Upstream{{Service: web, Port: 80, Weight: 1}}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	tailCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	samples := make(chan metrics.Sample, 10)
+	go func() { _ = metrics.Tail(tailCtx, filepath.Join(logDir, "access.log"), samples) }()
+	time.Sleep(300 * time.Millisecond)
+	share(t, fmt.Sprintf("http://127.0.0.1:%d/", httpPort), "log.test", "", 3) // fails the test unless all are 200
+	select {
+	case s := <-samples:
+		if s.Upstream != web+":80" || s.Status != 200 || s.Duration <= 0 {
+			t.Fatalf("sample = %+v", s)
+		}
+	case <-time.After(10 * time.Second):
+		b, _ := os.ReadFile(filepath.Join(logDir, "access.log"))
+		t.Fatalf("no sample from the access log; file:\n%s", b)
 	}
 }

@@ -164,3 +164,16 @@ func TestNoActiveCheckWithoutHealthPath(t *testing.T) {
 		t.Fatalf("no retry window:\n%s", b)
 	}
 }
+
+func TestAccessLogFileWriter(t *testing.T) {
+	routes := []plan.Route{{Hosts: []string{"a.example.com"}, Upstreams: []plan.Upstream{{Service: "web", Port: 80, Weight: 1}}}}
+	b, err := BuildConfig(routes, func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
+		Options{AccessLog: true, AccessLogFile: "/var/log/zyphron/access.log"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"writer":{"filename":"/var/log/zyphron/access.log","mode":"0644","output":"file","roll_keep":3,"roll_size_mb":20}`
+	if !strings.Contains(string(b), want) {
+		t.Fatalf("no file writer %s in:\n%s", want, b)
+	}
+}

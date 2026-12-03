@@ -18,6 +18,9 @@ type Options struct {
 	HTTPSPort    int
 	AutoHTTPS    bool // let Caddy obtain certificates and redirect HTTP to HTTPS
 	AccessLog    bool // JSON access logs with the chosen upstream, for canary analysis
+	// AccessLogFile writes the access log to this file (rolled at 20 MB, 3 kept)
+	// for the agent's tailer; empty means Caddy's default output (stderr).
+	AccessLogFile string
 }
 
 const accessLogger = "zyphron_access"
@@ -86,10 +89,7 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 	if o.AccessLog {
 		server["logs"] = map[string]any{"default_logger_name": accessLogger}
 		cfg["logging"] = map[string]any{"logs": map[string]any{
-			accessLogger: map[string]any{
-				"encoder": map[string]any{"format": "json"},
-				"include": []string{"http.log.access." + accessLogger},
-			},
+			accessLogger: accessLog(o.AccessLogFile),
 		}}
 	}
 	if o.AdminListen != "" {
@@ -110,3 +110,16 @@ func orDefault(v, d int) int {
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
+
+func accessLog(file string) map[string]any {
+	l := map[string]any{
+		"encoder": map[string]any{"format": "json"},
+		"include": []string{"http.log.access." + accessLogger},
+	}
+	if file != "" {
+		// 0644 so the agent (and tests running as a normal user) can read it; keep
+		// the directory itself private (0700).
+		l["writer"] = map[string]any{"output": "file", "filename": file, "mode": "0644", "roll_size_mb": 20, "roll_keep": 3}
+	}
+	return l
+}
