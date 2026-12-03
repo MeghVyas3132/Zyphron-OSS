@@ -6,7 +6,7 @@ Updated at the end of every work session.
 ## Now
 - Phase 1a plan: [plans/2026-12-04-phase-1a-releases.md](plans/2026-12-04-phase-1a-releases.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1a Task 1 (plan types for services, versions and release policies)
+- Current task: Phase 1a Task 7 (server model: projects, services, releases; plan compiler)
 
 ## Done
 - 2026-12-04: product locked, design, docs, Apache-2.0 licence, legacy Next.js dashboard removed, CNCF research ([CNCF.md](CNCF.md)), Phase 0 plan.
@@ -49,6 +49,22 @@ Updated at the end of every work session.
     --agent-token-file`, `--db-password-file`, a `zyphron-server` unit
   - active health checks only on a declared `health_path`; requests retry for 5 s
 - **Phase 0 done** ([plan](plans/2026-12-04-phase-0-foundation.md)).
+
+- 2026-12-04, Phase 1a Tasks 1–6:
+  - the plan can carry services with a stable and a candidate version, a strategy
+    and a release policy (spec defaults; every duration in the plan)
+  - each version runs in its own containers with its own address, so Caddy can
+    split traffic between versions
+  - the agent reads Caddy's access log (real Caddy 2.11 lines in the tests) and
+    keeps per-version request, 5xx and p95 windows
+  - analysis rules with the numbers in every verdict
+  - the release state machine: blue-green, canary, rolling and recreate,
+    readiness, release command before traffic, post-release watch, rollback,
+    manual promote/pause/resume/abort, resumes after an agent restart, holds when
+    stable dies mid-canary
+  - the agent runs releases on its own tick, pushes weights to Caddy, and queues
+    events on disk until the server has them (exactly once)
+  - CI actions moved to Node 24
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
