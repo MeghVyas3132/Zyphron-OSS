@@ -56,3 +56,11 @@ frontend/.next/
 frontend/playwright-report/
 frontend/test-results/
 test-results/
+
+# Go build output
+/bin/
+/dist/
+coverage.out
+
+# Local agent workspace
+.superpowers/

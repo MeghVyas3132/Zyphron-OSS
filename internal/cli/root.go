@@ -1,0 +1,16 @@
+// Package cli wires the zyphron command line: server, agent and client commands.
+package cli
+
+import "github.com/spf13/cobra"
+
+// NewRoot returns the root zyphron command with all subcommands registered.
+func NewRoot() *cobra.Command {
+	root := &cobra.Command{
+		Use:           "zyphron",
+		Short:         "Your own cloud, on your own server",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.AddCommand(newVersionCmd())
+	return root
+}

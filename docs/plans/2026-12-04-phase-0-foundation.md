@@ -41,12 +41,12 @@
 **Interfaces:**
 - Produces: `cli.NewRoot() *cobra.Command` with subcommands registered by later tasks via `root.AddCommand`; `version.Version, version.Commit string` (set by `-ldflags`).
 
-- [ ] **Step 1: Failing test** `TestVersionCommandPrintsVersion`: executing root with args `["version"]` writes a line containing `zyphron` and `version.Version`.
-- [ ] **Step 2:** `go test ./internal/cli/...` → FAIL (package missing).
-- [ ] **Step 3:** Implement root + version command; `main.go` calls `cli.NewRoot().Execute()` and exits 1 on error.
-- [ ] **Step 4:** `go test ./... && go vet ./...` → PASS. `make build` produces `bin/zyphron`; `bin/zyphron version` prints version.
-- [ ] **Step 5:** CI workflow: matrix `runs-on: [ubuntu-24.04, ubuntu-24.04-arm]`; steps checkout, setup-go (go-version-file), `go vet`, `golangci-lint`, `go test -race ./...`, integration job `go test -tags integration ./...` (Docker available on hosted runners).
-- [ ] **Step 6:** Commit `feat: go module, CLI skeleton, CI and project hygiene`.
+- [x] **Step 1: Failing test** `TestVersionCommandPrintsVersion`: executing root with args `["version"]` writes a line containing `zyphron` and `version.Version`.
+- [x] **Step 2:** `go test ./internal/cli/...` → FAIL (package missing).
+- [x] **Step 3:** Implement root + version command; `main.go` calls `cli.NewRoot().Execute()` and exits 1 on error.
+- [x] **Step 4:** `go test ./... && go vet ./...` → PASS. `make build` produces `bin/zyphron`; `bin/zyphron version` prints version.
+- [x] **Step 5:** CI workflow: matrix `runs-on: [ubuntu-24.04, ubuntu-24.04-arm]`; steps checkout, setup-go (go-version-file), `go vet`, `golangci-lint`, `go test -race ./...`, integration job `go test -tags integration ./...` (Docker available on hosted runners).
+- [x] **Step 6:** Commit `feat: go module, CLI skeleton, CI and project hygiene`.
 
 ### Task 2: Node plan types and validation
 

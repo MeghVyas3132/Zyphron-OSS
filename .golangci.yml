@@ -1,0 +1,19 @@
+version: "2"
+linters:
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - misspell
+    - bodyclose
+    - gosec
+  settings:
+    gosec:
+      excludes:
+        - G204 # subprocess with variable args: the agent runs docker/restic on purpose
+formatters:
+  enable:
+    - gofmt
+    - goimports
