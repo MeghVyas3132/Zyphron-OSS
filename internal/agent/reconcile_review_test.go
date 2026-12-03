@@ -205,8 +205,9 @@ func TestNamedVolumeChangeRequiresRecreate(t *testing.T) {
 		t.Fatalf("explicit recreate failed: %v", res.Errors)
 	}
 	calls := strings.Join(rt.Calls, "\n")
-	if strings.Index(calls, "stop "+old) > strings.Index(calls, "start ") && strings.Index(calls, "start ") >= 0 {
-		t.Fatalf("recreate started the new instance before stopping the old one:\n%s", calls)
+	stopped, created := strings.Index(calls, "stop "+old), strings.LastIndex(calls, "create db-")
+	if stopped < 0 || created < 0 || stopped > created {
+		t.Fatalf("recreate must stop the old instance before creating the new one:\n%s", calls)
 	}
 }
 

@@ -234,11 +234,3 @@ func routesHash(r []plan.Route) [32]byte {
 	b, _ := json.Marshal(r)
 	return sha256.Sum256(b)
 }
-
-func withErr(m map[string]string, k string, err error) map[string]string {
-	if m == nil {
-		m = map[string]string{}
-	}
-	m[k] = err.Error()
-	return m
-}

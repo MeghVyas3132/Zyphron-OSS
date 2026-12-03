@@ -17,11 +17,11 @@ func TestDBURLWithPasswordFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "postgres://zyphron:s3cr%2Ft%40x@127.0.0.1:5433/zyphron?sslmode=disable"
+	want := "postgres://zyphron:s3cr%2Ft%40x@127.0.0.1:5433/zyphron?sslmode=disable" //nolint:gosec // test fixture
 	if got != want {
 		t.Fatalf("dbURL = %s, want %s", got, want)
 	}
-	if got, _ := dbURL("postgres://a:b@h/d", ""); got != "postgres://a:b@h/d" {
+	if got, _ := dbURL("postgres://a:b@h/d", ""); got != "postgres://a:b@h/d" { //nolint:gosec // test fixture
 		t.Fatalf("no password file changed the URL: %s", got)
 	}
 	if _, err := dbURL("postgres://a@h/d", filepath.Join(dir, "missing")); err == nil {
