@@ -6,7 +6,7 @@ Updated at the end of every work session.
 ## Now
 - Phase 1a plan: [plans/2026-12-04-phase-1a-releases.md](plans/2026-12-04-phase-1a-releases.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 0 final review fixes, then Phase 1a Task 1
+- Current task: Phase 1a Task 1 (plan types for services, versions and release policies)
 
 ## Done
 - 2026-12-04: product locked, design, docs, Apache-2.0 licence, legacy Next.js dashboard removed, CNCF research ([CNCF.md](CNCF.md)), Phase 0 plan.
@@ -27,7 +27,58 @@ Updated at the end of every work session.
   - GoReleaser and cosign release workflow; `install.sh`, tested from real archives (a tampered archive is rejected)
   - `docs/INSTALL.md`
   - golangci-lint clean; every suite green locally and in CI
+- 2026-12-04, Phase 0 final review (independent reviewer, whole branch). It found
+  two critical and ten important problems; all but one are fixed, each with a
+  test that failed first:
+  - a missing or corrupt plan file plus `system.yaml` would have removed every app
+    container; without a server plan the agent now touches system components only
+  - the edge handover redirected containers' outbound :80/:443 traffic (payment
+    APIs, ACME) to the new edge; it now redirects only traffic to the host itself
+  - the handover now refuses to switch unless every site completes a TLS
+    handshake, and rolls back if 443 fails afterwards
+  - replacements run in phases (start and settle, update Caddy, drain, then
+    retire); an interrupted replacement keeps the old container
+  - containers without a health check must stay up for 10 s with no restarts
+  - failing services back off (1 min, doubling to 30 min); images are pulled
+    only when missing
+  - containers with host ports or named volumes never run twice; a changed spec
+    needs `update: recreate` in the plan (that is a restart, chosen by the owner)
+  - the server answers 409 to an agent that is ahead of it (database reset or
+    restored) and moves its revisions past the agent's
+  - install order works: the agent runs before its token exists, `server init
+    --agent-token-file`, `--db-password-file`, a `zyphron-server` unit
+  - active health checks only on a declared `health_path`; requests retry for 5 s
 - **Phase 0 done** ([plan](plans/2026-12-04-phase-0-foundation.md)).
+
+## Decisions made without the owner (Phase 0)
+Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
+- The edge handover is **not ready for a production host**: it is rehearsed with
+  Zyphron's Caddy on the host network, but `system.yaml` runs it as a bridge
+  container (client IPs, docker-proxy, UDP/443, IPv6 and the permanent step are
+  not settled). Roadmap task "edge topology" before Phase 2. Cost if wrong: none
+  until someone runs it on a real host first; its README says not to.
+- Phase 0 rehearses on Docker-in-Docker, not a VM; an Ubuntu 22.04 arm64 VM
+  rehearsal comes before Phase 2.
+- The Caddy admin API is a Unix socket, so app containers cannot reconfigure it.
+- Backups are two restic snapshots (database, files); a dump that fails part-way
+  is forgotten.
+- CI actions still run on Node 20; to bump in Phase 1a.
+
+## Known small issues (deferred)
+- Status reports can arrive out of order; an older one may overwrite a newer one.
+- The Caddy client opens a new connection pool per call.
+- Backups: a partial snapshot's cleanup can be skipped on cancellation; the
+  restore-test Postgres has no memory limit; backup images are always pulled.
+- Plan validation does not check empty names, service name characters or mount targets.
+- The end-to-end test reconciles the developer's real Docker; scope it by label.
+- `plan apply --token` puts the token in argv.
+- install.sh's cosign identity accepts any workflow; actions pinned by tag, not SHA.
+- A stale Caddy admin socket after an unclean exit is not cleaned up.
+- `Route.TLS` is unused.
+- Missing tests: malformed or hung server responses, proxy retry at agent level,
+  real Caddy over the Unix socket.
+- The agent re-applies Caddy only when routes change; a lost Caddy config volume
+  is not noticed until then.
 
 ## Gates that need the owner
 These are never done automatically:

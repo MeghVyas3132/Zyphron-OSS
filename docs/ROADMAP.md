@@ -40,6 +40,9 @@ rolled back automatically with an email showing why; Zyphron deploys itself at
 
 ## Phase 2 — Migration
 - Adopted containers: take over running stateful containers permanently, never restarting them.
+- Edge topology: decide how Zyphron's Caddy is networked (host network, or DNAT
+  to the container) so clients keep their real addresses, cover UDP/443 and
+  IPv6, and rehearse the permanent step. Required before the handover below.
 - Edge handover on the production server.
 - Each existing app moved in with zero failed requests, measured from outside;
   the paying app last.
