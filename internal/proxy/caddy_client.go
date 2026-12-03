@@ -1,0 +1,104 @@
+package proxy
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+// Client talks to Caddy's admin API.
+type Client struct {
+	Admin string       // base URL, e.g. http://127.0.0.1:2019
+	HTTP  *http.Client // optional; defaults to a client with a 10 s timeout
+}
+
+func (c Client) http() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return &http.Client{Timeout: 10 * time.Second}
+}
+
+// Load replaces Caddy's whole config. Caddy applies it atomically: on error the
+// running config stays in place.
+func (c Client) Load(ctx context.Context, cfg []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.Admin, "/")+"/load", bytes.NewReader(cfg))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return fmt.Errorf("caddy load: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return fmt.Errorf("caddy load: %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	return nil
+}
+
+// Current returns Caddy's running config.
+func (c Client) Current(ctx context.Context) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.Admin, "/")+"/config/", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("caddy config: %w", err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("caddy config: %s: %s", resp.Status, b)
+	}
+	return b, nil
+}
+
+// ApplyWithRetry loads cfg, retrying with a short backoff. It never sends an
+// empty config.
+func ApplyWithRetry(ctx context.Context, c Client, cfg []byte, attempts int) error {
+	if len(bytes.TrimSpace(cfg)) == 0 {
+		return errors.New("refusing to load an empty Caddy config")
+	}
+	var err error
+	for i := 0; i < attempts; i++ {
+		if err = c.Load(ctx, cfg); err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(i+1) * 100 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("after %d attempts: %w", attempts, err)
+}
+
+// Applier builds and loads the config for a set of routes.
+type Applier struct {
+	Client       Client
+	UpstreamAddr func(service string, port int) string
+	Options      Options
+}
+
+// Apply renders routes and loads them into Caddy.
+func (a Applier) Apply(ctx context.Context, routes []plan.Route) error {
+	cfg, err := BuildConfig(routes, a.UpstreamAddr, a.Options)
+	if err != nil {
+		return err
+	}
+	return ApplyWithRetry(ctx, a.Client, cfg, 3)
+}

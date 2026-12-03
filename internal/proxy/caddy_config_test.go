@@ -1,0 +1,121 @@
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+var update = flag.Bool("update", false, "rewrite golden files")
+
+func dockerDNS(service string, port int) string { return service + ":" + itoa(port) }
+
+func basicRoutes() []plan.Route {
+	return []plan.Route{{
+		Hosts: []string{"app.zyphron.art"},
+		Upstreams: []plan.Upstream{
+			{Service: "web-blue", Port: 3000, Weight: 90},
+			{Service: "web-green", Port: 3000, Weight: 10},
+		},
+		HealthPath: "/healthz",
+	}}
+}
+
+func TestBuildConfigGolden(t *testing.T) {
+	cfg, err := BuildConfig(basicRoutes(), dockerDNS, Options{AdminListen: "localhost:2019", HTTPPort: 80, AccessLog: true})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	var pretty map[string]any
+	if err := json.Unmarshal(cfg, &pretty); err != nil {
+		t.Fatalf("config is not JSON: %v", err)
+	}
+	golden := "testdata/basic.golden.json"
+	if *update {
+		if err := os.WriteFile(golden, cfg, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatalf("read golden (run with -update to create): %v", err)
+	}
+	if string(want) != string(cfg) {
+		t.Fatalf("config differs from %s:\n%s", golden, cfg)
+	}
+}
+
+func TestBuildConfigWeightsFollowUpstreamOrder(t *testing.T) {
+	cfg, _ := BuildConfig(basicRoutes(), dockerDNS, Options{HTTPPort: 80})
+	s := string(cfg)
+	if !strings.Contains(s, `"weighted_round_robin"`) || !strings.Contains(s, `"weights":[90,10]`) {
+		t.Fatalf("weights missing or reordered: %s", s)
+	}
+	if strings.Index(s, "web-blue:3000") > strings.Index(s, "web-green:3000") {
+		t.Fatal("upstreams not in plan order")
+	}
+}
+
+func TestBuildConfigRejectsZeroUpstreams(t *testing.T) {
+	r := basicRoutes()
+	r[0].Upstreams = nil
+	if _, err := BuildConfig(r, dockerDNS, Options{HTTPPort: 80}); err == nil {
+		t.Fatal("route without upstreams accepted")
+	}
+}
+
+func TestClientKeepsRunningConfigOnReject(t *testing.T) {
+	var posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/load" {
+			posts.Add(1)
+			b, _ := io.ReadAll(r.Body)
+			if len(b) == 0 {
+				t.Error("empty body sent to /load")
+			}
+			http.Error(w, `{"error":"loading config: bad weights"}`, http.StatusBadRequest)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := Client{Admin: srv.URL}
+	err := ApplyWithRetry(context.Background(), c, []byte(`{"apps":{}}`), 3)
+	if err == nil || !strings.Contains(err.Error(), "bad weights") {
+		t.Fatalf("want Caddy's error, got %v", err)
+	}
+	if posts.Load() != 3 {
+		t.Fatalf("want 3 attempts, got %d", posts.Load())
+	}
+	if err := ApplyWithRetry(context.Background(), c, nil, 3); err == nil {
+		t.Fatal("empty config was accepted")
+	}
+	if posts.Load() != 3 {
+		t.Fatal("empty config was sent to Caddy")
+	}
+}
+
+func TestClientLoadSuccess(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = r.Method + " " + r.URL.Path + " " + r.Header.Get("Content-Type") + " " + string(b)
+	}))
+	defer srv.Close()
+	if err := (Client{Admin: srv.URL}).Load(context.Background(), []byte(`{"x":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got != `POST /load application/json {"x":1}` {
+		t.Fatalf("request was %q", got)
+	}
+}

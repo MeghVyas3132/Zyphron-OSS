@@ -1,0 +1,133 @@
+//go:build integration
+
+package proxy
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
+)
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func run(t *testing.T, ctx context.Context, rt *runtime.Docker, c plan.Container) {
+	t.Helper()
+	if err := rt.Pull(ctx, c.Image); err != nil {
+		t.Fatal(err)
+	}
+	id, err := rt.Create(ctx, c, map[string]string{"art.zyphron.test": "proxy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
+	if err := rt.Start(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// share sends n requests and returns the fraction answered by name.
+func share(t *testing.T, url, host, name string, n int) float64 {
+	t.Helper()
+	hits := 0
+	for i := 0; i < n; i++ {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("request %d: status %d: %s", i, resp.StatusCode, b)
+		}
+		if strings.Contains(string(b), "Name: "+name) {
+			hits++
+		}
+	}
+	return float64(hits) / float64(n)
+}
+
+func TestCaddyWeightedSplit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	rt, err := runtime.NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := time.Now().Format("150405")
+	netName := "zyphron-proxy-it-" + suffix
+	if err := rt.EnsureNetwork(ctx, netName); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
+
+	for _, n := range []string{"a", "b"} {
+		run(t, ctx, rt, plan.Container{Service: "whoami-" + n, Name: "zy-it-whoami-" + n + "-" + suffix,
+			Image: "traefik/whoami:v1.10", Env: map[string]string{"WHOAMI_NAME": n}, Networks: []string{netName}})
+	}
+	adminPort, httpPort := freePort(t), freePort(t)
+	boot := `{"admin":{"listen":"0.0.0.0:2019","origins":["127.0.0.1:` + fmt.Sprint(adminPort) + `"]}}`
+	run(t, ctx, rt, plan.Container{Service: "caddy", Name: "zy-it-caddy-" + suffix, Image: "caddy:2.11-alpine",
+		Networks: []string{netName},
+		Command:  []string{"sh", "-c", "echo '" + boot + "' > /tmp/boot.json && caddy run --config /tmp/boot.json"},
+		Ports: []plan.Port{
+			{HostIP: "127.0.0.1", Host: adminPort, Container: 2019},
+			{HostIP: "127.0.0.1", Host: httpPort, Container: 80},
+		}})
+
+	c := Client{Admin: fmt.Sprintf("http://127.0.0.1:%d", adminPort)}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := c.Current(ctx); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("caddy admin never came up: %v", err)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+
+	a := Applier{Client: c, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
+		Options: Options{AdminListen: "0.0.0.0:2019", AdminOrigins: []string{fmt.Sprintf("127.0.0.1:%d", adminPort)}, HTTPPort: 80, AccessLog: true}}
+	route := func(wa, wb int) []plan.Route {
+		return []plan.Route{{Hosts: []string{"split.test"}, Upstreams: []plan.Upstream{
+			{Service: "whoami-a", Port: 80, Weight: wa}, {Service: "whoami-b", Port: 80, Weight: wb}}}}
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/", httpPort)
+
+	if err := a.Apply(ctx, route(90, 10)); err != nil {
+		t.Fatalf("apply 90/10: %v", err)
+	}
+	if got := share(t, url, "split.test", "b", 1000); got < 0.05 || got > 0.15 {
+		t.Fatalf("90/10 split: share of b = %.3f, want 0.05..0.15", got)
+	}
+	if err := a.Apply(ctx, route(0, 100)); err != nil {
+		t.Fatalf("apply 0/100: %v", err)
+	}
+	if got := share(t, url, "split.test", "b", 200); got != 1 {
+		t.Fatalf("0/100 split: share of b = %.3f, want 1", got)
+	}
+	// A config Caddy rejects leaves the running config in place.
+	if err := ApplyWithRetry(ctx, c, []byte(`{"apps":{"http":{"servers":{"x":{"listen":["not a port"]}}}}}`), 1); err == nil {
+		t.Fatal("caddy accepted an invalid config")
+	}
+	if got := share(t, url, "split.test", "b", 50); got != 1 {
+		t.Fatalf("after rejected load the old config should still serve: share b = %.3f", got)
+	}
+}

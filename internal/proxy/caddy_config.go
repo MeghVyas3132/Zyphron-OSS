@@ -1,0 +1,110 @@
+// Package proxy turns plan routes into Caddy JSON config and loads it through
+// Caddy's admin API.
+package proxy
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+// Options controls the parts of the Caddy config that are not routes.
+type Options struct {
+	AdminListen  string   // e.g. "localhost:2019" or "unix//run/zyphron/caddy-admin.sock"
+	AdminOrigins []string // allowed admin origins when Caddy is reached through a mapped port
+	HTTPPort     int
+	HTTPSPort    int
+	AutoHTTPS    bool // let Caddy obtain certificates and redirect HTTP to HTTPS
+	AccessLog    bool // JSON access logs with the chosen upstream, for canary analysis
+}
+
+const accessLogger = "zyphron_access"
+
+// BuildConfig renders the complete Caddy config for routes. It fails rather than
+// return a partial config.
+func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int) string, o Options) ([]byte, error) {
+	caddyRoutes := make([]any, 0, len(routes))
+	for i, r := range routes {
+		if len(r.Hosts) == 0 {
+			return nil, fmt.Errorf("route %d has no hosts", i)
+		}
+		if len(r.Upstreams) == 0 {
+			return nil, fmt.Errorf("route %d (%s) has no upstreams", i, r.Hosts[0])
+		}
+		ups := make([]any, 0, len(r.Upstreams))
+		weights := make([]int, 0, len(r.Upstreams))
+		for _, u := range r.Upstreams {
+			ups = append(ups, map[string]any{"dial": upstreamAddr(u.Service, u.Port)})
+			weights = append(weights, u.Weight)
+		}
+		healthPath := r.HealthPath
+		if healthPath == "" {
+			healthPath = "/"
+		}
+		proxy := map[string]any{
+			"handler":   "reverse_proxy",
+			"upstreams": ups,
+			"load_balancing": map[string]any{
+				"selection_policy": map[string]any{"policy": "weighted_round_robin", "weights": weights},
+			},
+			"health_checks": map[string]any{
+				"active":  map[string]any{"uri": healthPath, "interval": "5s", "timeout": "3s"},
+				"passive": map[string]any{"fail_duration": "10s"},
+			},
+		}
+		handlers := []any{}
+		if o.AccessLog {
+			handlers = append(handlers, map[string]any{
+				"handler": "log_append", "key": "upstream", "value": "{http.reverse_proxy.upstream.hostport}",
+			})
+		}
+		handlers = append(handlers, proxy)
+		caddyRoutes = append(caddyRoutes, map[string]any{
+			"match":    []any{map[string]any{"host": r.Hosts}},
+			"handle":   handlers,
+			"terminal": true,
+		})
+	}
+
+	listen := []string{":" + strconv.Itoa(orDefault(o.HTTPPort, 80))}
+	server := map[string]any{"listen": listen, "routes": caddyRoutes}
+	if o.AutoHTTPS {
+		server["listen"] = append(listen, ":"+strconv.Itoa(orDefault(o.HTTPSPort, 443)))
+	} else {
+		server["automatic_https"] = map[string]any{"disable": true}
+	}
+	cfg := map[string]any{
+		"apps": map[string]any{"http": map[string]any{
+			"http_port": orDefault(o.HTTPPort, 80), "https_port": orDefault(o.HTTPSPort, 443),
+			"servers": map[string]any{"zyphron": server},
+		}},
+	}
+	if o.AccessLog {
+		server["logs"] = map[string]any{"default_logger_name": accessLogger}
+		cfg["logging"] = map[string]any{"logs": map[string]any{
+			accessLogger: map[string]any{
+				"encoder": map[string]any{"format": "json"},
+				"include": []string{"http.log.access." + accessLogger},
+			},
+		}}
+	}
+	if o.AdminListen != "" {
+		admin := map[string]any{"listen": o.AdminListen}
+		if len(o.AdminOrigins) > 0 {
+			admin["origins"] = o.AdminOrigins
+		}
+		cfg["admin"] = admin
+	}
+	return json.Marshal(cfg)
+}
+
+func orDefault(v, d int) int {
+	if v == 0 {
+		return d
+	}
+	return v
+}
+
+func itoa(i int) string { return strconv.Itoa(i) }
