@@ -564,8 +564,9 @@ server (Ubuntu 22.04 arm64 VM with the same Compose projects and dummy data).
   plan, release, ci, github, caddy, docker, build, detect, domains, notify, backup,
   …), `web/` (templates, static assets), `deploy/` (system.yaml, systemd units,
   custom Caddy build), `docs/`.
-- The old TypeScript (`backend/`, `frontend/`, `cli/`, `landing/`, `helm/`,
-  compose files) stays read-only as reference until each part is replaced, then
+- The old TypeScript (`backend/`, `cli/`, `landing/`, `helm/`, compose files)
+  stays read-only as reference (the Next.js `frontend/` was removed on
+  2026-12-04; the new dashboard is designed from scratch) until each part is replaced, then
   is deleted. The TS detector's rules are ported, not wrapped.
 
 ## 11. Left to the builder

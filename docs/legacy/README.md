@@ -3,7 +3,9 @@
 > **Legacy.** This is the README of the earlier TypeScript implementation
 > (`backend/`, `frontend/`, `cli/`, `landing/`, `helm/`). Zyphron is being
 > rewritten in Go; see the [main README](../../README.md). This code stays as a
-> reference until each part is replaced, then it is removed.
+> reference until each part is replaced, then it is removed. The `frontend/`
+> dashboard described below has already been removed (December 2026); the
+> compose files and Helm chart that reference it no longer build as-is.
 
 
 Single platform to deploy apps from Git repositories with real-time logs, environment management, multi-service Compose support, and built-in observability.

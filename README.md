@@ -13,9 +13,10 @@ off-server backups that are actually restore-tested.
 > **Status: being rewritten in Go.** The product is locked and the design is
 > under review. The Go implementation has not shipped yet, so everything below
 > describes the product being built, not shipped behaviour. The earlier
-> TypeScript implementation (`backend/`, `frontend/`, `cli/`, `landing/`, `helm/`)
-> stays in the repo as a reference until each part is replaced; its docs are in
-> [`docs/legacy/`](docs/legacy/README.md).
+> TypeScript implementation (`backend/`, `cli/`, `landing/`, `helm/`) stays in
+> the repo as a reference until each part is replaced; its docs are in
+> [`docs/legacy/`](docs/legacy/README.md). The old Next.js dashboard has been
+> removed; the new dashboard will be designed from scratch.
 
 ## What Zyphron does
 
@@ -148,6 +149,10 @@ Version 1 is phases 0–2. See [ROADMAP](docs/ROADMAP.md).
 - [Roadmap](docs/ROADMAP.md): phases and "done" criteria
 - [Legacy TypeScript implementation](docs/legacy/README.md)
 - [Market positioning report](docs/Zyphron%20market%20positioning%20report.md) (May 2026, written for the earlier version)
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 ## Documentation policy
 
