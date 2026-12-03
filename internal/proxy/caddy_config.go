@@ -39,20 +39,22 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 			ups = append(ups, map[string]any{"dial": upstreamAddr(u.Service, u.Port)})
 			weights = append(weights, u.Weight)
 		}
-		healthPath := r.HealthPath
-		if healthPath == "" {
-			healthPath = "/"
+		// Active checks only on a path the app declares healthy: probing "/" marks
+		// apps whose root redirects or 404s as down. Passive checks always.
+		health := map[string]any{"passive": map[string]any{"fail_duration": "10s"}}
+		if r.HealthPath != "" {
+			health["active"] = map[string]any{"uri": r.HealthPath, "interval": "5s", "timeout": "3s"}
 		}
 		proxy := map[string]any{
 			"handler":   "reverse_proxy",
 			"upstreams": ups,
 			"load_balancing": map[string]any{
 				"selection_policy": map[string]any{"policy": "weighted_round_robin", "weights": weights},
+				// Retry another (or the same) upstream for a few seconds rather than
+				// fail a request while an upstream restarts or is being retired.
+				"try_duration": "5s",
 			},
-			"health_checks": map[string]any{
-				"active":  map[string]any{"uri": healthPath, "interval": "5s", "timeout": "3s"},
-				"passive": map[string]any{"fail_duration": "10s"},
-			},
+			"health_checks": health,
 		}
 		handlers := []any{}
 		if o.AccessLog {

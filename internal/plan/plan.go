@@ -65,10 +65,12 @@ type HealthCheck struct {
 
 // Route sends traffic for some hostnames to weighted upstream services.
 type Route struct {
-	Hosts      []string   `json:"hosts"`
-	Upstreams  []Upstream `json:"upstreams"`
-	HealthPath string     `json:"health_path,omitempty"`
-	TLS        bool       `json:"tls,omitempty"`
+	Hosts     []string   `json:"hosts"`
+	Upstreams []Upstream `json:"upstreams"`
+	// HealthPath enables active health checks on that path (2xx = healthy);
+	// without it only failed requests mark an upstream down.
+	HealthPath string `json:"health_path,omitempty"`
+	TLS        bool   `json:"tls,omitempty"`
 }
 
 // Upstream is one service behind a route and its share of traffic.

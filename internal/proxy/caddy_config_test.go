@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -141,5 +142,25 @@ func TestClientOverUnixSocket(t *testing.T) {
 	}
 	if got != `POST /load {"x":1}` {
 		t.Fatalf("request was %q", got)
+	}
+}
+
+// I10: without a health_path, an active check on "/" would mark apps whose root
+// redirects or 404s as down (503 for the whole host). Passive checks only.
+func TestNoActiveCheckWithoutHealthPath(t *testing.T) {
+	routes := []plan.Route{{Hosts: []string{"a.example.com"}, Upstreams: []plan.Upstream{{Service: "web", Port: 80, Weight: 1}}}}
+	b, err := BuildConfig(routes, func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) }, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"active"`) {
+		t.Fatalf("active health check without a health_path:\n%s", b)
+	}
+	if !strings.Contains(string(b), `"passive"`) {
+		t.Fatal("passive health check missing")
+	}
+	// Requests retry for a few seconds instead of failing while an upstream restarts.
+	if !strings.Contains(string(b), `"try_duration":"5s"`) {
+		t.Fatalf("no retry window:\n%s", b)
 	}
 }
