@@ -1,0 +1,106 @@
+# Zyphron — Decisions
+
+Short records of the decisions behind the Go rewrite: what was decided, what else
+was considered and why. Newest last. Each one can be revisited with a new entry.
+
+## D1. Rewrite everything in Go (2026-12-04)
+- **Decided:** one Go binary with three roles: `server`, `agent` and the CLI.
+- **Considered:** (A) keep the TypeScript stack and let the API drive Docker;
+  (B) TypeScript control plane plus a Go node agent.
+- **Why:** one language and one artifact; low memory on a 2-CPU / 11 GB ARM
+  server; the same language as Docker, Caddy, Prometheus and OpenTelemetry. Most of
+  the TypeScript services described features without executing them (only the
+  builder, deployer and stress-test services touched Docker), so less is lost
+  than the line count suggests.
+- **Cost:** a longer road to the first deploy. The TypeScript code stays as a
+  reference until replaced, and the framework detector's rules are ported.
+
+## D2. Control plane / node agent split (2026-12-04)
+- **Decided:** the server stores desired state; a host agent is the only process
+  touching Docker and Caddy, reconciles to the plan and keeps the last plan if the
+  server is down.
+- **Why:** root-equivalent access lives in one small program instead of the web
+  API; apps keep serving and rollbacks finish during server outages; a second node
+  only needs another agent.
+
+## D3. Caddy as the edge, not Traefik (2026-12-04)
+- **Decided:** a custom Caddy build, configured by the agent through the admin API.
+- **Why:** the target server already runs Caddy, so live sites never change
+  proxy. Caddy offers weighted upstreams, active and passive health checks,
+  on-demand TLS for custom domains, DNS-01 wildcard certificates and per-upstream
+  access-log fields for canary analysis.
+
+## D4. No Kubernetes, Swarm or Nomad (2026-12-04)
+- **Why:** k3s plus Argo Rollouts costs about 1 GB of RAM and turns Zyphron into
+  glue around other tools; Swarm cannot split traffic by weight, so no real
+  canary; Nomad is no longer open source (BSL since 2023).
+
+## D5. Rules, not AI (2026-12-04)
+- **Decided:** every automatic decision (promote, roll back, raise a limit,
+  open an incident) follows explicit, documented rules with thresholds, and is
+  reported with the numbers that triggered it.
+- **Why:** predictable, explainable, testable.
+
+## D6. Own domain: `zyphron.art` (2026-12-04)
+- **Decided:** on the reference install, projects default to `<project>.zyphron.art`; the dashboard is at
+  `zyphron.art`; Zyphron's self-deployed project answers at `zyphron.zyphron.art`.
+- **Why:** one wildcard DNS record and one wildcard certificate cover every
+  project and preview; the owner's other domains are untouched and mapped per project.
+- **Consequence:** project and preview names stay one label deep
+  (`pr-42-app.zyphron.art`) so that Cloudflare's free certificate still covers
+  them when the proxy is on.
+
+## D7. DNS providers for DNS only; Cloudflare proxy off by default (2026-12-04)
+- **Why:** with the proxy off, Zyphron sees real client IPs and true latency
+  (which the canary analysis needs), and there are no proxy limits on request
+  time or upload size. A per-project switch turns the proxy on where DDoS
+  protection matters.
+
+## D8. Zyphron runs CI/CD itself (2026-12-04)
+- **Decided:** a GitHub App and webhooks; Zyphron runs tests, builds and releases
+  and reports back to GitHub. Users write no workflow files.
+- **Why:** one place for the whole path from commit to production, which is
+  also what lets the release analysis connect a bad version to its commit.
+
+## D9. Garage instead of MinIO for buckets (2026-12-04)
+- **Why:** MinIO stopped publishing free binaries and container images in
+  October 2025 and moved community features to its enterprise product. Garage is
+  actively released, small, S3-compatible and ships arm64 images.
+
+## D10. VictoriaLogs instead of Elasticsearch/ELK (2026-12-04)
+- **Why:** Elasticsearch alone wants 1–2 GB of RAM. VictoriaLogs runs in a
+  fraction of that and accepts OpenTelemetry logs directly.
+
+## D11. Honest uptime (2026-12-04)
+- **Decided:** "zero downtime" covers every change Zyphron makes. Host reboots and
+  restarts of single-instance stateful services are scheduled and announced, not
+  hidden. Uptime is measured and published per service.
+- **Why:** one server cannot promise 100%; the second node is the path beyond this.
+
+## D12. Open source, installable by anyone (2026-12-04)
+- **Decided:** Zyphron supports Linux amd64 and arm64, any base domain, the common
+  DNS providers (wildcard certificates via their APIs, per-host certificates
+  without one), any S3-compatible, SFTP or local backup target, a `lite` profile
+  for 2 GB servers, a one-command installer, signed releases and a licence. Each
+  install has one owner.
+- **Why:** it is an open-source project, not only the maintainer's platform.
+- **Cost:** every component and test runs on both architectures; the installer
+  and first-run wizard become v1 work.
+
+## D13. Existing stateful containers are adopted, never restarted (2026-12-04)
+- **Decided:** containers Zyphron did not create and must not interrupt (for
+  example a production Postgres) become an "adopted" resource. Zyphron monitors,
+  backs up, routes to them and changes networks and limits live, but never
+  stops, restarts or recreates them on its own.
+- **Considered:** one announced restart of a few seconds to bring them fully under
+  Zyphron. Rejected by the maintainer: no downtime for the paying app.
+- **Why it's a feature:** "import a running server without restarting anything"
+  is something Coolify and Dokploy don't offer.
+
+## D14. Phase 1 staging behind the existing edge (2026-12-04)
+- **Decided:** with no second server available, Zyphron's own hostnames are
+  served on the reference server through one added site file in the existing
+  Caddy (graceful reload, other sites untouched, removable), until the edge
+  handover in Phase 2. Zyphron runs under strict CPU and memory caps.
+- **Considered:** handing over the edge at the end of Phase 0 (riskier, earlier);
+  a separate staging server (not available).
