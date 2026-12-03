@@ -144,7 +144,44 @@ func TestEdgeHandoverZeroDowntime(t *testing.T) {
 	sh(t, "docker", "cp", scripts+"/.", dind+":/handover/")
 
 	in("docker", "run", "-d", "--name", "old", "-p", "80:80", caddyImage, "caddy", "respond", "--listen", ":80", "--body", "old")
-	in("docker", "run", "-d", "--name", "new", "--network", "host", caddyImage, "caddy", "respond", "--listen", ":8081", "--body", "new")
+	// The new edge serves HTTP on 8081 and HTTPS (a site with an internal CA) on 8444.
+	in("sh", "-c", `mkdir -p /new && cat > /new/Caddyfile <<'CF'
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	http_port 8081
+	https_port 8444
+}
+:8081 {
+	respond "new"
+}
+edge.test {
+	tls internal
+	respond "new"
+}
+CF`)
+	in("docker", "run", "-d", "--name", "new", "--network", "host", "-v", "/new:/etc/caddy:ro", caddyImage,
+		"caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile")
+	waitNew := time.Now().Add(20 * time.Second)
+	for !strings.Contains(sh(t, "docker", "exec", dind, "sh", "-c",
+		"curl -sk -m 2 --resolve edge.test:8444:127.0.0.1 https://edge.test:8444/ || true"), "new") {
+		if time.Now().After(waitNew) {
+			t.Fatal("new edge never served HTTPS")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	// A container on the bridge that only other containers talk to: its traffic
+	// must never be captured by the handover.
+	in("docker", "run", "-d", "--name", "peer", caddyImage, "caddy", "respond", "--listen", ":80", "--body", "peer")
+	if got := strings.TrimSpace(in("sysctl", "-n", "net.bridge.bridge-nf-call-iptables")); got != "1" {
+		t.Fatalf("bridge netfilter is off (%s): the egress check below would prove nothing", got)
+	}
+	peerIP := strings.TrimSpace(in("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", "peer"))
+	egress := func() string {
+		return strings.TrimSpace(sh(t, "docker", "exec", dind, "docker", "run", "--rm", caddyImage,
+			"wget", "-qO-", "-T", "3", "http://"+peerIP+":80/"))
+	}
 
 	l := &load{url: fmt.Sprintf("http://127.0.0.1:%d/", port), last: map[string]string{}}
 	ctx, stop := context.WithCancel(context.Background())
@@ -165,9 +202,21 @@ func TestEdgeHandoverZeroDowntime(t *testing.T) {
 	}
 	altClosed("before handover")
 
+	// Fail closed: nothing serves HTTPS on 8445, so nothing may change.
+	env := []string{"exec", "-e", "CHECK_HOSTS=edge.test", "-e", "INSECURE_TLS=1", dind}
+	if out, err := exec.Command("docker", append(env, "/handover/handover.sh", "8081", "8445")...).CombinedOutput(); err == nil {
+		t.Fatalf("handover switched with no HTTPS listener:\n%s", out)
+	}
+	if strings.Contains(in("iptables-save"), "zyphron-edge-handover") {
+		t.Fatal("a refused handover left rules behind")
+	}
+
 	// Handover: redirect 80 to the new edge, then stop the old one gracefully.
-	t.Log(in("/handover/handover.sh", "8081", "8444"))
-	in("/handover/handover.sh", "8081", "8444") // idempotent
+	t.Log(sh(t, "docker", append(env, "/handover/handover.sh", "8081", "8444")...))
+	sh(t, "docker", append(env, "/handover/handover.sh", "8081", "8444")...) // idempotent
+	if got := egress(); got != "peer" {
+		t.Fatalf("container-to-container traffic on :80 was captured by the handover: got %q", got)
+	}
 	time.Sleep(2 * time.Second)
 	l.mu.Lock()
 	fresh := l.last["fresh"]
