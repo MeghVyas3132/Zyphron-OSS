@@ -1,0 +1,130 @@
+package compile
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+var base = Base{Domain: "zyphron.art", Network: "zyphron", DefaultMemoryMB: 256}
+
+func web(stable, candidate string) Service {
+	s := Service{Name: "web", Port: 8080, Env: map[string]string{"A": "1"}, MemoryMB: 512, HealthPath: "/healthz"}
+	if stable != "" {
+		s.Stable = &Release{ID: stable, Image: "web:" + stable}
+	}
+	if candidate != "" {
+		s.Candidate = &Release{ID: candidate, Image: "web:" + candidate}
+	}
+	return s
+}
+
+func TestCompileFirstDeploy(t *testing.T) {
+	p := Compile(Snapshot{Projects: []Project{{Name: "demo", Services: []Service{web("", "r1")}}}}, base)
+	if err := p.Validate(); err != nil {
+		t.Fatalf("compiled plan invalid: %v", err)
+	}
+	if len(p.Services) != 1 {
+		t.Fatalf("services = %+v", p.Services)
+	}
+	s := p.Services[0]
+	if s.ID() != "demo-web" || s.Stable != nil || s.Candidate == nil || s.Candidate.ReleaseID != "r1" {
+		t.Fatalf("service = %+v", s)
+	}
+	c := s.Candidate.Container
+	if c.Image != "web:r1" || c.Env["A"] != "1" || c.MemoryMB != 512 || !slices.Equal(c.Networks, []string{"zyphron"}) {
+		t.Fatalf("container template = %+v", c)
+	}
+	if s.Release == nil || s.Release.StepHold != plan.DefaultReleasePolicy().StepHold {
+		t.Fatalf("default policy not applied: %+v", s.Release)
+	}
+	if !slices.Equal(p.Networks, []string{"zyphron"}) {
+		t.Fatalf("networks = %v", p.Networks)
+	}
+	if len(p.Routes) != 1 || p.Routes[0].Hosts[0] != "demo.zyphron.art" || p.Routes[0].HealthPath != "/healthz" ||
+		p.Routes[0].Upstreams[0] != (plan.Upstream{Service: "demo-web", Port: 8080, Weight: 1}) {
+		t.Fatalf("routes = %+v", p.Routes)
+	}
+}
+
+func TestCompileReleaseInProgress(t *testing.T) {
+	s := web("r1", "r2")
+	s.Strategy = plan.StrategyCanary
+	s.Action, s.ActionRevision = plan.ActionPause, 12
+	s.ReleaseCommand = []string{"migrate"}
+	p := Compile(Snapshot{Projects: []Project{{Name: "demo", Services: []Service{s}}}}, base)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	ps := p.Services[0]
+	if ps.Stable.ReleaseID != "r1" || ps.Candidate.ReleaseID != "r2" || ps.Strategy != plan.StrategyCanary {
+		t.Fatalf("service = %+v", ps)
+	}
+	if ps.Action != plan.ActionPause || ps.ActionRevision != 12 {
+		t.Fatalf("action = %q/%d", ps.Action, ps.ActionRevision)
+	}
+	if !slices.Equal(ps.Candidate.ReleaseCommand, []string{"migrate"}) || ps.Stable.ReleaseCommand != nil {
+		t.Fatalf("release command only belongs to the candidate: %+v / %+v", ps.Candidate, ps.Stable)
+	}
+}
+
+func TestCompileHostnamesOneLabelDeep(t *testing.T) {
+	api := Service{Name: "api", Port: 3000, Stable: &Release{ID: "r1", Image: "api:1"}, Hosts: []string{"api.example.com"}}
+	worker := Service{Name: "worker", Stable: &Release{ID: "r1", Image: "w:1"}} // no port: no route
+	notDeployed := Service{Name: "docs", Port: 80}                              // no release yet: no route
+	p := Compile(Snapshot{Projects: []Project{
+		{Name: "demo", Services: []Service{web("r1", ""), api, worker, notDeployed}},
+		{Name: "zyphron", Services: []Service{web("r1", "")}},
+	}}, base)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	hosts := map[string][]string{}
+	for _, r := range p.Routes {
+		hosts[r.Upstreams[0].Service] = r.Hosts
+	}
+	want := map[string][]string{
+		"demo-web":    {"demo.zyphron.art"},
+		"demo-api":    {"api-demo.zyphron.art", "api.example.com"},
+		"zyphron-web": {"zyphron.zyphron.art"},
+	}
+	if len(hosts) != len(want) {
+		t.Fatalf("routes = %v", hosts)
+	}
+	for svc, h := range want {
+		if !slices.Equal(hosts[svc], h) {
+			t.Fatalf("%s hosts = %v, want %v", svc, hosts[svc], h)
+		}
+		for _, name := range h {
+			if strings.HasSuffix(name, ".zyphron.art") && strings.Count(strings.TrimSuffix(name, ".zyphron.art"), ".") != 0 {
+				t.Fatalf("%s is more than one label under the base domain", name)
+			}
+		}
+	}
+	if len(p.Services) != 4 { // docs has no release: not in the plan
+		t.Fatalf("services = %d", len(p.Services))
+	}
+}
+
+func TestAdmitRefusesOverMemory(t *testing.T) {
+	snap := Snapshot{Projects: []Project{{Name: "demo", Services: []Service{
+		{Name: "web", MemoryMB: 512, Replicas: 2, Stable: &Release{ID: "r1", Image: "w:1"}}, // 1024
+		{Name: "db", Stable: &Release{ID: "r1", Image: "pg"}},                               // default 256
+	}}}}
+	// A new service has no old version to keep: api needs its own 300 MB.
+	api := Service{Name: "api", MemoryMB: 300}
+	if err := Admit(snap, "demo", api, 1580, base); err != nil {
+		t.Fatalf("1580 MB should fit 1024+256+300: %v", err)
+	}
+	err := Admit(snap, "demo", api, 1579, base)
+	if err == nil || !strings.Contains(err.Error(), "1580") || !strings.Contains(err.Error(), "1579") {
+		t.Fatalf("want a refusal naming need and allocatable, got %v", err)
+	}
+	// Redeploying an existing service counts its running version plus the new one
+	// (both run during the release).
+	if err := Admit(snap, "demo", Service{Name: "web", MemoryMB: 512, Replicas: 2}, 1024+256+1024, base); err != nil {
+		t.Fatalf("redeploy: %v", err)
+	}
+}

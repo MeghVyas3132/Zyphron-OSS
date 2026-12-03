@@ -156,3 +156,13 @@ func TestDurationJSONRoundTrip(t *testing.T) {
 func TestServicesDoNotChangeContainerHashes(t *testing.T) {
 	TestSpecHashFormatIsStable(t)
 }
+
+func TestWorkerServiceNeedsNoPort(t *testing.T) {
+	w := Service{Project: "demo", Name: "worker", Stable: &Version{ReleaseID: "r1", Container: Container{Image: "w:1"}}}
+	if err := validateService(w, false); err != nil {
+		t.Fatalf("unrouted worker without a port refused: %v", err)
+	}
+	if err := validateService(w, true); err == nil {
+		t.Fatal("routed service without a port accepted")
+	}
+}

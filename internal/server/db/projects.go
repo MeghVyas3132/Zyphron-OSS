@@ -1,0 +1,266 @@
+package db
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base32"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+)
+
+// Errors of the project model.
+var (
+	ErrExists   = errors.New("already exists")
+	ErrNotFound = errors.New("not found")
+)
+
+// Release statuses.
+const (
+	StatusReleasing  = "releasing"
+	StatusPromoted   = "promoted"
+	StatusRolledBack = "rolled_back"
+	StatusFailed     = "failed"
+	StatusSuperseded = "superseded" // a newer release replaced it before it finished
+)
+
+func pgCode(err error) string {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) {
+		return pe.Code
+	}
+	return ""
+}
+
+// CreateProject adds a project; its name must be a DNS label of at most 32 characters.
+func (d *DB) CreateProject(ctx context.Context, name string) error {
+	_, err := d.pool.Exec(ctx, "insert into projects (name) values ($1)", name)
+	switch pgCode(err) {
+	case "23505":
+		return fmt.Errorf("project %s: %w", name, ErrExists)
+	case "23514":
+		return fmt.Errorf("project name %q must be a lowercase DNS label of at most 32 characters", name)
+	}
+	return err
+}
+
+// PutService creates or updates a service's configuration (its releases are not
+// touched). Its name must be a DNS label of at most 24 characters.
+func (d *DB) PutService(ctx context.Context, project string, s compile.Service) error {
+	policy, err := jsonOrNil(s.Policy)
+	if err != nil {
+		return err
+	}
+	env := s.Env
+	if env == nil {
+		env = map[string]string{}
+	}
+	envJSON, err := json.Marshal(env)
+	if err != nil {
+		return err
+	}
+	cmd, err := jsonOrNil(s.ReleaseCommand)
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		var id int64
+		err := tx.QueryRow(ctx, `
+			insert into services (project_id, name, port, replicas, strategy, policy, env, memory_mb, cpus, health_path, release_command)
+			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11 from projects p where p.name = $1
+			on conflict (project_id, name) do update set port = excluded.port, replicas = excluded.replicas,
+				strategy = excluded.strategy, policy = excluded.policy, env = excluded.env, memory_mb = excluded.memory_mb,
+				cpus = excluded.cpus, health_path = excluded.health_path, release_command = excluded.release_command
+			returning id`,
+			project, s.Name, s.Port, max(s.Replicas, 1), s.Strategy, policy, envJSON, s.MemoryMB, s.CPUs, s.HealthPath, cmd).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("project %s: %w", project, ErrNotFound)
+		}
+		if pgCode(err) == "23514" {
+			return fmt.Errorf("service %q: name must be a lowercase DNS label of at most 24 characters; port 0-65535; replicas 1-20", s.Name)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "delete from routes where service_id = $1", id); err != nil {
+			return err
+		}
+		for _, h := range s.Hosts {
+			_, err := tx.Exec(ctx, "insert into routes (service_id, host) values ($1, $2)", id, strings.ToLower(h))
+			if pgCode(err) == "23505" {
+				return fmt.Errorf("host %s already belongs to another service: %w", h, ErrExists)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func jsonOrNil(v any) ([]byte, error) {
+	switch x := v.(type) {
+	case *plan.ReleasePolicy:
+		if x == nil {
+			return nil, nil
+		}
+	case []string:
+		if len(x) == 0 {
+			return nil, nil
+		}
+	}
+	return json.Marshal(v)
+}
+
+func serviceID(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, project, service string) (int64, error) {
+	var id int64
+	err := q.QueryRow(ctx, `select s.id from services s join projects p on p.id = s.project_id
+		where p.name = $1 and s.name = $2`, project, service).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("service %s/%s: %w", project, service, ErrNotFound)
+	}
+	return id, err
+}
+
+// newReleaseID returns "r" and 9 random base32 characters: a DNS label, unique
+// across services.
+func newReleaseID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return "r" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))[:9]
+}
+
+// CreateRelease makes image the service's candidate. A release still in progress
+// is superseded; a pending manual action is cleared.
+func (d *DB) CreateRelease(ctx context.Context, project, service, image string) (string, error) {
+	id := newReleaseID()
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		sid, err := serviceID(ctx, tx, project, service)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `update releases set status = 'superseded', finished_at = now()
+			where service_id = $1 and status = 'releasing'`, sid); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `update services set action = '' where id = $1`, sid); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `insert into releases (id, service_id, image, status) values ($1, $2, $3, 'releasing')`, id, sid, image)
+		return err
+	})
+	return id, err
+}
+
+// ReleaseStatus returns a release's status.
+func (d *DB) ReleaseStatus(ctx context.Context, id string) (string, error) {
+	var st string
+	err := d.pool.QueryRow(ctx, "select status from releases where id = $1", id).Scan(&st)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("release %s: %w", id, ErrNotFound)
+	}
+	return st, err
+}
+
+// SetAction records a manual control for the service's release in progress and
+// returns its revision (the agent applies each revision once).
+func (d *DB) SetAction(ctx context.Context, project, service, action string) (int64, error) {
+	var rev int64
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		sid, err := serviceID(ctx, tx, project, service)
+		if err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `update services set action = $2, action_revision = nextval('action_revisions')
+			where id = $1 returning action_revision`, sid, action).Scan(&rev)
+	})
+	return rev, err
+}
+
+// finishRelease moves a release in progress to its outcome; events about
+// releases that already finished or were superseded change nothing.
+func finishRelease(ctx context.Context, tx pgx.Tx, id, status string, summary []byte) error {
+	_, err := tx.Exec(ctx, `update releases set status = $2, finished_at = now(), summary = $3
+		where id = $1 and status = 'releasing'`, id, status, summary)
+	return err
+}
+
+// Snapshot reads the whole model for the plan compiler.
+func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
+	rows, err := d.pool.Query(ctx, `
+		select p.name, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, s.env, s.memory_mb, s.cpus,
+			s.health_path, s.release_command, s.action, s.action_revision,
+			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id), '{}'),
+			st.id, st.image, c.id, c.image
+		from projects p
+		left join services s on s.project_id = p.id
+		left join lateral (select id, image from releases where service_id = s.id and status = 'promoted'
+			order by finished_at desc limit 1) st on true
+		left join releases c on c.service_id = s.id and c.status = 'releasing'
+		order by p.id, s.id`)
+	if err != nil {
+		return compile.Snapshot{}, err
+	}
+	defer rows.Close()
+	var snap compile.Snapshot
+	for rows.Next() {
+		var (
+			proj                                     string
+			sid                                      *int64
+			name, strategy, health, action           *string
+			port, replicas, memory                   *int
+			cpus                                     *float64
+			policy, env, cmd                         []byte
+			actionRev                                *int64
+			hosts                                    []string
+			stableID, stableImage, candID, candImage *string
+		)
+		if err := rows.Scan(&proj, &sid, &name, &port, &replicas, &strategy, &policy, &env, &memory, &cpus,
+			&health, &cmd, &action, &actionRev, &hosts, &stableID, &stableImage, &candID, &candImage); err != nil {
+			return snap, err
+		}
+		if n := len(snap.Projects); n == 0 || snap.Projects[n-1].Name != proj {
+			snap.Projects = append(snap.Projects, compile.Project{Name: proj})
+		}
+		if sid == nil {
+			continue // a project with no services
+		}
+		s := compile.Service{Name: *name, Port: *port, Replicas: *replicas, Strategy: *strategy, MemoryMB: *memory,
+			CPUs: *cpus, HealthPath: *health, Action: *action, ActionRevision: *actionRev}
+		if len(hosts) > 0 {
+			s.Hosts = hosts
+		}
+		if policy != nil {
+			s.Policy = &plan.ReleasePolicy{}
+			if err := json.Unmarshal(policy, s.Policy); err != nil {
+				return snap, fmt.Errorf("service %s/%s policy: %w", proj, s.Name, err)
+			}
+		}
+		if err := json.Unmarshal(env, &s.Env); err != nil {
+			return snap, err
+		}
+		if cmd != nil {
+			if err := json.Unmarshal(cmd, &s.ReleaseCommand); err != nil {
+				return snap, err
+			}
+		}
+		if stableID != nil {
+			s.Stable = &compile.Release{ID: *stableID, Image: *stableImage}
+		}
+		if candID != nil {
+			s.Candidate = &compile.Release{ID: *candID, Image: *candImage}
+		}
+		p := &snap.Projects[len(snap.Projects)-1]
+		p.Services = append(p.Services, s)
+	}
+	return snap, rows.Err()
+}

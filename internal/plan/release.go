@@ -29,7 +29,7 @@ const (
 type Service struct {
 	Project  string `json:"project"`
 	Name     string `json:"name"`
-	Port     int    `json:"port"`               // container port Caddy routes to
+	Port     int    `json:"port,omitempty"`     // container port Caddy routes to; 0 for workers
 	Replicas int    `json:"replicas,omitempty"` // 0 means 1
 	// Strategy is blue-green, canary, rolling or recreate; "" picks blue-green for
 	// one replica and rolling for more.
@@ -146,8 +146,10 @@ func validateService(s Service, routed bool) error {
 		return fmt.Errorf("service %q: project must be a lowercase DNS label", id)
 	case !hostLabel.MatchString(s.Name):
 		return fmt.Errorf("service %q: name must be a lowercase DNS label", id)
-	case s.Port < 1 || s.Port > 65535:
+	case s.Port < 0 || s.Port > 65535:
 		return fmt.Errorf("service %q: port %d out of range", id, s.Port)
+	case s.Port == 0 && routed:
+		return fmt.Errorf("service %q: a routed service needs a port", id)
 	case s.Replicas < 0:
 		return fmt.Errorf("service %q: replicas must not be negative", id)
 	case !strategies[s.Strategy]:
