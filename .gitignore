@@ -64,3 +64,4 @@ coverage.out
 
 # Local agent workspace
 .superpowers/
+!**/testdata/*.log
