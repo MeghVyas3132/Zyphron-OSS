@@ -61,8 +61,8 @@
   - `type HealthCheck struct { Cmd []string; IntervalS, TimeoutS, Retries int }`
   - `type Route struct { Hosts []string; Upstreams []Upstream; HealthPath string; TLS bool }`, `type Upstream struct { Service string; Port int; Weight int }`
   - `func (p Plan) Validate() error`; `func (c Container) SpecHash() string` (hex sha256 of canonical JSON of the container with map keys sorted; excludes nothing).
-- [ ] **Step 1: Failing tests:** `TestValidateRejects` table: duplicate `Service`; empty `Image`; route upstream naming an unknown service; weights all zero; negative weight; host with uppercase or wildcard deeper than one label (`*.a.b` allowed only as leading single `*`); `Restart` not in {"", "no", "unless-stopped", "always", "on-failure"}. `TestValidateAcceptsMinimal` (one container, one route weight 100). `TestSpecHashStable`: same container with env map built in different insertion orders → equal hash; changing `Image` → different hash.
-- [ ] **Step 2:** run → FAIL. **Step 3:** implement. **Step 4:** run → PASS. **Step 5:** commit `feat(plan): node plan types, validation and spec hash`.
+- [x] **Step 1: Failing tests:** `TestValidateRejects` table: duplicate `Service`; empty `Image`; route upstream naming an unknown service; weights all zero; negative weight; host with uppercase or wildcard deeper than one label (`*.a.b` allowed only as leading single `*`); `Restart` not in {"", "no", "unless-stopped", "always", "on-failure"}. `TestValidateAcceptsMinimal` (one container, one route weight 100). `TestSpecHashStable`: same container with env map built in different insertion orders → equal hash; changing `Image` → different hash.
+- [x] **Step 2:** run → FAIL. **Step 3:** implement. **Step 4:** run → PASS. **Step 5:** commit `feat(plan): node plan types, validation and spec hash`.
 
 ### Task 3: Docker runtime interface and adapter
 

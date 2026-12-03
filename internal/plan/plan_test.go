@@ -1,0 +1,91 @@
+package plan
+
+import (
+	"strings"
+	"testing"
+)
+
+func minimal() Plan {
+	return Plan{
+		Revision: 1,
+		Containers: []Container{{
+			Service: "web", Name: "web", Image: "traefik/whoami:v1.10",
+			Env: map[string]string{"A": "1"},
+		}},
+		Routes: []Route{{
+			Hosts:     []string{"app.example.com"},
+			Upstreams: []Upstream{{Service: "web", Port: 80, Weight: 100}},
+		}},
+	}
+}
+
+func TestValidateAcceptsMinimal(t *testing.T) {
+	if err := minimal().Validate(); err != nil {
+		t.Fatalf("minimal plan rejected: %v", err)
+	}
+}
+
+func TestValidateRejects(t *testing.T) {
+	cases := map[string]struct {
+		mutate  func(*Plan)
+		wantErr string
+	}{
+		"duplicate service": {func(p *Plan) {
+			p.Containers = append(p.Containers, Container{Service: "web", Name: "web2", Image: "x"})
+		}, "duplicate service"},
+		"empty image":       {func(p *Plan) { p.Containers[0].Image = "" }, "image"},
+		"unknown upstream":  {func(p *Plan) { p.Routes[0].Upstreams[0].Service = "nope" }, "unknown service"},
+		"all weights zero":  {func(p *Plan) { p.Routes[0].Upstreams[0].Weight = 0 }, "weight"},
+		"negative weight":   {func(p *Plan) { p.Routes[0].Upstreams[0].Weight = -1 }, "weight"},
+		"uppercase host":    {func(p *Plan) { p.Routes[0].Hosts = []string{"App.example.com"} }, "host"},
+		"deep wildcard":     {func(p *Plan) { p.Routes[0].Hosts = []string{"a.*.example.com"} }, "host"},
+		"bad restart":       {func(p *Plan) { p.Containers[0].Restart = "sometimes" }, "restart"},
+		"empty service":     {func(p *Plan) { p.Containers[0].Service = "" }, "service"},
+		"no upstreams":      {func(p *Plan) { p.Routes[0].Upstreams = nil }, "upstream"},
+		"no hosts":          {func(p *Plan) { p.Routes[0].Hosts = nil }, "host"},
+		"negative revision": {func(p *Plan) { p.Revision = -1 }, "revision"},
+		"port out of range": {func(p *Plan) { p.Routes[0].Upstreams[0].Port = 70000 }, "port"},
+		"negative memory":   {func(p *Plan) { p.Containers[0].MemoryMB = -1 }, "limits"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := minimal()
+			tc.mutate(&p)
+			err := p.Validate()
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error %q does not contain %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateAcceptsLeadingWildcardAndAllowedRestarts(t *testing.T) {
+	p := minimal()
+	p.Routes[0].Hosts = []string{"*.zyphron.art", "zyphron.art"}
+	for _, r := range []string{"", "no", "unless-stopped", "always", "on-failure"} {
+		p.Containers[0].Restart = r
+		if err := p.Validate(); err != nil {
+			t.Fatalf("restart %q rejected: %v", r, err)
+		}
+	}
+}
+
+func TestSpecHashStable(t *testing.T) {
+	a := Container{Service: "web", Image: "img:1", Env: map[string]string{}}
+	a.Env["A"], a.Env["B"], a.Env["C"] = "1", "2", "3"
+	b := Container{Service: "web", Image: "img:1", Env: map[string]string{}}
+	b.Env["C"], b.Env["A"], b.Env["B"] = "3", "1", "2"
+	if a.SpecHash() != b.SpecHash() {
+		t.Fatal("same container produced different hashes")
+	}
+	if len(a.SpecHash()) != 64 {
+		t.Fatalf("hash %q is not hex sha256", a.SpecHash())
+	}
+	b.Image = "img:2"
+	if a.SpecHash() == b.SpecHash() {
+		t.Fatal("different image produced the same hash")
+	}
+}

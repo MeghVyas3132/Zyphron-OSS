@@ -1,0 +1,68 @@
+// Package plan defines the node plan: the desired state the server compiles and
+// the agent enforces. It is the only contract between the two.
+package plan
+
+// Plan is everything one node should be running, at one revision.
+type Plan struct {
+	Revision   int64       `json:"revision"`
+	Containers []Container `json:"containers"`
+	Routes     []Route     `json:"routes"`
+	Networks   []string    `json:"networks,omitempty"`
+}
+
+// Container is one container the agent keeps running.
+type Container struct {
+	// Service is the stable identity the agent reconciles by (unique per plan).
+	Service string `json:"service"`
+	// Name is the preferred container name; the agent may suffix it.
+	Name     string            `json:"name"`
+	Image    string            `json:"image"`
+	Env      map[string]string `json:"env,omitempty"`
+	Command  []string          `json:"command,omitempty"`
+	Networks []string          `json:"networks,omitempty"`
+	Volumes  []Mount           `json:"volumes,omitempty"`
+	Ports    []Port            `json:"ports,omitempty"`
+	MemoryMB int               `json:"memory_mb,omitempty"`
+	CPUs     float64           `json:"cpus,omitempty"`
+	Health   *HealthCheck      `json:"health,omitempty"`
+	// Restart is a Docker restart policy: "", "no", "unless-stopped", "always" or "on-failure".
+	Restart string `json:"restart,omitempty"`
+}
+
+// Mount binds a host path or named volume into a container.
+type Mount struct {
+	Source   string `json:"source"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+// Port publishes a container port on the host.
+type Port struct {
+	HostIP    string `json:"host_ip,omitempty"`
+	Host      int    `json:"host"`
+	Container int    `json:"container"`
+	Proto     string `json:"proto,omitempty"`
+}
+
+// HealthCheck is a Docker health check.
+type HealthCheck struct {
+	Cmd       []string `json:"cmd"`
+	IntervalS int      `json:"interval_s,omitempty"`
+	TimeoutS  int      `json:"timeout_s,omitempty"`
+	Retries   int      `json:"retries,omitempty"`
+}
+
+// Route sends traffic for some hostnames to weighted upstream services.
+type Route struct {
+	Hosts      []string   `json:"hosts"`
+	Upstreams  []Upstream `json:"upstreams"`
+	HealthPath string     `json:"health_path,omitempty"`
+	TLS        bool       `json:"tls,omitempty"`
+}
+
+// Upstream is one service behind a route and its share of traffic.
+type Upstream struct {
+	Service string `json:"service"`
+	Port    int    `json:"port"`
+	Weight  int    `json:"weight"`
+}
