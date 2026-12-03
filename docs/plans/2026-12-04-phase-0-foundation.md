@@ -85,8 +85,8 @@
 
 **Interfaces:**
 - Produces: `type Store struct{ Path string }`; `func (s Store) Save(p plan.Plan) error`; `func (s Store) Load() (plan.Plan, bool, error)` (false when no file).
-- [ ] **Step 1: Failing tests:** `TestSaveLoadRoundTrip`; `TestLoadMissingReturnsFalse`; `TestLoadCorruptKeepsNothingApplied` — write `{"revision": 3, "contain` to the path → `Load` returns error and `ok=false` (caller keeps in-memory plan); `TestSaveIsAtomic` — Save rev 1, then Save with a plan that fails `Validate()` → returns error and file still holds rev 1; `TestSaveRejectsLowerRevision` — saving rev 2 after rev 5 errors.
-- [ ] **Steps 2–5:** run FAIL → implement (temp file in same dir, fsync file and dir, rename) → PASS → commit `feat(agent): atomic plan store`.
+- [x] **Step 1: Failing tests:** `TestSaveLoadRoundTrip`; `TestLoadMissingReturnsFalse`; `TestLoadCorruptKeepsNothingApplied` — write `{"revision": 3, "contain` to the path → `Load` returns error and `ok=false` (caller keeps in-memory plan); `TestSaveIsAtomic` — Save rev 1, then Save with a plan that fails `Validate()` → returns error and file still holds rev 1; `TestSaveRejectsLowerRevision` — saving rev 2 after rev 5 errors.
+- [x] **Steps 2–5:** run FAIL → implement (temp file in same dir, fsync file and dir, rename) → PASS → commit `feat(agent): atomic plan store`.
 
 ### Task 5: Reconciler
 
