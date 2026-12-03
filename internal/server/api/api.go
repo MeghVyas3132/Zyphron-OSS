@@ -1,0 +1,157 @@
+// Package api is the server's HTTP API, used by the agent, the CLI and (later)
+// the dashboard.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+// Store is what the API needs from the database.
+type Store interface {
+	CheckToken(ctx context.Context, plain, kind string) (bool, error)
+	PutPlan(ctx context.Context, p plan.Plan) (int64, error)
+	WaitForPlanAfter(ctx context.Context, rev int64) (plan.Plan, bool, error)
+	RecordAgentStatus(ctx context.Context, s plan.Status) error
+	Audit(ctx context.Context, actor, action string, detail any) error
+}
+
+const maxBody = 1 << 20
+
+// New returns the API handler.
+func New(store Store, log *slog.Logger) http.Handler {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	s := &server{store: store, log: log}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.Handle("GET /v1/agent/plan", s.auth("agent", s.getPlan))
+	mux.Handle("POST /v1/agent/status", s.auth("agent", s.postStatus))
+	mux.Handle("PUT /v1/plan", s.auth("owner", s.putPlan))
+	return mux
+}
+
+type server struct {
+	store Store
+	log   *slog.Logger
+}
+
+func (s *server) auth(kind string, next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || tok == "" {
+			writeError(w, http.StatusUnauthorized, "missing bearer token")
+			return
+		}
+		valid, err := s.store.CheckToken(r.Context(), tok, kind)
+		if err != nil {
+			s.log.Error("check token", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if !valid {
+			writeError(w, http.StatusUnauthorized, "invalid token")
+			return
+		}
+		next(w, r)
+	})
+}
+
+func (s *server) getPlan(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	after, err := strconv.ParseInt(q.Get("after"), 10, 64)
+	if err != nil || after < 0 {
+		writeError(w, http.StatusBadRequest, "after must be a non-negative revision")
+		return
+	}
+	wait := 30
+	if v := q.Get("wait"); v != "" {
+		if wait, err = strconv.Atoi(v); err != nil || wait < 0 || wait > 60 {
+			writeError(w, http.StatusBadRequest, "wait must be 0..60 seconds")
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(wait)*time.Second)
+	defer cancel()
+	p, ok, err := s.store.WaitForPlanAfter(ctx, after)
+	if err != nil {
+		s.log.Error("wait for plan", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *server) postStatus(w http.ResponseWriter, r *http.Request) {
+	var st plan.Status
+	if !decode(w, r, &st) {
+		return
+	}
+	if err := s.store.RecordAgentStatus(r.Context(), st); err != nil {
+		s.log.Error("record status", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) putPlan(w http.ResponseWriter, r *http.Request) {
+	var p plan.Plan
+	if !decode(w, r, &p) {
+		return
+	}
+	p.Revision = 0
+	if err := p.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	rev, err := s.store.PutPlan(r.Context(), p)
+	if err != nil {
+		s.log.Error("put plan", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if err := s.store.Audit(r.Context(), "owner", "plan.put", map[string]int64{"revision": rev}); err != nil {
+		s.log.Error("audit", "err", err)
+	}
+	writeJSON(w, http.StatusCreated, map[string]int64{"revision": rev})
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	if err := dec.Decode(v); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeError(w, http.StatusRequestEntityTooLarge, "body larger than 1 MiB")
+			return false
+		}
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}

@@ -152,7 +152,11 @@ func (f *Fake) RemoveNetwork(_ context.Context, name string) error {
 }
 
 // HasNetwork reports whether EnsureNetwork created name.
-func (f *Fake) HasNetwork(name string) bool { f.mu.Lock(); defer f.mu.Unlock(); return f.networks[name] }
+func (f *Fake) HasNetwork(name string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.networks[name]
+}
 
 func (f *Fake) Healthy(_ context.Context, id string) (bool, error) {
 	f.mu.Lock()

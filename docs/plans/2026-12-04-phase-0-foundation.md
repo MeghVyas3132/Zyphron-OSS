@@ -140,10 +140,10 @@
   - Errors: 401 missing/bad token (constant-time compare via hash lookup), 413 body > 1 MiB.
 - Agent: `func Run(ctx, cfg Config) error` where `Config{ ServerURL, TokenFile, StatePath, Interval time.Duration, Runtime runtime.Runtime, Proxy ProxyApplier }`: on start load store; loop: long-poll server; on new valid plan with higher revision → save then apply; every `Interval` (default 15 s) reconcile last plan regardless of server state; report status best-effort.
 - CLI: `zyphron server --db <url> --listen 127.0.0.1:7800`; `zyphron server init --db <url>` prints owner and agent tokens once; `zyphron agent --server http://127.0.0.1:7800 --token-file … --state …`; `zyphron plan apply -f plan.json --server … --token …`.
-- [ ] **Step 1: Failing tests:** API (httptest + fake DB interface): `TestPlanRequiresAgentToken`, `TestPutPlanValidation400`, `TestLongPoll204AfterWait`, `TestBodyTooLarge413`. Agent (fakes): `TestAgentKeepsLastPlanWhenServerDown` (server returns errors → reconcile still runs on Interval with stored plan; a container removed from the fake runtime is recreated); `TestAgentIgnoresLowerRevision`; `TestAgentIgnoresInvalidPlanFromServer`.
-- [ ] **Steps 2–4:** FAIL → implement → PASS.
-- [ ] **Step 5: End-to-end integration test** `TestE2EPlanToContainers` (`//go:build integration`): Postgres container → server in-process → agent in-process against real Docker → `PUT /v1/plan` with one `traefik/whoami` container and a Caddy route → container running and reachable through Caddy within 30 s → stop the server → `docker rm -f` the whoami container → agent recreates it within 2 intervals.
-- [ ] **Step 6:** commit `feat: server API, agent loop and CLI wiring`.
+- [x] **Step 1: Failing tests:** API (httptest + fake DB interface): `TestPlanRequiresAgentToken`, `TestPutPlanValidation400`, `TestLongPoll204AfterWait`, `TestBodyTooLarge413`. Agent (fakes): `TestAgentKeepsLastPlanWhenServerDown` (server returns errors → reconcile still runs on Interval with stored plan; a container removed from the fake runtime is recreated); `TestAgentIgnoresLowerRevision`; `TestAgentIgnoresInvalidPlanFromServer`.
+- [x] **Steps 2–4:** FAIL → implement → PASS.
+- [x] **Step 5: End-to-end integration test** `TestE2EPlanToContainers` (`//go:build integration`): Postgres container → server in-process → agent in-process against real Docker → `PUT /v1/plan` with one `traefik/whoami` container and a Caddy route → container running and reachable through Caddy within 30 s → stop the server → `docker rm -f` the whoami container → agent recreates it within 2 intervals.
+- [x] **Step 6:** commit `feat: server API, agent loop and CLI wiring`.
 
 ### Task 9: Backups with restic and the restore test
 
