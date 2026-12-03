@@ -120,3 +120,19 @@ func TestShippedSystemYAMLLoads(t *testing.T) {
 		t.Fatalf("services = %v", services)
 	}
 }
+
+func TestShippedSystemYamlIsValid(t *testing.T) {
+	p, err := LoadSystem("../../deploy/system.yaml")
+	if err != nil {
+		t.Fatalf("deploy/system.yaml: %v", err)
+	}
+	have := map[string]bool{}
+	for _, c := range p.Containers {
+		have[c.Service] = true
+	}
+	for _, s := range []string{"zyphron-postgres", "zyphron-caddy", "zyphron-registry"} {
+		if !have[s] {
+			t.Fatalf("shipped system plan lacks %s: %v", s, have)
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/registry"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/secret"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
@@ -64,6 +65,7 @@ func writeSecret(path, secret string) error {
 func newServerCmd() *cobra.Command {
 	var rawDB, dbPasswordFile, listen, domain, network string
 	var allocMB, defaultMemMB int
+	var registryURL string
 	var mail mailSettings
 	open := func(ctx context.Context) (*db.DB, error) {
 		u, err := dbURL(rawDB, dbPasswordFile)
@@ -100,7 +102,8 @@ func newServerCmd() *cobra.Command {
 			}
 			srv := &http.Server{Addr: listen, Handler: api.NewWith(api.Config{Store: d, Model: d, Log: log,
 				Base:          compile.Base{Domain: domain, Network: network, DefaultMemoryMB: defaultMemMB},
-				AllocatableMB: allocatable(allocMB), Notifier: notifier}), ReadHeaderTimeout: 10 * time.Second}
+				AllocatableMB: allocatable(allocMB), Notifier: notifier,
+				AfterPromotion: retention(registryURL, d, log)}), ReadHeaderTimeout: 10 * time.Second}
 			errc := make(chan error, 1)
 			go func() { errc <- srv.ListenAndServe() }()
 			log.Info("zyphron server listening", "addr", listen)
@@ -132,6 +135,7 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&mail.from, "mail-from", os.Getenv("ZYPHRON_MAIL_FROM"), "sender address (or ZYPHRON_MAIL_FROM)")
 	cmd.Flags().StringVar(&mail.to, "mail-to", os.Getenv("ZYPHRON_MAIL_TO"), "comma-separated recipients (or ZYPHRON_MAIL_TO)")
 	cmd.Flags().StringVar(&mail.events, "mail-events", os.Getenv("ZYPHRON_MAIL_EVENTS"), "comma-separated event kinds that email; x.* matches a prefix (default: promoted, rolled back, failed, incidents)")
+	cmd.Flags().StringVar(&registryURL, "registry", "http://127.0.0.1:5000", "the image registry builds push to; old images are deleted after each promotion (empty: no retention)")
 	cmd.Flags().IntVar(&allocMB, "allocatable-mb", -1, "memory limits the server may hand out in all; -1: host memory minus 2 GiB, 0: no admission check")
 
 	var agentTokenFile, masterKeyFile string
@@ -180,6 +184,23 @@ func newServerCmd() *cobra.Command {
 		"key that seals stored credentials; created if missing, never replaced (back it up with the database)")
 	cmd.AddCommand(initCmd)
 	return cmd
+}
+
+// retention deletes images beyond the newest 5 promoted releases per service.
+func retention(registryURL string, m registry.Model, log *slog.Logger) func(context.Context) {
+	if registryURL == "" {
+		return nil
+	}
+	u, err := url.Parse(registryURL)
+	if err != nil || u.Host == "" {
+		log.Error("bad --registry; no image retention", "registry", registryURL)
+		return nil
+	}
+	return func(ctx context.Context) {
+		if err := registry.RetainAll(ctx, registry.Client{Base: registryURL}, u.Host, m, 5); err != nil {
+			log.Error("image retention", "err", err)
+		}
+	}
 }
 
 const defaultMasterKey = "/etc/zyphron/secrets/master.key"

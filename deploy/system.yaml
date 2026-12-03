@@ -47,3 +47,19 @@ containers:
       - {host: 443, container: 443, proto: udp}
     memory_mb: 256
     restart: unless-stopped
+
+  # Image registry for builds. Reachable on the host's loopback (the agent's
+  # Docker pulls 127.0.0.1:5000/..., which Docker allows without TLS) and on the
+  # zyphron network (BuildKit pushes). Old images are deleted by the server's
+  # retention (5 releases per service) and freed by zot's garbage collector.
+  - service: zyphron-registry
+    name: zyphron-registry
+    image: ghcr.io/project-zot/zot:v2.1.23
+    networks: [zyphron]
+    command: [serve, /etc/zot/zyphron.json]
+    volumes:
+      - {source: zyphron-registry, target: /var/lib/registry}
+      - {source: /etc/zyphron/zot/config.json, target: /etc/zot/zyphron.json, read_only: true}
+    ports: [{host_ip: 127.0.0.1, host: 5000, container: 5000}]
+    memory_mb: 256
+    restart: unless-stopped

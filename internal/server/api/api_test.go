@@ -259,3 +259,26 @@ func TestAgentEventsNotifyOnce(t *testing.T) {
 		t.Fatalf("notified %v, want the event once", n.ids)
 	}
 }
+
+func TestPromotionRunsAfterPromotionHook(t *testing.T) {
+	ran := make(chan struct{}, 4)
+	h := NewWith(Config{Store: newFake(), AfterPromotion: func(context.Context) { ran <- struct{}{} }})
+	post := func(id, kind string) {
+		body := `[{"id":"` + id + `","service":"demo-web","release":"r2","kind":"` + kind + `","message":"m","at":"2026-12-04T10:00:00Z"}]`
+		if rec := do(t, h, "POST", "/v1/agent/events", "agent-t", body); rec.Code != http.StatusNoContent {
+			t.Fatalf("post: %d", rec.Code)
+		}
+	}
+	post("e1", "release.step")
+	post("e2", "release.promoted")
+	post("e2", "release.promoted") // retried delivery: not fresh
+	select {
+	case <-ran:
+	case <-time.After(2 * time.Second):
+		t.Fatal("hook not run after a promotion")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if len(ran) != 0 {
+		t.Fatalf("hook ran %d extra times", len(ran))
+	}
+}

@@ -29,7 +29,9 @@ archives:
       - NOTICE
       - README.md
       - deploy/system.yaml
+      - deploy/zot-config.json
       - deploy/systemd/zyphron-agent.service
+      - deploy/systemd/zyphron-server.service
       - deploy/edge-handover/*
 
 checksum:

@@ -34,7 +34,10 @@ type Config struct {
 	Base          compile.Base
 	AllocatableMB int // memory the server may hand out to app containers; 0 disables admission
 	Notifier      Notifier
-	Log           *slog.Logger
+	// AfterPromotion runs (in the background, one at a time) after a release is
+	// promoted: image retention.
+	AfterPromotion func(ctx context.Context)
+	Log            *slog.Logger
 }
 
 // Notifier is told about agent events stored for the first time.

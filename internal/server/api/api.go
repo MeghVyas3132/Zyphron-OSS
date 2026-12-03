@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
@@ -42,7 +43,7 @@ func NewWith(cfg Config) http.Handler {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	s := &server{store: cfg.Store, log: log, model: cfg.Model, allocMB: cfg.AllocatableMB, notifier: cfg.Notifier,
+	s := &server{store: cfg.Store, log: log, model: cfg.Model, allocMB: cfg.AllocatableMB, notifier: cfg.Notifier, after: cfg.AfterPromotion,
 		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base}}
 	mux := http.NewServeMux()
 	if s.model != nil {
@@ -71,6 +72,8 @@ type server struct {
 	allocMB  int
 	notifier Notifier
 	pub      *publisher
+	after    func(context.Context) // after a promotion (retention)
+	afterMu  sync.Mutex
 }
 
 func (s *server) auth(kind string, next http.HandlerFunc) http.Handler {
@@ -163,6 +166,15 @@ func (s *server) postEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.notifier != nil {
 		s.notifier.Notify(fresh) // only events seen for the first time: a retry emails nothing
+	}
+	if s.after != nil && slices.ContainsFunc(fresh, func(e release.Event) bool { return e.Kind == release.KindPromoted }) {
+		go func() {
+			s.afterMu.Lock()
+			defer s.afterMu.Unlock()
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
+			defer cancel()
+			s.after(ctx)
+		}()
 	}
 	// A finished release changes stable and candidate: recompile the plan.
 	if s.model != nil && slices.ContainsFunc(evs, func(e release.Event) bool {

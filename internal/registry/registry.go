@@ -1,0 +1,194 @@
+// Package registry talks to the local image registry (zot) over the OCI
+// distribution API: listing tags and deleting old images (retention).
+package registry
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+)
+
+// Client is a registry endpoint, e.g. http://127.0.0.1:5000.
+type Client struct {
+	Base string
+	HTTP *http.Client
+}
+
+var errNotFound = errors.New("not found")
+
+const manifestTypes = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, " +
+	"application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
+
+func (c Client) do(ctx context.Context, method, path string, hdr map[string]string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.Base, "/")+"/v2/"+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	hc := c.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("registry %s %s: %w", method, path, err)
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		_ = resp.Body.Close()
+		return nil, errNotFound
+	}
+	if resp.StatusCode/100 != 2 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("registry %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(b)))
+	}
+	return resp, nil
+}
+
+// Tags lists repo's tags; a repo with no images has none.
+func (c Client) Tags(ctx context.Context, repo string) ([]string, error) {
+	resp, err := c.do(ctx, http.MethodGet, repo+"/tags/list", nil)
+	if errors.Is(err, errNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out struct {
+		Tags []string `json:"tags"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out); err != nil {
+		return nil, err
+	}
+	return out.Tags, nil
+}
+
+// Digest resolves a tag to its manifest digest.
+func (c Client) Digest(ctx context.Context, repo, tag string) (string, error) {
+	resp, err := c.do(ctx, http.MethodHead, repo+"/manifests/"+tag, map[string]string{"Accept": manifestTypes})
+	if err != nil {
+		return "", err
+	}
+	_ = resp.Body.Close()
+	d := resp.Header.Get("Docker-Content-Digest")
+	if d == "" {
+		return "", fmt.Errorf("registry: no digest for %s:%s", repo, tag)
+	}
+	return d, nil
+}
+
+// DeleteDigest deletes a manifest (and with it every tag pointing at it).
+func (c Client) DeleteDigest(ctx context.Context, repo, digest string) error {
+	resp, err := c.do(ctx, http.MethodDelete, repo+"/manifests/"+digest, nil)
+	if errors.Is(err, errNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
+}
+
+// KeepTags returns the tags of repo (images under registryHost/repo) to keep:
+// releases in progress and the newest keep promoted releases, never fewer than
+// two so the previous stable stays available for rollback.
+func KeepTags(recs []compile.ReleaseRecord, registryHost, repo string, keep int) map[string]bool {
+	prefix := registryHost + "/" + repo + ":"
+	ours := slices.DeleteFunc(slices.Clone(recs), func(r compile.ReleaseRecord) bool { return !strings.HasPrefix(r.Image, prefix) })
+	slices.SortStableFunc(ours, func(a, b compile.ReleaseRecord) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	out := map[string]bool{}
+	promoted := 0
+	for _, r := range ours {
+		tag := strings.TrimPrefix(r.Image, prefix)
+		switch {
+		case r.Status == "releasing":
+			out[tag] = true
+		case r.Status == "promoted" && promoted < max(keep, 2):
+			out[tag] = true
+			promoted++
+		}
+	}
+	return out
+}
+
+// Retain deletes repo's tags not in keep. A tag sharing its digest with a kept
+// tag stays (deleting by digest would remove the kept one too). The registry's
+// garbage collector frees the blobs later.
+func Retain(ctx context.Context, c Client, repo string, keep map[string]bool) error {
+	tags, err := c.Tags(ctx, repo)
+	if err != nil {
+		return err
+	}
+	keptDigests := map[string]bool{}
+	digests := map[string]string{}
+	for _, t := range tags {
+		d, err := c.Digest(ctx, repo, t)
+		if errors.Is(err, errNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		digests[t] = d
+		if keep[t] {
+			keptDigests[d] = true
+		}
+	}
+	var errs []error
+	deleted := map[string]bool{}
+	for t, d := range digests {
+		if keep[t] || keptDigests[d] || deleted[d] {
+			continue
+		}
+		if err := c.DeleteDigest(ctx, repo, d); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		deleted[d] = true
+	}
+	return errors.Join(errs...)
+}
+
+// ZotImage is the registry image the system plan runs.
+const ZotImage = "ghcr.io/project-zot/zot:v2.1.23"
+
+// Model is what RetainAll reads from the server's store.
+type Model interface {
+	Snapshot(ctx context.Context) (compile.Snapshot, error)
+	Releases(ctx context.Context, project, service string) ([]compile.ReleaseRecord, error)
+}
+
+// RetainAll applies retention to every service's repository
+// (<registryHost>/<project>/<service>).
+func RetainAll(ctx context.Context, c Client, registryHost string, m Model, keep int) error {
+	snap, err := m.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, p := range snap.Projects {
+		for _, s := range p.Services {
+			recs, err := m.Releases(ctx, p.Name, s.Name)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			repo := p.Name + "/" + s.Name
+			if err := Retain(ctx, c, repo, KeepTags(recs, registryHost, repo, keep)); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", repo, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
