@@ -1,5 +1,7 @@
 # Zyphron Technical Requirements (Current Implementation)
 
+> **Legacy.** This TRD describes the earlier TypeScript implementation. For the Go rewrite see the [main README](../../README.md).
+
 Document version: 2.0
 Last updated: 2026-05-26
 Status: Active baseline

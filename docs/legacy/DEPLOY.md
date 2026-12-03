@@ -1,5 +1,7 @@
 # Zyphron Deployment Guide
 
+> **Legacy.** This deployment guide describes the earlier TypeScript implementation. For the Go rewrite see the [main README](../../README.md).
+
 This file explains deployment paths that are currently valid for the shipped codebase.
 
 Root `README.md` is the canonical source of truth. This guide expands operational steps only.

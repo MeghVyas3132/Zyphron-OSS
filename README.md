@@ -1,195 +1,132 @@
 # Zyphron
 
-Single platform to deploy apps from Git repositories with real-time logs, environment management, multi-service Compose support, and built-in observability.
+**Your own cloud, on your own server, with an SRE team built in.**
 
-## Source of Truth
+Zyphron turns a Linux server into a personal cloud. Push to GitHub and your app is
+tested, built and live at `app.zyphron.art`, or on any domain you own, with HTTPS.
+Then Zyphron runs production the way an SRE team would, using rules rather than
+guesswork: canary releases that promote or roll themselves back based on real
+error rates and latency, zero-downtime deploys, incidents with timelines, and
+off-server backups that are actually restore-tested.
 
-This README is the main and single source of truth for the current shipped Zyphron platform in this repository.
+> **Status: being rewritten in Go.** The product is locked and the design is
+> under review. The Go implementation has not shipped yet, so everything below
+> describes the product being built, not shipped behaviour. The earlier
+> TypeScript implementation (`backend/`, `frontend/`, `cli/`, `landing/`, `helm/`)
+> stays in the repo as a reference until each part is replaced; its docs are in
+> [`docs/legacy/`](docs/legacy/README.md).
 
-If any other doc conflicts with this file, this file wins.
+## What Zyphron does
 
-## What Is Shipped
+**Deploy anything.** Any language or framework, any Dockerfile, any Docker Compose
+stack, monoliths and microservices, pre-built images and static sites, all built
+for ARM.
 
-### Backend API and Worker
+**CI/CD run by Zyphron, not by you.** Install the Zyphron GitHub App on a repo.
+A push to the main branch is tested, built and released. A pull request gets its
+tests, a build and a preview URL (`pr-42-app.zyphron.art`), with results posted
+back to GitHub as checks and deployments. No workflow files to write.
 
-- Fastify API in `backend/src` with Prisma/Postgres, Redis, optional Kafka, Docker-based build/deploy pipeline.
-- Worker process in `backend/src/worker.ts` for asynchronous deployment workloads.
-- Route groups exported in `backend/src/routes/index.ts`:
-  - `auth`, `github`, `ai`, `previews`, `projects`, `deployments`, `services`
-  - `env`, `databases`, `webhooks`, `metrics`, `teams`, `api-keys`, `audit`
-  - `cloud` (currently disabled with 501 responses), `domains`, `strategies`, `edge`
-  - `observability`, `chaos`, `db-branching`, `self-deploy`, `health`
+**Releases that judge themselves.** Blue-green, canary (5% → 25% → 50% → 100%) and
+rolling releases. At every step Zyphron compares the new version's error rate and
+p95 latency with the stable one. If they hold, it promotes; if not, it rolls back
+in seconds and emails you the numbers that triggered it.
 
-### Frontend Dashboard
+**Zero downtime for everything Zyphron does:** deploys, rollbacks, scaling, domain
+and config changes, for single apps and multi-service stacks.
 
-- Next.js App Router app in `frontend/src/app`.
-- Auth flows: login, register, forgot-password, OAuth callback.
-- Dashboard pages include:
-  - Overview and project flows (`/dashboard`, `/projects`, `/projects/new`, project detail/deployments)
-  - Deploy stack pages (`/projects/deploy-stack`, `/projects/stacks`)
-  - Admin, teams, audit, observability, strategies, chaos, edge, self-deploy, cloud
+**Domains and HTTPS.** Every project gets `<project>.zyphron.art`, covered by a
+wildcard certificate. Add any other domain: Zyphron shows the DNS record to
+create, checks it and issues the certificate.
 
-### CLI
+**Your own AWS on your own server.**
 
-- TypeScript CLI in `cli/src`, command entry in `cli/src/index.ts`.
-- Installed commands include auth, deploy, status, logs, rollback, stress, and project creation.
-- Package binaries: `zyphron` and `zy`.
+| You know it as | In Zyphron |
+|---|---|
+| RDS | Postgres, MySQL/MariaDB, MongoDB, Valkey, with tested off-server backups |
+| S3 | buckets with access keys (Garage) |
+| Lambda | functions that sleep at zero RAM until called |
+| SQS / SNS | queues and pub/sub (NATS JetStream) |
+| ELB | load balancing with health checks (Caddy) |
+| CloudWatch / ELK | metrics, log search and traces (Prometheus, VictoriaLogs, Jaeger, OpenTelemetry) |
+| Route 53 + ACM | domains and certificates |
+| EventBridge | scheduled jobs |
+| Secrets Manager | encrypted, versioned secrets |
+| ECR | private image registry that keeps rollback images (zot) |
 
-### Landing App
+**SRE in the box.** Incidents with timelines, uptime and SLOs with error budgets,
+a public status page, outside-in monitoring, stress testing with generated traffic
+(k6) and chaos testing. Every automatic decision, from a rollback to raising a
+memory limit, is emailed and shown in the dashboard.
 
-- Marketing site in `landing/` (Vite + React), now tracked as regular files in this monorepo.
+**Disaster-proof.** Encrypted off-server backups (restic) with weekly automated
+restore tests, and `zyphron restore` to rebuild a whole server from them.
 
-### Runtime and Infra
+**Zyphron deploys Zyphron.** It runs as its own project at `zyphron.zyphron.art`.
+If a self-update goes bad, its agent reverts it automatically.
 
-- Development stack: `docker-compose.dev.yml`
-  - frontend, api, worker, postgres, redis, zookeeper, kafka, registry, traefik, prometheus, grafana, loki, minio.
-- Production stack: `docker-compose.prod.yml`
-  - traefik, api, worker, frontend, landing, postgres, redis, registry, prometheus, grafana, loki.
-  - Kafka is intentionally disabled in production compose (`KAFKA_ENABLED=false`).
-- Helm chart available in `helm/zyphron` for Kubernetes-oriented deployments.
+## How it is different
 
-## Repository Layout
+| | Coolify / Dokploy | Zyphron |
+|---|---|---|
+| Canary releases | no | yes, promoted or rolled back by metrics |
+| What triggers a rollback | you, or a failed health check | error rate, latency and health checks |
+| Zero downtime for Compose stacks | not in Coolify | yes |
+| Incidents, SLOs, status page | no | built in |
+| Tracing for every app | no | OpenTelemetry-native |
+| Chaos and stress testing | no | from the dashboard |
+| Rebuild the server from backups | no | one command |
+| Paywalled features | some (Dokploy Enterprise) | none |
+| What you install | PHP or Node app plus several services | one Go binary plus standard components |
 
-```text
-zyphron/
-  backend/               API + worker + Prisma schema
-  frontend/              Dashboard app (Next.js)
-  cli/                   CLI tool (TypeScript)
-  landing/               Marketing site (Vite)
-  docker/                Dockerfiles + observability config
-  docs/                  Supporting documents
-  helm/                  Helm chart
-  scripts/               Setup and test scripts
-  docker-compose.dev.yml
-  docker-compose.prod.yml
+Comparison based on public docs and reviews as of December 2026.
+
+## How it works
+
+```
+                you ──► zyphron.art  (dashboard · API · CLI)
+                             │  stores what SHOULD run (Postgres)
+                             ▼
+  visitors ──► Caddy ◄── zyphron agent ──► Docker ──► your apps
+               (traffic,     (makes it so: health checks,
+                HTTPS)        canary, rollback, self-upgrade)
 ```
 
-## Local Development
+- **One Go binary, three roles:** `zyphron server` (dashboard, API, CI/CD,
+  scheduler), `zyphron agent` (the only process that touches Docker and Caddy),
+  and `zyphron` (the CLI).
+- **Desired state:** the server stores what should run; the agent makes the
+  machine match it and keeps enforcing the last known state if the server is down.
+- **Traffic never flows through the Zyphron server.** If the dashboard crashes,
+  every app keeps serving and a rollback in progress still finishes.
 
-### Prerequisites
+Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-12-04-zyphron-design.md).
 
-- Docker and Docker Compose
-- Node.js 20+ for backend/frontend local runs
-- Node.js 18+ for CLI local runs
+## Roadmap
 
-### Start with Compose
+| Phase | Scope | Status |
+|---|---|---|
+| 0. Foundation | Go agent and server, desired state, Caddy integration, backups | designing |
+| 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, dashboard, CLI, self-deploy | planned |
+| 2. Migration | move a live production server's apps into Zyphron with zero downtime | planned |
+| 3. Own AWS | managed databases, buckets, functions, queues | planned |
+| 4. SRE layer | SLOs, status page, outside-in checks, tracing, stress, chaos | planned |
+| 5. High availability | second node, rebuild-from-scratch drill | planned |
 
-```bash
-docker compose -f docker-compose.dev.yml up --build
-```
+Version 1 is phases 0–2. See [ROADMAP](docs/ROADMAP.md).
 
-Main local endpoints:
+## Docs
 
-- Dashboard: `http://localhost:3004`
-- API: `http://localhost:3003`
-- Kafka UI: `http://localhost:8080`
-- Grafana: `http://localhost:3001`
-- Prometheus: `http://localhost:9090`
+- [Product requirements](docs/PRD.md): what Zyphron is and isn't
+- [Architecture](docs/ARCHITECTURE.md): components, stack and how they fit
+- [Design](docs/design/2026-12-04-zyphron-design.md): the full design
+- [Decisions](docs/DECISIONS.md): why Go, why Caddy, why not Kubernetes, and more
+- [Roadmap](docs/ROADMAP.md): phases and "done" criteria
+- [Legacy TypeScript implementation](docs/legacy/README.md)
+- [Market positioning report](docs/Zyphron%20market%20positioning%20report.md) (May 2026, written for the earlier version)
 
-### Backend local scripts
+## Documentation policy
 
-```bash
-cd backend
-npm install
-npm run db:generate
-npm run db:migrate
-npm run dev
-```
-
-### Frontend local scripts
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-### CLI local scripts
-
-```bash
-cd cli
-npm install
-npm run build
-node dist/index.js --help
-```
-
-## Production Compose Deployment
-
-Use `docker-compose.prod.yml` on a Linux host with Docker installed.
-
-Required env values at minimum:
-
-- `DOMAIN`
-- `JWT_SECRET`
-- `ENCRYPTION_KEY`
-- `PG_PASSWORD`
-- `ACME_EMAIL`
-
-Optional integrations:
-
-- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL`
-- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`
-- `RESEND_API_KEYS`, `RESEND_FROM`
-- `GROQ_API_KEYS`
-
-Run:
-
-```bash
-docker compose -f docker-compose.prod.yml up -d
-```
-
-## Configuration Reference
-
-Backend config is defined in `backend/src/config/index.ts` and validated with Zod.
-
-Important variables:
-
-- Core: `NODE_ENV`, `PORT`, `LOG_LEVEL`
-- Data: `DATABASE_URL`, `REDIS_URL`
-- Auth: `JWT_SECRET`, `JWT_EXPIRES_IN`, `ALLOW_DEV_TOKEN_BYPASS`, `BOOTSTRAP_ADMIN_EMAILS`
-- Git OAuth: `GITHUB_*`, `GOOGLE_*`
-- AI and email: `GROQ_API_KEYS`, `GROQ_MODEL`, `RESEND_API_KEYS`, `RESEND_FROM`
-- Deployment: `CONTAINER_REGISTRY`, `PROJECTS_DIR`, `BASE_DOMAIN`, `BUILD_TIMEOUT`, `MAX_CONCURRENT_BUILDS`, `USE_HTTPS`
-- Storage: `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`
-- Metrics: `PROMETHEUS_URL`
-
-## Current Feature Status
-
-### Production-ready in codebase
-
-- Auth and token-based sessions
-- Project and deployment management
-- Multi-service detection and deployment workflows
-- Environment variable management
-- Team and API key management
-- Audit and metrics endpoints
-- Domain management and observability routes
-
-### Implemented but should be treated as advanced/experimental
-
-- Preview environments
-- Deployment strategies (rolling, blue-green, canary)
-- Chaos and stress endpoints
-- Edge function routes
-- Database branching
-- Self-deploy flows
-
-### Present but intentionally disabled
-
-- Multi-cloud route group (`cloud`) currently returns not implemented.
-
-## API and Docs
-
-- OpenAPI spec: `docs/openapi.yaml`
-- Deployment guide: `docs/DEPLOY.md`
-- Product baseline (aligned to shipped scope): `docs/PRD.md`
-- Technical baseline (aligned to shipped scope): `docs/TRD.md`
-- Backend-focused usage: `backend/README.md`
-- Frontend-focused usage: `frontend/README.md`
-
-## Documentation Policy
-
-- Keep this README current when features are added, removed, or behavior changes.
-- Update supporting docs in the same pull request.
-- Do not document unimplemented architecture as shipped functionality.
-
+- Docs describe what is shipped separately from what is planned. Nothing planned
+  is documented as shipped.
+- A change that alters behaviour updates the docs in the same pull request.
