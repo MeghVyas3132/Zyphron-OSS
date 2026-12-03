@@ -18,7 +18,12 @@ type Container struct {
 	Name string `json:"name"`
 	// System marks a bootstrap component from the agent's system.yaml. Server
 	// plans cannot set it (the agent clears it).
-	System   bool              `json:"system,omitempty"`
+	System bool `json:"system,omitempty"`
+	// Update is how a changed spec is rolled out: "" starts the new container
+	// before stopping the old one (refused for containers with host ports or named
+	// volumes, which cannot run twice); UpdateRecreate stops the old one first and
+	// is chosen explicitly by the owner.
+	Update   string            `json:"update,omitempty"`
 	Image    string            `json:"image"`
 	Env      map[string]string `json:"env,omitempty"`
 	Command  []string          `json:"command,omitempty"`
@@ -31,6 +36,9 @@ type Container struct {
 	// Restart is a Docker restart policy: "", "no", "unless-stopped", "always" or "on-failure".
 	Restart string `json:"restart,omitempty"`
 }
+
+// UpdateRecreate stops the old container before starting the new one.
+const UpdateRecreate = "recreate"
 
 // Mount binds a host path or named volume into a container.
 type Mount struct {

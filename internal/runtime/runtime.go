@@ -23,6 +23,7 @@ type Observed struct {
 type Runtime interface {
 	List(ctx context.Context) ([]Observed, error)
 	Pull(ctx context.Context, image string) error
+	HasImage(ctx context.Context, image string) (bool, error)
 	Create(ctx context.Context, c plan.Container, labels map[string]string) (id string, err error)
 	Start(ctx context.Context, id string) error
 	Stop(ctx context.Context, id string, timeout time.Duration) error

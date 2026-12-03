@@ -1,0 +1,20 @@
+[Unit]
+Description=Zyphron server: API and state
+Documentation=https://github.com/MeghVyas3132/Zyphron-OSS
+# Its Postgres is a system component the agent runs; until it answers, the
+# server exits and systemd retries.
+After=network-online.target zyphron-agent.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/zyphron server --db-password-file /etc/zyphron/secrets/postgres-password
+Restart=always
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

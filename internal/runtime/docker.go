@@ -180,6 +180,17 @@ func (d *Docker) RemoveNetwork(ctx context.Context, name string) error {
 	return nil
 }
 
+// HasImage reports whether image is present locally.
+func (d *Docker) HasImage(ctx context.Context, image string) (bool, error) {
+	if _, err := d.cli.ImageInspect(ctx, image); err != nil {
+		if cerrdefs.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 func (d *Docker) Healthy(ctx context.Context, id string) (bool, error) {
 	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
@@ -190,7 +201,9 @@ func (d *Docker) Healthy(ctx context.Context, id string) (bool, error) {
 		return false, nil
 	}
 	if st.Health == nil || st.Health.Status == container.NoHealthcheck {
-		return true, nil
+		// No health check: running, not in a restart loop, never restarted. The
+		// reconciler also requires this to hold for a settle period.
+		return !st.Restarting && res.Container.RestartCount == 0, nil
 	}
 	return st.Health.Status == container.Healthy, nil
 }

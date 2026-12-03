@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,10 @@ import (
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
+
+// ErrServerBehind means the server's newest plan is older than the agent's (the
+// server's database was reset or restored from an older backup).
+var ErrServerBehind = errors.New("server is behind the agent")
 
 // Client is the agent's view of the server API.
 type Client struct {
@@ -61,6 +66,9 @@ func (c Client) FetchPlan(ctx context.Context, after int64, wait time.Duration) 
 			return p, false, fmt.Errorf("decode plan: %w", err)
 		}
 		return p, true, nil
+	case http.StatusConflict:
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return p, false, fmt.Errorf("%w: %s", ErrServerBehind, strings.TrimSpace(string(b)))
 	default:
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		return p, false, fmt.Errorf("fetch plan: %s: %s", resp.Status, strings.TrimSpace(string(b)))

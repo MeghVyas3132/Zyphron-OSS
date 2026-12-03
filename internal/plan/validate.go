@@ -27,6 +27,8 @@ func (p Plan) Validate() error {
 			return fmt.Errorf("service %q: image is required", c.Service)
 		case !restarts[c.Restart]:
 			return fmt.Errorf("service %q: unknown restart policy %q", c.Service, c.Restart)
+		case c.Update != "" && c.Update != UpdateRecreate:
+			return fmt.Errorf("service %q: unknown update mode %q", c.Service, c.Update)
 		case c.MemoryMB < 0 || c.CPUs < 0:
 			return fmt.Errorf("service %q: limits must not be negative", c.Service)
 		}

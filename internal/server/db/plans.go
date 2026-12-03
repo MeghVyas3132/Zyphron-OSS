@@ -49,6 +49,25 @@ func (d *DB) PutPlan(ctx context.Context, p plan.Plan) (int64, error) {
 	return rev, nil
 }
 
+// LatestRevision returns the newest stored revision, or 0 when none is stored.
+func (d *DB) LatestRevision(ctx context.Context) (int64, error) {
+	var rev int64
+	err := d.pool.QueryRow(ctx, "select coalesce(max(revision), 0) from plan_revisions").Scan(&rev)
+	return rev, err
+}
+
+// AdvanceRevisions makes the next stored revision greater than past. It never
+// moves the sequence backwards. Used when an agent holds a revision the server
+// does not have (its database was reset or restored from an older backup).
+func (d *DB) AdvanceRevisions(ctx context.Context, past int64) error {
+	if past < 1 {
+		return nil
+	}
+	_, err := d.pool.Exec(ctx, `select setval(pg_get_serial_sequence('plan_revisions','revision'),
+		greatest($1::bigint, (select last_value from plan_revisions_revision_seq)))`, past)
+	return err
+}
+
 // LatestPlan returns the newest plan, or ErrNoPlan.
 func (d *DB) LatestPlan(ctx context.Context) (plan.Plan, error) {
 	var body []byte

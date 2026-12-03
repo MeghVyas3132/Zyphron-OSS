@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -20,6 +21,8 @@ type Store interface {
 	CheckToken(ctx context.Context, plain, kind string) (bool, error)
 	PutPlan(ctx context.Context, p plan.Plan) (int64, error)
 	WaitForPlanAfter(ctx context.Context, rev int64) (plan.Plan, bool, error)
+	LatestRevision(ctx context.Context) (int64, error)
+	AdvanceRevisions(ctx context.Context, past int64) error
 	RecordAgentStatus(ctx context.Context, s plan.Status) error
 	Audit(ctx context.Context, actor, action string, detail any) error
 }
@@ -79,6 +82,25 @@ func (s *server) getPlan(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("wait"); v != "" {
 		if wait, err = strconv.Atoi(v); err != nil || wait < 0 || wait > 60 {
 			writeError(w, http.StatusBadRequest, "wait must be 0..60 seconds")
+			return
+		}
+	}
+	if after > 0 {
+		latest, err := s.store.LatestRevision(r.Context())
+		if err != nil {
+			s.log.Error("latest revision", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if after > latest {
+			// The agent has a plan this server never stored: the database was reset
+			// or restored. Make the next plan land above the agent's revision.
+			s.log.Warn("agent is ahead of the server; advancing revisions", "agent_revision", after, "server_revision", latest)
+			if err := s.store.AdvanceRevisions(r.Context(), after); err != nil {
+				s.log.Error("advance revisions", "err", err)
+			}
+			writeError(w, http.StatusConflict, fmt.Sprintf(
+				"agent holds revision %d but the server's newest is %d; the next plan stored will be above %d", after, latest, after))
 			return
 		}
 	}

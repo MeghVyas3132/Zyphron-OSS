@@ -89,3 +89,13 @@ func TestSpecHashStable(t *testing.T) {
 		t.Fatal("different image produced the same hash")
 	}
 }
+
+// The spec hash decides whether running containers are replaced; a change to its
+// format replaces every container on agent upgrade. Pin it.
+func TestSpecHashFormatIsStable(t *testing.T) {
+	c := Container{Service: "web", Name: "web", Image: "traefik/whoami:v1.10", Env: map[string]string{"A": "1"}}
+	const want = "00a4fa34362230e40bb93999fa45aec67d64fee0a39c677c9bf7527c2f0a72e8"
+	if got := c.SpecHash(); got != want {
+		t.Fatalf("SpecHash changed: %s (update deliberately, knowing it replaces every container)", got)
+	}
+}

@@ -17,6 +17,7 @@ type fakeStore struct {
 	mu     sync.Mutex
 	tokens map[string]string // plain -> kind
 	plans  []plan.Plan
+	seq    int64
 	status plan.Status
 	audits []string
 }
@@ -33,9 +34,24 @@ func (f *fakeStore) CheckToken(_ context.Context, plain, kind string) (bool, err
 func (f *fakeStore) PutPlan(_ context.Context, p plan.Plan) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	p.Revision = int64(len(f.plans) + 1)
+	f.seq++
+	p.Revision = f.seq
 	f.plans = append(f.plans, p)
 	return p.Revision, nil
+}
+func (f *fakeStore) LatestRevision(context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if n := len(f.plans); n > 0 {
+		return f.plans[n-1].Revision, nil
+	}
+	return 0, nil
+}
+func (f *fakeStore) AdvanceRevisions(_ context.Context, past int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seq = max(f.seq, past)
+	return nil
 }
 func (f *fakeStore) WaitForPlanAfter(ctx context.Context, rev int64) (plan.Plan, bool, error) {
 	for {
@@ -155,5 +171,26 @@ func TestAgentStatus(t *testing.T) {
 	rec := do(t, h, "POST", "/v1/agent/status", "agent-t", `{"revision":4,"errors":{"api":"boom"},"observed_at":"2026-12-04T00:00:00Z"}`)
 	if rec.Code != http.StatusNoContent || f.status.Revision != 4 || f.status.Errors["api"] != "boom" {
 		t.Fatalf("status post = %d, stored %+v", rec.Code, f.status)
+	}
+}
+
+// I6: an agent ahead of the server (DB reset or restored) gets 409, and the
+// server's next revision lands above the agent's so deploys resume.
+func TestAgentAheadOfServerGets409AndRevisionsJump(t *testing.T) {
+	f := newFake()
+	h := New(f, nil)
+	if rec := do(t, h, "PUT", "/v1/plan", "owner-t", validBody); rec.Code != http.StatusCreated {
+		t.Fatalf("put = %d", rec.Code)
+	}
+	rec := do(t, h, "GET", "/v1/agent/plan?after=40&wait=0", "agent-t", "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("agent ahead: status %d, want 409", rec.Code)
+	}
+	rec = do(t, h, "PUT", "/v1/plan", "owner-t", validBody)
+	if !strings.Contains(rec.Body.String(), `"revision":41`) {
+		t.Fatalf("next revision not above the agent's: %s", rec.Body)
+	}
+	if rec := do(t, h, "GET", "/v1/agent/plan?after=40&wait=0", "agent-t", ""); rec.Code != http.StatusOK {
+		t.Fatalf("agent did not get the new plan: %d", rec.Code)
 	}
 }

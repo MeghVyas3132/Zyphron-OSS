@@ -144,9 +144,11 @@ elif [ ! -f /etc/zyphron/secrets/postgres-password ]; then
     $sudo tee /etc/zyphron/secrets/postgres-password >/dev/null)
 fi
 run $sudo install -m 0644 "$tmp/deploy/systemd/zyphron-agent.service" /etc/systemd/system/zyphron-agent.service
+run $sudo install -m 0644 "$tmp/deploy/systemd/zyphron-server.service" /etc/systemd/system/zyphron-server.service
 run $sudo systemctl daemon-reload
 
-say "done. Next:"
-say "  1. sudo zyphron server init --db 'postgres://zyphron:<password>@127.0.0.1:5433/zyphron'  (prints the owner and agent tokens)"
-say "  2. put the agent token in /etc/zyphron/agent.token (mode 0600)"
-say "  3. sudo systemctl enable --now zyphron-agent"
+say "done. Nothing is started yet. Next (check /etc/zyphron/system.yaml first: Caddy takes ports 80/443):"
+say "  1. sudo systemctl enable --now zyphron-agent     (starts Postgres and Caddy; no token needed yet)"
+say "  2. sudo zyphron server init --db-password-file /etc/zyphron/secrets/postgres-password --agent-token-file /etc/zyphron/agent.token"
+say "     (prints the owner token once; the agent picks its token up by itself)"
+say "  3. sudo systemctl enable --now zyphron-server"

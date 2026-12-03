@@ -21,6 +21,8 @@ type Fake struct {
 	failPull   map[string]bool
 	failStart  map[string]bool
 	unhealthy  map[string]bool
+	crashAfter map[string]int // image -> healthy checks left before the container exits
+	images     map[string]bool
 	Calls      []string
 }
 
@@ -29,6 +31,7 @@ func NewFake() *Fake {
 	return &Fake{
 		containers: map[string]*Observed{}, networks: map[string]bool{},
 		failPull: map[string]bool{}, failStart: map[string]bool{}, unhealthy: map[string]bool{},
+		crashAfter: map[string]int{}, images: map[string]bool{},
 	}
 }
 
@@ -86,7 +89,21 @@ func (f *Fake) Pull(_ context.Context, image string) error {
 	if f.failPull[image] {
 		return fmt.Errorf("pull %s: fake failure", image)
 	}
+	f.images[image] = true
 	return nil
+}
+
+// CrashAfter makes containers of image pass n health checks, then exit.
+func (f *Fake) CrashAfter(image string, n int) { f.mu.Lock(); f.crashAfter[image] = n; f.mu.Unlock() }
+
+// AddImage marks image as present locally.
+func (f *Fake) AddImage(image string) { f.mu.Lock(); f.images[image] = true; f.mu.Unlock() }
+
+// HasImage reports whether image is present locally.
+func (f *Fake) HasImage(_ context.Context, image string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.images[image], nil
 }
 
 func (f *Fake) Create(_ context.Context, c plan.Container, labels map[string]string) (string, error) {
@@ -164,6 +181,13 @@ func (f *Fake) Healthy(_ context.Context, id string) (bool, error) {
 	o, ok := f.containers[id]
 	if !ok {
 		return false, fmt.Errorf("inspect %s: no such container", id)
+	}
+	if n, ok := f.crashAfter[o.Image]; ok && o.Running {
+		if n <= 0 {
+			o.Running = false
+			return false, nil
+		}
+		f.crashAfter[o.Image] = n - 1
 	}
 	return o.Running && !f.unhealthy[o.Image], nil
 }

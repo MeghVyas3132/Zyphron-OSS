@@ -46,6 +46,15 @@ func TestDB(t *testing.T) {
 		}
 	})
 
+	t.Run("AdvanceRevisions", func(t *testing.T) {
+		if rev, err := d.LatestRevision(ctx); err != nil || rev != 0 {
+			t.Fatalf("empty LatestRevision = %d, %v", rev, err)
+		}
+		if err := d.AdvanceRevisions(ctx, 0); err != nil {
+			t.Fatalf("advance to 0 on an empty table: %v", err)
+		}
+	})
+
 	t.Run("NoPlanYet", func(t *testing.T) {
 		if _, err := d.LatestPlan(ctx); err != ErrNoPlan {
 			t.Fatalf("want ErrNoPlan, got %v", err)
@@ -160,6 +169,26 @@ func TestDB(t *testing.T) {
 		}
 		if err := d.Audit(ctx, "owner", "plan.put", map[string]any{"revision": 7}); err != nil {
 			t.Fatal(err)
+		}
+	})
+
+	t.Run("AdvanceRevisionsPastAgent", func(t *testing.T) {
+		cur, err := d.LatestRevision(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.AdvanceRevisions(ctx, cur+100); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.AdvanceRevisions(ctx, cur+5); err != nil { // never moves backwards
+			t.Fatal(err)
+		}
+		rev, err := d.PutPlan(ctx, samplePlan())
+		if err != nil || rev != cur+101 {
+			t.Fatalf("PutPlan after advance = %d, %v; want %d", rev, err, cur+101)
+		}
+		if got, _ := d.LatestRevision(ctx); got != cur+101 {
+			t.Fatalf("LatestRevision = %d", got)
 		}
 	})
 }

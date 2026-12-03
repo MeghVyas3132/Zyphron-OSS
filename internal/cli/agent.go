@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -36,10 +35,6 @@ func newAgentCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-			tok, err := os.ReadFile(tokenFile)
-			if err != nil {
-				return fmt.Errorf("read token file: %w", err)
-			}
 			system, err := agent.LoadSystem(systemPath)
 			if err != nil {
 				return err
@@ -49,7 +44,9 @@ func newAgentCmd() *cobra.Command {
 				return err
 			}
 			defer func() { _ = rt.Close() }()
-			cfg := agent.Config{ServerURL: server, Token: strings.TrimSpace(string(tok)), StatePath: state,
+			// The token file may not exist yet (before `zyphron server init`): the agent
+			// then enforces system components only and picks the token up when it appears.
+			cfg := agent.Config{ServerURL: server, TokenFile: tokenFile, StatePath: state,
 				Interval: interval, Runtime: rt, System: system, Logger: log}
 			if caddyAdmin != "" {
 				cfg.Proxy = proxy.Applier{

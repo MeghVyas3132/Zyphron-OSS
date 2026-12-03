@@ -35,16 +35,22 @@ sh install.sh --dry-run     # see every step first
    `system.yaml` lists the bootstrap components the agent runs (Postgres and
    Caddy). If something else already serves ports 80/443, change Caddy's host ports
    there and follow [the edge handover](../deploy/edge-handover/README.md).
-5. Agent service:
+5. Services:
    ```sh
-   sudo install -m 0644 deploy/systemd/zyphron-agent.service /etc/systemd/system/
+   sudo install -m 0644 deploy/systemd/zyphron-agent.service deploy/systemd/zyphron-server.service /etc/systemd/system/
    sudo systemctl daemon-reload
    ```
-6. Server and tokens (Postgres listens on `127.0.0.1:5433` once the agent runs):
+6. Start the agent. It runs the system components (Postgres on `127.0.0.1:5433`,
+   Caddy) before any token exists:
    ```sh
-   sudo zyphron server init --db "postgres://zyphron:$(sudo cat /etc/zyphron/secrets/postgres-password)@127.0.0.1:5433/zyphron"
-   # put the printed agent token in /etc/zyphron/agent.token (mode 0600)
    sudo systemctl enable --now zyphron-agent
+   ```
+7. Create the tokens, then start the server. The agent notices its token file and
+   starts fetching plans:
+   ```sh
+   sudo zyphron server init --db-password-file /etc/zyphron/secrets/postgres-password \
+     --agent-token-file /etc/zyphron/agent.token     # prints the owner token once
+   sudo systemctl enable --now zyphron-server
    ```
 
 ## Backups

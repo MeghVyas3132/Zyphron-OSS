@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -20,7 +23,8 @@ type ProxyApplier interface {
 // Config configures the agent loop. Zero durations take the defaults.
 type Config struct {
 	ServerURL string
-	Token     string
+	Token     string // agent token; if empty it is read from TokenFile on every request
+	TokenFile string // may not exist yet: until it does, only system components are enforced
 	StatePath string
 	Interval  time.Duration // how often to reconcile even without a new plan (default 15s)
 	LongPoll  time.Duration // how long one plan request may wait (default 30s)
@@ -61,7 +65,17 @@ func Run(ctx context.Context, cfg Config) error {
 	cfg.defaults()
 	log := cfg.Logger
 	store := Store{Path: cfg.StatePath}
-	client := Client{BaseURL: cfg.ServerURL, Token: cfg.Token}
+	client := func() (Client, bool) {
+		tok := cfg.Token
+		if tok == "" && cfg.TokenFile != "" {
+			b, err := os.ReadFile(cfg.TokenFile)
+			if err != nil {
+				return Client{}, false
+			}
+			tok = strings.TrimSpace(string(b))
+		}
+		return Client{BaseURL: cfg.ServerURL, Token: tok}, tok != ""
+	}
 
 	current, have, err := store.Load()
 	if err != nil {
@@ -75,13 +89,36 @@ func Run(ctx context.Context, cfg Config) error {
 	incoming := make(chan plan.Plan, 1)
 	go fetchLoop(ctx, cfg, client, &lastRev, incoming)
 
+	rec := NewReconciler(cfg.Runtime, cfg.Reconcile)
 	var routesApplied [32]byte
 	proxyOK := false
+	applyProxy := func(ctx context.Context) error {
+		if cfg.Proxy == nil || !have { // no server plan yet: leave Caddy's config alone
+			return nil
+		}
+		h := routesHash(current.Routes)
+		if proxyOK && h == routesApplied {
+			return nil
+		}
+		if err := cfg.Proxy.Apply(ctx, current.Routes); err != nil {
+			proxyOK = false
+			return err
+		}
+		proxyOK, routesApplied = true, h
+		return nil
+	}
 	apply := func() {
 		effective, conflicts := MergeSystem(cfg.System, current)
-		res := ReconcileWith(ctx, cfg.Runtime, effective, cfg.Reconcile)
+		// Without a server plan only system components are touched, so an empty,
+		// missing or unreadable state file never removes apps.
+		res := rec.Pass(ctx, effective, PassOptions{SystemOnly: !have, BeforeRetire: applyProxy})
 		for k, e := range conflicts {
 			res.Errors[k] = e
+		}
+		if _, failed := res.Errors["proxy"]; !failed {
+			if err := applyProxy(ctx); err != nil {
+				res.Errors["proxy"] = err
+			}
 		}
 		st := plan.Status{Revision: current.Revision, Started: res.Started, Replaced: res.Replaced,
 			Removed: res.Removed, ObservedAt: time.Now().UTC()}
@@ -92,22 +129,14 @@ func Run(ctx context.Context, cfg Config) error {
 				log.Error("reconcile", "service", k, "err", e)
 			}
 		}
-		if cfg.Proxy != nil && have { // no server plan yet: leave Caddy's config alone
-			h := routesHash(current.Routes)
-			if !proxyOK || h != routesApplied {
-				if err := cfg.Proxy.Apply(ctx, current.Routes); err != nil {
-					proxyOK = false
-					st.Errors = withErr(st.Errors, "proxy", err)
-					log.Error("proxy", "err", err)
-				} else {
-					proxyOK, routesApplied = true, h
-				}
-			}
+		c, ok := client()
+		if !ok {
+			return
 		}
 		go func() {
 			rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			if err := client.ReportStatus(rctx, st); err != nil && ctx.Err() == nil {
+			if err := c.ReportStatus(rctx, st); err != nil && ctx.Err() == nil {
 				log.Debug("status not reported", "err", err)
 			}
 		}()
@@ -129,6 +158,8 @@ func Run(ctx context.Context, cfg Config) error {
 				continue
 			}
 			if have && p.Revision <= current.Revision {
+				log.Warn("ignoring a plan that is not newer than the stored one; was the server reset?",
+					"offered", p.Revision, "stored", current.Revision)
 				continue
 			}
 			if err := store.Save(p); err != nil {
@@ -147,16 +178,31 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 }
 
-func fetchLoop(ctx context.Context, cfg Config, c Client, lastRev *atomic.Int64, out chan<- plan.Plan) {
+func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), lastRev *atomic.Int64, out chan<- plan.Plan) {
 	backoff := cfg.RetryMin
+	warnedNoToken := false
 	for ctx.Err() == nil {
+		c, ok := client()
+		if !ok {
+			if !warnedNoToken {
+				cfg.Logger.Warn("no agent token yet; enforcing system components only", "token_file", cfg.TokenFile)
+				warnedNoToken = true
+			}
+			sleep(ctx, cfg.RetryMax)
+			continue
+		}
 		after := lastRev.Load()
 		p, ok, err := c.FetchPlan(ctx, after, cfg.LongPoll)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			cfg.Logger.Warn("server unreachable; enforcing the stored plan", "err", err, "retry_in", backoff)
+			if errors.Is(err, ErrServerBehind) {
+				cfg.Logger.Error("the server's plans are older than this agent's; new plans will be accepted once the server stores one above it",
+					"agent_revision", after, "err", err)
+			} else {
+				cfg.Logger.Warn("server unreachable; enforcing the stored plan", "err", err, "retry_in", backoff)
+			}
 			sleep(ctx, backoff)
 			backoff = min(backoff*2, cfg.RetryMax)
 			continue
