@@ -163,9 +163,9 @@
 
 **Interfaces:**
 - `handover.sh <new_http_port> <new_https_port>`: verifies the new Caddy answers on the alternate ports locally, inserts `iptables -t nat -I PREROUTING 1 -p tcp --dport 80 -j REDIRECT --to-ports <new_http_port>` (and 443), verifies through the public port, prints the rollback command. `rollback.sh` deletes exactly those rules. Both idempotent, `set -euo pipefail`, shellcheck clean.
-- [ ] **Step 1: Rehearsal test:** start privileged `docker:29-dind` publishing a random host port to its :80; inside it run an "old" Caddy publishing :80 and a "new" Caddy on host network :8081, both answering with their identity; from the test process send continuous keep-alive requests (Go client, 50 rps) to the published port; run `handover.sh 8081 8444` inside dind; then `caddy stop` the old one (graceful); continue 10 s. **Assert: zero failed requests; responses switch from old to new identity.** Then run `rollback.sh` with the old Caddy restarted and assert again zero failures.
-- [ ] **Steps 2–4:** run `go test -tags rehearsal ./test/rehearsal/...` → FAIL → implement scripts → PASS.
-- [ ] **Step 5:** commit `feat(deploy): rehearsed zero-downtime edge handover`.
+- [x] **Step 1: Rehearsal test:** start privileged `docker:29-dind` publishing a random host port to its :80; inside it run an "old" Caddy publishing :80 and a "new" Caddy on host network :8081, both answering with their identity; from the test process send continuous keep-alive requests (Go client, 50 rps) to the published port; run `handover.sh 8081 8444` inside dind; then `caddy stop` the old one (graceful); continue 10 s. **Assert: zero failed requests; responses switch from old to new identity.** Then run `rollback.sh` with the old Caddy restarted and assert again zero failures.
+- [x] **Steps 2–4:** run `go test -tags rehearsal ./test/rehearsal/...` → FAIL → implement scripts → PASS.
+- [x] **Step 5:** commit `feat(deploy): rehearsed zero-downtime edge handover`.
 
 ### Task 11: System components, release pipeline and installer skeleton
 
