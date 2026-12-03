@@ -328,7 +328,7 @@ early with a clear message. Multi-arch builds (via QEMU) are an option, off by d
 
 - Server-rendered by `zyphron server`: Go `html/template` or **templ**, **htmx**,
   Server-Sent Events for live logs, release progress and metrics. No Node at
-  runtime. The current Next.js dashboard is the visual reference only. **(builder: exact UI library choices)**
+  runtime. The old Next.js dashboard was removed; the new one is designed from scratch with the owner. **(builder: exact UI library choices)**
 - Login: one owner account, **passkey (WebAuthn)** + printed recovery codes;
   first-run setup token printed by `zyphron server` on first start.
 - CLI: `zyphron login | deploy | logs | releases | rollback | promote | domains | env | db | exec`.
