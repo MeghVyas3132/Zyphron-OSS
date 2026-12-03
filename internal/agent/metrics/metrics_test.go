@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -57,11 +58,7 @@ func TestSkipsMalformedJSON(t *testing.T) {
 }
 
 func line(upstream string, status int) string {
-	return `{"ts":1796334974.5,"status":` + itoa(status) + `,"duration":0.01,"upstream":"` + upstream + `"}` + "\n"
-}
-
-func itoa(n int) string {
-	return string(rune('0'+n/100)) + string(rune('0'+n/10%10)) + string(rune('0'+n%10))
+	return `{"ts":1796334974.5,"status":` + strconv.Itoa(status) + `,"duration":0.01,"upstream":"` + upstream + `"}` + "\n"
 }
 
 func appendTo(t *testing.T, path, s string) {
