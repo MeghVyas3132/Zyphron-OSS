@@ -55,7 +55,7 @@ func (c Client) Load(ctx context.Context, cfg []byte) error {
 	if err != nil {
 		return fmt.Errorf("caddy load: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		return fmt.Errorf("caddy load: %s: %s", resp.Status, strings.TrimSpace(string(b)))
@@ -73,7 +73,7 @@ func (c Client) Current(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("caddy config: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err

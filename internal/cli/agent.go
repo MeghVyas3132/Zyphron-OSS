@@ -48,7 +48,7 @@ func newAgentCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer rt.Close()
+			defer func() { _ = rt.Close() }()
 			cfg := agent.Config{ServerURL: server, Token: strings.TrimSpace(string(tok)), StatePath: state,
 				Interval: interval, Runtime: rt, System: system, Logger: log}
 			if caddyAdmin != "" {

@@ -35,7 +35,7 @@ func newPlanCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 			if resp.StatusCode != http.StatusCreated {
 				return fmt.Errorf("server: %s: %s", resp.Status, strings.TrimSpace(string(b)))

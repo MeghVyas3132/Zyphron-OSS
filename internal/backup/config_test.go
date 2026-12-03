@@ -40,7 +40,7 @@ sources:
 }
 
 func TestLoadConfigRejects(t *testing.T) {
-	cases := map[string]string{
+	cases := map[string]string{ //nolint:gosec // test inputs, no credentials
 		"no repo":          "target: {password_file: /x}\nsources: {postgres_container: pg, db_name: d, db_user: u}",
 		"no password file": "target: {repo: /r}\nsources: {postgres_container: pg, db_name: d, db_user: u}",
 		"no database":      "target: {repo: /r, password_file: /x}\nsources: {}",

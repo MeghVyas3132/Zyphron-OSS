@@ -23,7 +23,7 @@ func FreePort(t testing.TB) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port
 }
 
@@ -59,7 +59,7 @@ func StartPostgres(t testing.TB) (url string, containerName string) {
 		if err == nil {
 			var one int
 			err = conn.QueryRow(ctx, "select 1").Scan(&one)
-			conn.Close(ctx)
+			_ = conn.Close(ctx)
 			if err == nil {
 				return url, name
 			}

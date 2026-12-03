@@ -24,7 +24,7 @@ type Docker struct {
 
 // NewDocker connects using the standard DOCKER_HOST environment.
 func NewDocker() (*Docker, error) {
-	cli, err := client.New(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return nil, fmt.Errorf("docker client: %w", err)
 	}
@@ -58,7 +58,7 @@ func (d *Docker) Pull(ctx context.Context, image string) error {
 	if err != nil {
 		return fmt.Errorf("pull %s: %w", image, err)
 	}
-	defer resp.Close()
+	defer func() { _ = resp.Close() }()
 	if err := resp.Wait(ctx); err != nil {
 		return fmt.Errorf("pull %s: %w", image, err)
 	}

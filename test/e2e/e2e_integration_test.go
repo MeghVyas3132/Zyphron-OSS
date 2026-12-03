@@ -83,7 +83,7 @@ func TestE2EPlanToContainers(t *testing.T) {
 	boot := `{"admin":{"listen":"0.0.0.0:2019","origins":["` + origin + `"]}}`
 	caddy := plan.Container{Service: "caddy", Name: "zy-e2e-caddy-" + suffix, Image: "caddy:2.11-alpine", Networks: []string{netName},
 		Command: []string{"sh", "-c", "echo '" + boot + "' > /tmp/b.json && caddy run --config /tmp/b.json"},
-		Ports: []plan.Port{{HostIP: "127.0.0.1", Host: adminPort, Container: 2019}, {HostIP: "127.0.0.1", Host: httpPort, Container: 80}}}
+		Ports:   []plan.Port{{HostIP: "127.0.0.1", Host: adminPort, Container: 2019}, {HostIP: "127.0.0.1", Host: httpPort, Container: 80}}}
 	if err := rt.Pull(ctx, caddy.Image); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestE2EPlanToContainers(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusCreated {
 		t.Fatalf("put plan: %v %v", err, resp)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	reachable := func() bool {
 		r, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", httpPort), nil)
@@ -130,7 +130,7 @@ func TestE2EPlanToContainers(t *testing.T) {
 		if err != nil {
 			return false
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode == 200 && strings.Contains(string(b), "Name: e2e")
 	}

@@ -27,7 +27,7 @@ const (
 
 const (
 	dumpName     = "zyphron.sql"
-	passwordPath = "/run/secrets/restic-password"
+	passwordPath = "/run/secrets/restic-password" //nolint:gosec // a mount path, not a credential
 	localRepo    = "/repo"
 )
 

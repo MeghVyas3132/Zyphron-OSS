@@ -13,6 +13,7 @@ linters:
     gosec:
       excludes:
         - G204 # subprocess with variable args: the agent runs docker/restic on purpose
+        - G304 # reading a path from a flag or config file is the point (plan, token, system.yaml, backup.yaml)
 formatters:
   enable:
     - gofmt

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
@@ -129,12 +130,12 @@ func TestClientOverUnixSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got string
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		got = r.Method + " " + r.URL.Path + " " + string(b)
 	})}
 	go func() { _ = srv.Serve(l) }()
-	defer srv.Close()
+	defer func() { _ = srv.Close() }()
 	if err := (Client{Admin: "unix://" + sock}).Load(context.Background(), []byte(`{"x":1}`)); err != nil {
 		t.Fatal(err)
 	}

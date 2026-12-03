@@ -35,7 +35,7 @@ func freePort(t *testing.T) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port
 }
 
@@ -67,7 +67,7 @@ func (l *load) run(ctx context.Context, name string, c *http.Client, every time.
 			continue
 		}
 		b, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			l.fail(name, fmt.Sprintf("status %d", resp.StatusCode))
 			continue
@@ -159,7 +159,7 @@ func TestEdgeHandoverZeroDowntime(t *testing.T) {
 		t.Helper()
 		c := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 		if resp, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/", altPort)); err == nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			t.Fatalf("%s: the alternate port answered directly from outside (status %d)", when, resp.StatusCode)
 		}
 	}

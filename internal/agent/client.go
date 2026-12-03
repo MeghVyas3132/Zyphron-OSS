@@ -52,7 +52,7 @@ func (c Client) FetchPlan(ctx context.Context, after int64, wait time.Duration) 
 	if err != nil {
 		return p, false, fmt.Errorf("fetch plan: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusNoContent:
 		return p, false, nil
@@ -73,7 +73,7 @@ func (c Client) ReportStatus(ctx context.Context, st plan.Status) error {
 	if err != nil {
 		return fmt.Errorf("report status: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("report status: %s", resp.Status)
 	}
