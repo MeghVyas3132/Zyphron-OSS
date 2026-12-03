@@ -124,7 +124,11 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 		host.NetworkMode = container.NetworkMode(c.Networks[0])
 		netCfg = &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{}}
 		for _, n := range c.Networks {
-			netCfg.EndpointsConfig[n] = &network.EndpointSettings{Aliases: []string{c.Service}}
+			aliases := c.Aliases
+			if len(aliases) == 0 {
+				aliases = []string{c.Service}
+			}
+			netCfg.EndpointsConfig[n] = &network.EndpointSettings{Aliases: aliases}
 		}
 	}
 	res, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{

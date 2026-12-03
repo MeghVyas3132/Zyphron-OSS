@@ -4,8 +4,11 @@ package runtime
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/moby/moby/client"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
@@ -76,5 +79,49 @@ func TestDockerLifecycle(t *testing.T) {
 	obs, _ = rt.List(ctx)
 	if _, ok := findByID(obs, id); ok {
 		t.Fatal("container still listed after remove")
+	}
+}
+
+// Version containers are reachable only by their own name; plain containers by
+// their service name.
+func TestDockerAliases(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rt, err := NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const network = "zyphron-it-alias"
+	if err := rt.EnsureNetwork(ctx, network); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), network) })
+	const image = "traefik/whoami:v1.10"
+	if err := rt.Pull(ctx, image); err != nil {
+		t.Fatal(err)
+	}
+	suffix := time.Now().Format("150405.000")[7:]
+	for _, tc := range []struct {
+		c    plan.Container
+		want string
+		not  string
+	}{
+		{plan.Container{Service: "demo-web", Name: "demo-web-r1-1-" + suffix, Aliases: []string{"demo-web-r1-1-" + suffix}}, "demo-web-r1-1-" + suffix, "demo-web"},
+		{plan.Container{Service: "plain", Name: "plain-x-" + suffix}, "plain", ""},
+	} {
+		tc.c.Image, tc.c.Networks = image, []string{network}
+		id, err := rt.Create(ctx, tc.c, map[string]string{"art.zyphron.managed": "true"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
+		res, err := rt.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		aliases := res.Container.NetworkSettings.Networks[network].Aliases
+		if !slices.Contains(aliases, tc.want) || (tc.not != "" && slices.Contains(aliases, tc.not)) {
+			t.Fatalf("%s: aliases %v, want %q and not %q", tc.c.Name, aliases, tc.want, tc.not)
+		}
 	}
 }

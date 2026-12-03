@@ -127,6 +127,9 @@ func (r *Reconciler) Pass(ctx context.Context, p plan.Plan, po PassOptions) Resu
 		if obs.Labels[LabelManaged] != "true" || obs.Labels[LabelService] == "" {
 			continue
 		}
+		if obs.Labels[LabelRelease] != "" {
+			continue // a version container: the release machine owns it
+		}
 		if po.SystemOnly && obs.Labels[LabelSystem] != "true" {
 			continue // without a server plan, apps are left exactly as they are
 		}

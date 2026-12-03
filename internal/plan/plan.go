@@ -30,11 +30,14 @@ type Container struct {
 	Env      map[string]string `json:"env,omitempty"`
 	Command  []string          `json:"command,omitempty"`
 	Networks []string          `json:"networks,omitempty"`
-	Volumes  []Mount           `json:"volumes,omitempty"`
-	Ports    []Port            `json:"ports,omitempty"`
-	MemoryMB int               `json:"memory_mb,omitempty"`
-	CPUs     float64           `json:"cpus,omitempty"`
-	Health   *HealthCheck      `json:"health,omitempty"`
+	// Aliases are the container's DNS names on its networks; empty means the
+	// service name (plain containers). Version containers use their own name.
+	Aliases  []string     `json:"aliases,omitempty"`
+	Volumes  []Mount      `json:"volumes,omitempty"`
+	Ports    []Port       `json:"ports,omitempty"`
+	MemoryMB int          `json:"memory_mb,omitempty"`
+	CPUs     float64      `json:"cpus,omitempty"`
+	Health   *HealthCheck `json:"health,omitempty"`
 	// Restart is a Docker restart policy: "", "no", "unless-stopped", "always" or "on-failure".
 	Restart string `json:"restart,omitempty"`
 }
