@@ -1,0 +1,80 @@
+//go:build integration
+
+package runtime
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+func findByID(obs []Observed, id string) (Observed, bool) {
+	for _, o := range obs {
+		if o.ID == id {
+			return o, true
+		}
+	}
+	return Observed{}, false
+}
+
+func TestDockerLifecycle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	rt, err := NewDocker()
+	if err != nil {
+		t.Fatalf("docker: %v", err)
+	}
+	const network = "zyphron-it"
+	if err := rt.EnsureNetwork(ctx, network); err != nil {
+		t.Fatalf("ensure network: %v", err)
+	}
+	if err := rt.EnsureNetwork(ctx, network); err != nil { // idempotent
+		t.Fatalf("ensure network twice: %v", err)
+	}
+	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), network) })
+
+	const image = "traefik/whoami:v1.10"
+	if err := rt.Pull(ctx, image); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	c := plan.Container{
+		Service: "it", Name: "zyphron-it-" + time.Now().Format("150405"), Image: image,
+		Networks: []string{network}, MemoryMB: 64, Restart: "unless-stopped",
+		Env: map[string]string{"WHOAMI_NAME": "it"},
+	}
+	labels := map[string]string{"art.zyphron.managed": "true", "art.zyphron.service": "it"}
+	id, err := rt.Create(ctx, c, labels)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
+
+	if err := rt.Start(ctx, id); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	obs, err := rt.List(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	o, ok := findByID(obs, id)
+	if !ok || !o.Running || o.Labels["art.zyphron.service"] != "it" || o.Image != image {
+		t.Fatalf("after start: found=%v observed=%+v", ok, o)
+	}
+	healthy, err := rt.Healthy(ctx, id)
+	if err != nil || !healthy {
+		t.Fatalf("healthy (no healthcheck means running): %v %v", healthy, err)
+	}
+	if err := rt.Stop(ctx, id, 5*time.Second); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if err := rt.Remove(ctx, id); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	obs, _ = rt.List(ctx)
+	if _, ok := findByID(obs, id); ok {
+		t.Fatal("container still listed after remove")
+	}
+}

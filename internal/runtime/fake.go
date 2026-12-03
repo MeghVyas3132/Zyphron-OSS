@@ -1,0 +1,168 @@
+package runtime
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"sync"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+// Fake is an in-memory Runtime for tests. Like Docker, it refuses duplicate
+// container names. Calls records every mutating call in order, e.g.
+// "create web-1a2b", "start <id>", "stop <id>".
+type Fake struct {
+	mu         sync.Mutex
+	next       int
+	containers map[string]*Observed
+	networks   map[string]bool
+	failPull   map[string]bool
+	failStart  map[string]bool
+	unhealthy  map[string]bool
+	Calls      []string
+}
+
+// NewFake returns an empty fake runtime.
+func NewFake() *Fake {
+	return &Fake{
+		containers: map[string]*Observed{}, networks: map[string]bool{},
+		failPull: map[string]bool{}, failStart: map[string]bool{}, unhealthy: map[string]bool{},
+	}
+}
+
+// FailPull makes every pull of image fail.
+func (f *Fake) FailPull(image string) { f.mu.Lock(); f.failPull[image] = true; f.mu.Unlock() }
+
+// FailStart makes starting any container created from image fail.
+func (f *Fake) FailStart(image string) { f.mu.Lock(); f.failStart[image] = true; f.mu.Unlock() }
+
+// Unhealthy makes containers created from image never report healthy.
+func (f *Fake) Unhealthy(image string) { f.mu.Lock(); f.unhealthy[image] = true; f.mu.Unlock() }
+
+// Add seeds a container that exists outside the agent's control.
+func (f *Fake) Add(o Observed) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if o.ID == "" {
+		f.next++
+		o.ID = fmt.Sprintf("seed%d", f.next)
+	}
+	f.containers[o.ID] = &o
+	return o.ID
+}
+
+// Kill removes a container without going through the agent, like `docker rm -f`.
+func (f *Fake) Kill(id string) { f.mu.Lock(); delete(f.containers, id); f.mu.Unlock() }
+
+// Get returns a copy of a container by ID.
+func (f *Fake) Get(id string) (Observed, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o, ok := f.containers[id]
+	if !ok {
+		return Observed{}, false
+	}
+	return *o, true
+}
+
+func (f *Fake) List(context.Context) ([]Observed, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]Observed, 0, len(f.containers))
+	for _, o := range f.containers {
+		c := *o
+		c.Labels = maps.Clone(o.Labels)
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (f *Fake) Pull(_ context.Context, image string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, "pull "+image)
+	if f.failPull[image] {
+		return fmt.Errorf("pull %s: fake failure", image)
+	}
+	return nil
+}
+
+func (f *Fake) Create(_ context.Context, c plan.Container, labels map[string]string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, o := range f.containers {
+		if o.Name == c.Name {
+			return "", fmt.Errorf("create %s: name already in use", c.Name)
+		}
+	}
+	f.next++
+	id := fmt.Sprintf("c%d", f.next)
+	f.containers[id] = &Observed{ID: id, Name: c.Name, Image: c.Image, Labels: maps.Clone(labels)}
+	f.Calls = append(f.Calls, "create "+c.Name)
+	return id, nil
+}
+
+func (f *Fake) Start(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o, ok := f.containers[id]
+	if !ok {
+		return fmt.Errorf("start %s: no such container", id)
+	}
+	f.Calls = append(f.Calls, "start "+id)
+	if f.failStart[o.Image] {
+		return fmt.Errorf("start %s: fake failure", id)
+	}
+	o.Running = true
+	return nil
+}
+
+func (f *Fake) Stop(_ context.Context, id string, _ time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, "stop "+id)
+	if o, ok := f.containers[id]; ok {
+		o.Running = false
+	}
+	return nil
+}
+
+func (f *Fake) Remove(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, "remove "+id)
+	delete(f.containers, id)
+	return nil
+}
+
+func (f *Fake) EnsureNetwork(_ context.Context, name string) error {
+	f.mu.Lock()
+	f.networks[name] = true
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *Fake) RemoveNetwork(_ context.Context, name string) error {
+	f.mu.Lock()
+	delete(f.networks, name)
+	f.mu.Unlock()
+	return nil
+}
+
+// HasNetwork reports whether EnsureNetwork created name.
+func (f *Fake) HasNetwork(name string) bool { f.mu.Lock(); defer f.mu.Unlock(); return f.networks[name] }
+
+func (f *Fake) Healthy(_ context.Context, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o, ok := f.containers[id]
+	if !ok {
+		return false, fmt.Errorf("inspect %s: no such container", id)
+	}
+	return o.Running && !f.unhealthy[o.Image], nil
+}
+
+var _ Runtime = (*Fake)(nil)
+var _ Runtime = (*Docker)(nil)

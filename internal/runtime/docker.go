@@ -1,0 +1,204 @@
+package runtime
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+
+	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+// Docker is a Runtime backed by the Docker Engine API.
+type Docker struct {
+	cli *client.Client
+}
+
+// NewDocker connects using the standard DOCKER_HOST environment.
+func NewDocker() (*Docker, error) {
+	cli, err := client.New(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		return nil, fmt.Errorf("docker client: %w", err)
+	}
+	return &Docker{cli: cli}, nil
+}
+
+// Close releases the client's resources.
+func (d *Docker) Close() error { return d.cli.Close() }
+
+func (d *Docker) List(ctx context.Context) ([]Observed, error) {
+	res, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, fmt.Errorf("list containers: %w", err)
+	}
+	out := make([]Observed, 0, len(res.Items))
+	for _, s := range res.Items {
+		name := ""
+		if len(s.Names) > 0 {
+			name = strings.TrimPrefix(s.Names[0], "/")
+		}
+		out = append(out, Observed{
+			ID: s.ID, Name: name, Image: s.Image, Labels: s.Labels,
+			Running: s.State == container.StateRunning,
+		})
+	}
+	return out, nil
+}
+
+func (d *Docker) Pull(ctx context.Context, image string) error {
+	resp, err := d.cli.ImagePull(ctx, image, client.ImagePullOptions{})
+	if err != nil {
+		return fmt.Errorf("pull %s: %w", image, err)
+	}
+	defer resp.Close()
+	if err := resp.Wait(ctx); err != nil {
+		return fmt.Errorf("pull %s: %w", image, err)
+	}
+	_, _ = io.Copy(io.Discard, resp)
+	return nil
+}
+
+func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string]string) (string, error) {
+	cfg := &container.Config{
+		Image:  c.Image,
+		Env:    envList(c.Env),
+		Cmd:    c.Command,
+		Labels: labels,
+	}
+	if c.Health != nil {
+		cfg.Healthcheck = &container.HealthConfig{
+			Test:     c.Health.Cmd,
+			Interval: time.Duration(c.Health.IntervalS) * time.Second,
+			Timeout:  time.Duration(c.Health.TimeoutS) * time.Second,
+			Retries:  c.Health.Retries,
+		}
+	}
+	host := &container.HostConfig{
+		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyMode(c.Restart)},
+		Resources: container.Resources{
+			Memory:   int64(c.MemoryMB) * 1024 * 1024,
+			NanoCPUs: int64(c.CPUs * 1e9),
+		},
+	}
+	for _, m := range c.Volumes {
+		bind := m.Source + ":" + m.Target
+		if m.ReadOnly {
+			bind += ":ro"
+		}
+		host.Binds = append(host.Binds, bind)
+	}
+	if len(c.Ports) > 0 {
+		cfg.ExposedPorts = network.PortSet{}
+		host.PortBindings = network.PortMap{}
+		for _, p := range c.Ports {
+			proto := p.Proto
+			if proto == "" {
+				proto = "tcp"
+			}
+			port, err := network.ParsePort(strconv.Itoa(p.Container) + "/" + proto)
+			if err != nil {
+				return "", fmt.Errorf("service %s: port: %w", c.Service, err)
+			}
+			b := network.PortBinding{HostPort: strconv.Itoa(p.Host)}
+			if p.HostIP != "" {
+				ip, err := netip.ParseAddr(p.HostIP)
+				if err != nil {
+					return "", fmt.Errorf("service %s: host ip: %w", c.Service, err)
+				}
+				b.HostIP = ip
+			}
+			cfg.ExposedPorts[port] = struct{}{}
+			host.PortBindings[port] = append(host.PortBindings[port], b)
+		}
+	}
+	var netCfg *network.NetworkingConfig
+	if len(c.Networks) > 0 {
+		host.NetworkMode = container.NetworkMode(c.Networks[0])
+		netCfg = &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{}}
+		for _, n := range c.Networks {
+			netCfg.EndpointsConfig[n] = &network.EndpointSettings{Aliases: []string{c.Service}}
+		}
+	}
+	res, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: cfg, HostConfig: host, NetworkingConfig: netCfg, Name: c.Name,
+	})
+	if err != nil {
+		return "", fmt.Errorf("create %s: %w", c.Name, err)
+	}
+	return res.ID, nil
+}
+
+func (d *Docker) Start(ctx context.Context, id string) error {
+	if _, err := d.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+		return fmt.Errorf("start %s: %w", id, err)
+	}
+	return nil
+}
+
+func (d *Docker) Stop(ctx context.Context, id string, timeout time.Duration) error {
+	secs := int(timeout.Seconds())
+	if _, err := d.cli.ContainerStop(ctx, id, client.ContainerStopOptions{Timeout: &secs}); err != nil && !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("stop %s: %w", id, err)
+	}
+	return nil
+}
+
+func (d *Docker) Remove(ctx context.Context, id string) error {
+	if _, err := d.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("remove %s: %w", id, err)
+	}
+	return nil
+}
+
+func (d *Docker) EnsureNetwork(ctx context.Context, name string) error {
+	if _, err := d.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{}); err == nil {
+		return nil
+	} else if !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("inspect network %s: %w", name, err)
+	}
+	_, err := d.cli.NetworkCreate(ctx, name, client.NetworkCreateOptions{
+		Driver: "bridge", Labels: map[string]string{"art.zyphron.managed": "true"},
+	})
+	if err != nil && !cerrdefs.IsConflict(err) {
+		return fmt.Errorf("create network %s: %w", name, err)
+	}
+	return nil
+}
+
+func (d *Docker) RemoveNetwork(ctx context.Context, name string) error {
+	if _, err := d.cli.NetworkRemove(ctx, name, client.NetworkRemoveOptions{}); err != nil && !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("remove network %s: %w", name, err)
+	}
+	return nil
+}
+
+func (d *Docker) Healthy(ctx context.Context, id string) (bool, error) {
+	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return false, fmt.Errorf("inspect %s: %w", id, err)
+	}
+	st := res.Container.State
+	if st == nil || !st.Running {
+		return false, nil
+	}
+	if st.Health == nil || st.Health.Status == container.NoHealthcheck {
+		return true, nil
+	}
+	return st.Health.Status == container.Healthy, nil
+}
+
+func envList(env map[string]string) []string {
+	out := make([]string, 0, len(env))
+	for k, v := range env {
+		out = append(out, k+"="+v)
+	}
+	return out
+}

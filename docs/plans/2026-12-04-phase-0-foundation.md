@@ -75,8 +75,8 @@
   - `type Observed struct { ID, Name, Image string; Labels map[string]string; Running bool }`
   - `List` returns **all** containers; filtering by label is the reconciler's job (so Task 5 can prove foreign containers are ignored).
   - `runtime.NewFake() *Fake` with the same methods plus `Fake.FailPull(image)`, `Fake.FailStart(name)`.
-- [ ] **Step 1: Integration test** `TestDockerLifecycle`: EnsureNetwork `zyphron-it`; Pull `caddy:2.11-alpine`; Create a container with labels; Start; List contains it Running with labels; Stop; Remove; List no longer contains it. Cleanup with `t.Cleanup`.
-- [ ] **Step 2:** `go test -tags integration ./internal/runtime/...` → FAIL. **Step 3:** implement adapter (moby client from env, API version negotiation; `Create` maps MemoryMB→Memory bytes, CPUs→NanoCPUs, Restart→RestartPolicy, Health→Healthcheck). **Step 4:** PASS. **Step 5:** commit `feat(runtime): docker runtime interface, adapter and fake`.
+- [x] **Step 1: Integration test** `TestDockerLifecycle`: EnsureNetwork `zyphron-it`; Pull `caddy:2.11-alpine`; Create a container with labels; Start; List contains it Running with labels; Stop; Remove; List no longer contains it. Cleanup with `t.Cleanup`.
+- [x] **Step 2:** `go test -tags integration ./internal/runtime/...` → FAIL. **Step 3:** implement adapter (moby client from env, API version negotiation; `Create` maps MemoryMB→Memory bytes, CPUs→NanoCPUs, Restart→RestartPolicy, Health→Healthcheck). **Step 4:** PASS. **Step 5:** commit `feat(runtime): docker runtime interface, adapter and fake`.
 
 ### Task 4: Agent plan store (atomic persistence)
 
