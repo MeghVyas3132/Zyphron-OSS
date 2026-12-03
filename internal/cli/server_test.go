@@ -43,3 +43,13 @@ func TestWriteSecretFile(t *testing.T) {
 		t.Fatal("overwrote an existing token file")
 	}
 }
+
+func TestAllocatableFromMeminfo(t *testing.T) {
+	meminfo := "MemTotal:       24576000 kB\nMemFree:         1000000 kB\n"
+	if got := allocatableFrom(meminfo, 2048); got != 24000-2048 {
+		t.Fatalf("allocatable = %d, want %d", got, 24000-2048)
+	}
+	if got := allocatableFrom("garbage", 2048); got != 0 {
+		t.Fatalf("unparsable meminfo should disable admission, got %d", got)
+	}
+}

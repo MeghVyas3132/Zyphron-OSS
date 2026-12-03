@@ -1,0 +1,149 @@
+package cli
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// recorder answers every request with code/body and records "METHOD PATH BODY".
+type recorder struct {
+	mu   sync.Mutex
+	reqs []string
+}
+
+func (rc *recorder) server(t *testing.T, code int, body string) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		rc.mu.Lock()
+		rc.reqs = append(rc.reqs, r.Method+" "+r.URL.RequestURI()+" "+r.Header.Get("Authorization")+" "+strings.TrimSpace(string(b)))
+		rc.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func run(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	root := NewRoot()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(io.Discard)
+	root.SetArgs(args)
+	err := root.Execute()
+	return out.String(), err
+}
+
+func TestDeployCommand(t *testing.T) {
+	var rc recorder
+	srv := rc.server(t, http.StatusCreated, `{"release":"rabc123def","revision":7}`)
+	out, err := run(t, "deploy", "demo/web", "--image", "ghcr.io/me/web:2", "--strategy", "canary",
+		"--server", srv.URL, "--token", "zy_owner_x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `POST /v1/projects/demo/services/web/deploy Bearer zy_owner_x {"image":"ghcr.io/me/web:2","strategy":"canary"}`
+	if len(rc.reqs) != 1 || rc.reqs[0] != want {
+		t.Fatalf("requests = %q", rc.reqs)
+	}
+	if !strings.Contains(out, "rabc123def") {
+		t.Fatalf("output = %q", out)
+	}
+	if _, err := run(t, "deploy", "web", "--image", "x", "--server", srv.URL, "--token", "t"); err == nil {
+		t.Fatal("target without project accepted")
+	}
+}
+
+func TestDeployCommandShowsReleaseInProgress(t *testing.T) {
+	var rc recorder
+	srv := rc.server(t, http.StatusConflict, `{"error":"release r1 is in progress; wait for it, abort it, or deploy with replace","release":"r1"}`)
+	_, err := run(t, "deploy", "demo/web", "--image", "web:2", "--server", srv.URL, "--token", "t")
+	if err == nil || !strings.Contains(err.Error(), "r1 is in progress") {
+		t.Fatalf("want the server's reason, got %v", err)
+	}
+	_, _ = run(t, "deploy", "demo/web", "--image", "web:2", "--replace", "--server", srv.URL, "--token", "t")
+	if !strings.Contains(rc.reqs[1], `"replace":true`) {
+		t.Fatalf("replace not sent: %q", rc.reqs[1])
+	}
+}
+
+func TestManualControlCommands(t *testing.T) {
+	var rc recorder
+	srv := rc.server(t, http.StatusOK, `{"release":"r2","action_revision":4,"revision":9}`)
+	for _, a := range []string{"promote", "pause", "resume", "abort"} {
+		if _, err := run(t, a, "demo/web", "--server", srv.URL, "--token", "t"); err != nil {
+			t.Fatalf("%s: %v", a, err)
+		}
+	}
+	rb := rc.server(t, http.StatusCreated, `{"release":"r9","revision":10}`)
+	if _, err := run(t, "rollback", "demo/web", "r1", "--server", rb.URL, "--token", "t"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"POST /v1/projects/demo/services/web/promote Bearer t",
+		"POST /v1/projects/demo/services/web/pause Bearer t",
+		"POST /v1/projects/demo/services/web/resume Bearer t",
+		"POST /v1/projects/demo/services/web/abort Bearer t",
+		`POST /v1/projects/demo/services/web/rollback Bearer t {"release":"r1"}`,
+	}
+	for i, w := range want {
+		if strings.TrimSpace(rc.reqs[i]) != w {
+			t.Fatalf("request %d = %q, want %q", i, rc.reqs[i], w)
+		}
+	}
+}
+
+func TestReleasesAndEventsCommands(t *testing.T) {
+	var rc recorder
+	srv := rc.server(t, http.StatusOK, `[{"id":"r2","image":"web:2","status":"rolled_back","created_at":"2026-12-04T10:00:00Z",
+		"summary":{"message":"candidate 5xx 4.0% > limit 1.0%"}},{"id":"r1","image":"web:1","status":"promoted","created_at":"2026-12-04T09:00:00Z"}]`)
+	out, err := run(t, "releases", "demo/web", "--server", srv.URL, "--token", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"r2", "rolled_back", "candidate 5xx 4.0%", "r1", "promoted"} {
+		if !strings.Contains(out, s) {
+			t.Fatalf("releases output lacks %q:\n%s", s, out)
+		}
+	}
+	var ev recorder
+	es := ev.server(t, http.StatusOK, `[{"seq":3,"id":"e","service":"demo-web","release":"r2","kind":"release.rolled_back","message":"5xx high","at":"2026-12-04T10:00:00Z"}]`)
+	out, err = run(t, "events", "--after", "2", "--server", es.URL, "--token", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "demo-web") || !strings.Contains(out, "release.rolled_back") || !strings.Contains(out, "5xx high") ||
+		!strings.HasPrefix(ev.reqs[0], "GET /v1/events?after=2 ") {
+		t.Fatalf("events: %q / %q", out, ev.reqs)
+	}
+}
+
+func TestServiceAndProjectCommands(t *testing.T) {
+	var rc recorder
+	srv := rc.server(t, http.StatusCreated, `{}`)
+	if _, err := run(t, "projects", "create", "demo", "--server", srv.URL, "--token", "t"); err != nil {
+		t.Fatal(err)
+	}
+	ok := rc.server(t, http.StatusOK, `{"revision":3}`)
+	if _, err := run(t, "services", "set", "demo/web", "--port", "8080", "--replicas", "2", "--memory", "512",
+		"--health-path", "/healthz", "--host", "www.example.com", "--env", "A=1", "--release-command", "bin/migrate up",
+		"--server", ok.URL, "--token", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if rc.reqs[0] != `POST /v1/projects Bearer t {"name":"demo"}` {
+		t.Fatalf("project request %q", rc.reqs[0])
+	}
+	for _, s := range []string{`PUT /v1/projects/demo/services/web `, `"port":8080`, `"replicas":2`, `"memory_mb":512`,
+		`"health_path":"/healthz"`, `"hosts":["www.example.com"]`, `"env":{"A":"1"}`, `"release_command":["bin/migrate","up"]`} {
+		if !strings.Contains(rc.reqs[1], s) {
+			t.Fatalf("service request lacks %s: %q", s, rc.reqs[1])
+		}
+	}
+}

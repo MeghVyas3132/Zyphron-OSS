@@ -1,0 +1,179 @@
+//go:build integration
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/testutil"
+)
+
+type env struct {
+	t     *testing.T
+	d     *db.DB
+	h     http.Handler
+	owner string
+	agent string
+}
+
+func newEnv(t *testing.T, allocatableMB int) *env {
+	t.Helper()
+	url, _ := testutil.StartPostgres(t)
+	ctx := context.Background()
+	d, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	if err := d.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	owner, _ := d.CreateToken(ctx, "owner")
+	agent, _ := d.CreateToken(ctx, "agent")
+	h := NewWith(Config{Store: d, Model: d, AllocatableMB: allocatableMB,
+		Base: compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256}})
+	return &env{t: t, d: d, h: h, owner: owner, agent: agent}
+}
+
+func (e *env) call(method, path, body string, want int) map[string]any {
+	e.t.Helper()
+	rec := do(e.t, e.h, method, path, e.owner, body)
+	if rec.Code != want {
+		e.t.Fatalf("%s %s: %d %s (want %d)", method, path, rec.Code, rec.Body, want)
+	}
+	out := map[string]any{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return out
+}
+
+func (e *env) plan() plan.Plan {
+	e.t.Helper()
+	p, err := e.d.LatestPlan(context.Background())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+func (e *env) setup() {
+	e.call("POST", "/v1/projects", `{"name":"demo"}`, http.StatusCreated)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"memory_mb":256,"health_path":"/healthz"}`, http.StatusOK)
+}
+
+func (e *env) promote(rel string) {
+	e.t.Helper()
+	body := `[{"id":"demo-web-` + rel + `-9","service":"demo-web","release":"` + rel + `","kind":"release.promoted","message":"ok","at":"2026-12-04T10:00:00Z"}]`
+	if rec := do(e.t, e.h, "POST", "/v1/agent/events", e.agent, body); rec.Code != http.StatusNoContent {
+		e.t.Fatalf("events: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestDeployCreatesReleaseAndPlan(t *testing.T) {
+	e := newEnv(t, 4096)
+	// An owner-written plan (Phase 0) keeps its containers when services deploy.
+	e.call("PUT", "/v1/plan", `{"containers":[{"service":"db","name":"db","image":"postgres:18"}],"routes":[]}`, http.StatusCreated)
+	e.setup()
+	out := e.call("POST", "/v1/projects/demo/services/web/deploy", `{"image":"web:1"}`, http.StatusCreated)
+	rel, _ := out["release"].(string)
+	if rel == "" || out["revision"] == nil {
+		t.Fatalf("deploy reply: %v", out)
+	}
+	p := e.plan()
+	if err := p.Validate(); err != nil {
+		t.Fatalf("published plan invalid: %v", err)
+	}
+	if len(p.Containers) != 1 || p.Containers[0].Service != "db" {
+		t.Fatalf("owner containers lost: %+v", p.Containers)
+	}
+	if len(p.Services) != 1 || p.Services[0].Candidate == nil || p.Services[0].Candidate.ReleaseID != rel ||
+		p.Services[0].Candidate.Container.Image != "web:1" {
+		t.Fatalf("services: %+v", p.Services)
+	}
+	if len(p.Routes) != 1 || p.Routes[0].Hosts[0] != "demo.zyphron.test" {
+		t.Fatalf("routes: %+v", p.Routes)
+	}
+	list := do(t, e.h, "GET", "/v1/projects/demo/services/web/releases", e.owner, "")
+	if list.Code != 200 || !strings.Contains(list.Body.String(), rel) || !strings.Contains(list.Body.String(), `"releasing"`) {
+		t.Fatalf("releases: %d %s", list.Code, list.Body)
+	}
+	// A plan written by hand cannot carry services: they come from deploys.
+	e.call("PUT", "/v1/plan", `{"containers":[],"routes":[],"services":[{"project":"x","name":"y","port":1}]}`, http.StatusBadRequest)
+	// Re-putting the owner plan keeps the deployed service.
+	e.call("PUT", "/v1/plan", `{"containers":[],"routes":[]}`, http.StatusCreated)
+	if p := e.plan(); len(p.Services) != 1 {
+		t.Fatalf("owner plan put dropped services: %+v", p.Services)
+	}
+	e.call("POST", "/v1/projects/demo/services/api/deploy", `{"image":"api:1"}`, http.StatusNotFound)
+	e.call("POST", "/v1/projects/demo/services/web/deploy", `{}`, http.StatusBadRequest)
+	e.call("POST", "/v1/projects", `{"name":"demo"}`, http.StatusConflict)
+	e.call("POST", "/v1/projects", `{"name":"Bad_Name"}`, http.StatusBadRequest)
+}
+
+func TestDeployRefusedOverMemory(t *testing.T) {
+	e := newEnv(t, 300)
+	e.setup()
+	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"memory_mb":512}`, http.StatusOK)
+	out := e.call("POST", "/v1/projects/demo/services/web/deploy", `{"image":"web:1"}`, http.StatusUnprocessableEntity)
+	if msg, _ := out["error"].(string); !strings.Contains(msg, "512") || !strings.Contains(msg, "300") {
+		t.Fatalf("refusal: %v", out)
+	}
+}
+
+func TestSecondDeployWhileReleasingIsRefused(t *testing.T) {
+	e := newEnv(t, 4096)
+	e.setup()
+	first := e.call("POST", "/v1/projects/demo/services/web/deploy", `{"image":"web:1"}`, http.StatusCreated)["release"].(string)
+	out := e.call("POST", "/v1/projects/demo/services/web/deploy", `{"image":"web:2"}`, http.StatusConflict)
+	if out["release"] != first {
+		t.Fatalf("409 should name the release in progress %s: %v", first, out)
+	}
+	second := e.call("POST", "/v1/projects/demo/services/web/deploy", `{"image":"web:2","replace":true}`, http.StatusCreated)["release"].(string)
+	if st, _ := e.d.ReleaseStatus(context.Background(), first); st != db.StatusSuperseded {
+		t.Fatalf("replaced release status %q", st)
+	}
+	if c := e.plan().Services[0].Candidate; c.ReleaseID != second {
+		t.Fatalf("candidate %s, want %s", c.ReleaseID, second)
+	}
+}
+
+func TestManualActionsBumpRevision(t *testing.T) {
+	e := newEnv(t, 4096)
+	e.setup()
+	e.call("POST", "/v1/projects/demo/services/web/pause", ``, http.StatusConflict) // nothing in progress
+	r1 := e.call("POST", "/v1/projects/demo/services/web/deploy", `{"image":"web:1"}`, http.StatusCreated)["release"].(string)
+	a := e.call("POST", "/v1/projects/demo/services/web/pause", ``, http.StatusOK)["action_revision"].(float64)
+	if s := e.plan().Services[0]; s.Action != plan.ActionPause || float64(s.ActionRevision) != a {
+		t.Fatalf("plan action %q/%d, want pause/%v", s.Action, s.ActionRevision, a)
+	}
+	b := e.call("POST", "/v1/projects/demo/services/web/resume", ``, http.StatusOK)["action_revision"].(float64)
+	if b <= a || e.plan().Services[0].Action != plan.ActionResume {
+		t.Fatalf("resume revision %v after %v", b, a)
+	}
+	e.call("POST", "/v1/projects/demo/services/web/explode", ``, http.StatusNotFound)
+
+	// The agent's promoted event finishes the release and the plan follows.
+	e.promote(r1)
+	if s := e.plan().Services[0]; s.Stable == nil || s.Stable.ReleaseID != r1 || s.Candidate != nil {
+		t.Fatalf("after promotion: %+v", s)
+	}
+	ev := do(t, e.h, "GET", "/v1/events?after=0", e.owner, "")
+	if ev.Code != 200 || !strings.Contains(ev.Body.String(), "release.promoted") {
+		t.Fatalf("events: %d %s", ev.Code, ev.Body)
+	}
+
+	// Rollback redeploys a release that served before.
+	r2 := e.call("POST", "/v1/projects/demo/services/web/deploy", `{"image":"web:2"}`, http.StatusCreated)["release"].(string)
+	e.promote(r2)
+	r3 := e.call("POST", "/v1/projects/demo/services/web/rollback", `{"release":"`+r1+`"}`, http.StatusCreated)["release"].(string)
+	if c := e.plan().Services[0].Candidate; c == nil || c.ReleaseID != r3 || c.Container.Image != "web:1" {
+		t.Fatalf("rollback candidate: %+v", c)
+	}
+	e.call("POST", "/v1/projects/demo/services/web/rollback", `{"release":"rnope"}`, http.StatusNotFound)
+}

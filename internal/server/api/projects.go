@@ -1,0 +1,392 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"sync"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+)
+
+// Model is the project model (projects, services, releases) behind deploys.
+type Model interface {
+	CreateProject(ctx context.Context, name string) error
+	PutService(ctx context.Context, project string, s compile.Service) error
+	CreateRelease(ctx context.Context, project, service, image, strategy string) (string, error)
+	SetAction(ctx context.Context, project, service, action string) (int64, error)
+	Snapshot(ctx context.Context) (compile.Snapshot, error)
+	Releases(ctx context.Context, project, service string) ([]compile.ReleaseRecord, error)
+	EventsAfter(ctx context.Context, after int64, limit int) ([]compile.StoredEvent, error)
+	LatestPlan(ctx context.Context) (plan.Plan, error)
+}
+
+// Config configures the API.
+type Config struct {
+	Store         Store
+	Model         Model // nil: no project API (plans only)
+	Base          compile.Base
+	AllocatableMB int // memory the server may hand out to app containers; 0 disables admission
+	Log           *slog.Logger
+}
+
+// publisher recompiles the plan whenever the model changes. One change at a
+// time: the plan is read, merged and stored under mu.
+type publisher struct {
+	mu    sync.Mutex
+	store Store
+	model Model
+	base  compile.Base
+}
+
+// ownerPart is what the owner wrote by hand: everything but the compiled
+// services and the routes to them.
+func ownerPart(p plan.Plan) plan.Plan {
+	compiled := map[string]bool{}
+	for _, s := range p.Services {
+		compiled[s.ID()] = true
+	}
+	out := plan.Plan{Containers: p.Containers, Networks: p.Networks}
+	for _, r := range p.Routes {
+		if !slices.ContainsFunc(r.Upstreams, func(u plan.Upstream) bool { return compiled[u.Service] }) {
+			out.Routes = append(out.Routes, r)
+		}
+	}
+	return out
+}
+
+func merge(owner, compiled plan.Plan) plan.Plan {
+	out := plan.Plan{Containers: owner.Containers, Services: compiled.Services,
+		Routes: append(slices.Clone(owner.Routes), compiled.Routes...), Networks: slices.Clone(owner.Networks)}
+	for _, n := range compiled.Networks {
+		if n != "" && !slices.Contains(out.Networks, n) {
+			out.Networks = append(out.Networks, n)
+		}
+	}
+	return out
+}
+
+// build returns the plan the model and owner part give, after edit changes
+// the snapshot (to check a change before it is stored). owner nil means the
+// owner part of the latest plan.
+func (pb *publisher) build(ctx context.Context, owner *plan.Plan, edit func(*compile.Snapshot)) (plan.Plan, error) {
+	if owner == nil {
+		var o plan.Plan
+		rev, err := pb.store.LatestRevision(ctx)
+		if err != nil {
+			return plan.Plan{}, err
+		}
+		if rev > 0 {
+			latest, err := pb.model.LatestPlan(ctx)
+			if err != nil {
+				return plan.Plan{}, err
+			}
+			o = ownerPart(latest)
+		}
+		owner = &o
+	}
+	snap, err := pb.model.Snapshot(ctx)
+	if err != nil {
+		return plan.Plan{}, err
+	}
+	if edit != nil {
+		edit(&snap)
+	}
+	return merge(*owner, compile.Compile(snap, pb.base)), nil
+}
+
+// check validates the plan a change would produce, before it is stored.
+func (pb *publisher) check(ctx context.Context, edit func(*compile.Snapshot)) error {
+	p, err := pb.build(ctx, nil, edit)
+	if err != nil {
+		return err
+	}
+	if err := p.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", compile.ErrInvalid, err)
+	}
+	return nil
+}
+
+// publish stores the plan for the current model as the next revision.
+func (pb *publisher) publish(ctx context.Context, owner *plan.Plan) (int64, error) {
+	p, err := pb.build(ctx, owner, nil)
+	if err != nil {
+		return 0, err
+	}
+	if err := p.Validate(); err != nil {
+		return 0, fmt.Errorf("%w: %v", compile.ErrInvalid, err)
+	}
+	return pb.store.PutPlan(ctx, p)
+}
+
+// findService returns the service and whether it exists.
+func findService(snap compile.Snapshot, project, name string) (*compile.Service, bool) {
+	for i := range snap.Projects {
+		if snap.Projects[i].Name != project {
+			continue
+		}
+		for j := range snap.Projects[i].Services {
+			if snap.Projects[i].Services[j].Name == name {
+				return &snap.Projects[i].Services[j], true
+			}
+		}
+	}
+	return nil, false
+}
+
+func (s *server) fail(w http.ResponseWriter, op string, err error) {
+	switch {
+	case errors.Is(err, compile.ErrNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, compile.ErrExists):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, compile.ErrInvalid):
+		writeError(w, http.StatusBadRequest, err.Error())
+	default:
+		s.log.Error(op, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+	}
+}
+
+func (s *server) audit(r *http.Request, action string, detail any) {
+	if err := s.store.Audit(r.Context(), "owner", action, detail); err != nil {
+		s.log.Error("audit", "err", err)
+	}
+}
+
+func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := s.model.CreateProject(r.Context(), body.Name); err != nil {
+		s.fail(w, "create project", err)
+		return
+	}
+	s.audit(r, "project.create", body)
+	writeJSON(w, http.StatusCreated, body)
+}
+
+type serviceBody struct {
+	Port           int                 `json:"port"`
+	Replicas       int                 `json:"replicas"`
+	Strategy       string              `json:"strategy"`
+	Policy         *plan.ReleasePolicy `json:"policy"`
+	Env            map[string]string   `json:"env"`
+	MemoryMB       int                 `json:"memory_mb"`
+	CPUs           float64             `json:"cpus"`
+	HealthPath     string              `json:"health_path"`
+	Hosts          []string            `json:"hosts"`
+	ReleaseCommand []string            `json:"release_command"`
+}
+
+func (s *server) putService(w http.ResponseWriter, r *http.Request) {
+	project, name := r.PathValue("p"), r.PathValue("s")
+	var b serviceBody
+	if !decode(w, r, &b) {
+		return
+	}
+	cfg := compile.Service{Name: name, Port: b.Port, Replicas: max(b.Replicas, 1), Strategy: b.Strategy, Policy: b.Policy,
+		Env: b.Env, MemoryMB: b.MemoryMB, CPUs: b.CPUs, HealthPath: b.HealthPath, Hosts: b.Hosts, ReleaseCommand: b.ReleaseCommand}
+	s.pub.mu.Lock()
+	defer s.pub.mu.Unlock()
+	// The new configuration must compile into a valid plan, with a release in
+	// progress so the release policy is checked too.
+	err := s.pub.check(r.Context(), func(snap *compile.Snapshot) {
+		next := cfg
+		if cur, ok := findService(*snap, project, name); ok {
+			next.Stable, next.Candidate = cur.Stable, cur.Candidate
+		}
+		if next.Candidate == nil {
+			next.Candidate = &compile.Release{ID: "rcheck", Image: "check"}
+		}
+		if cur, ok := findService(*snap, project, name); ok {
+			*cur = next
+			return
+		}
+		for i := range snap.Projects {
+			if snap.Projects[i].Name == project {
+				snap.Projects[i].Services = append(snap.Projects[i].Services, next)
+			}
+		}
+	})
+	if err != nil {
+		s.fail(w, "check service", err)
+		return
+	}
+	if err := s.model.PutService(r.Context(), project, cfg); err != nil {
+		s.fail(w, "put service", err)
+		return
+	}
+	rev, err := s.pub.publish(r.Context(), nil)
+	if err != nil {
+		s.fail(w, "publish", err)
+		return
+	}
+	s.audit(r, "service.put", map[string]any{"project": project, "service": name, "revision": rev})
+	writeJSON(w, http.StatusOK, map[string]any{"project": project, "service": name, "revision": rev})
+}
+
+// release starts a release of image; it holds pub.mu.
+func (s *server) release(w http.ResponseWriter, r *http.Request, project, name, image, strategy string, replace bool, action string) {
+	snap, err := s.model.Snapshot(r.Context())
+	if err != nil {
+		s.fail(w, "snapshot", err)
+		return
+	}
+	svc, ok := findService(snap, project, name)
+	if !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("service %s/%s not found", project, name))
+		return
+	}
+	if svc.Candidate != nil && !replace {
+		writeJSON(w, http.StatusConflict, map[string]string{"release": svc.Candidate.ID,
+			"error": fmt.Sprintf("release %s is in progress; wait for it, abort it, or deploy with replace", svc.Candidate.ID)})
+		return
+	}
+	if s.allocMB > 0 {
+		if err := compile.Admit(snap, project, *svc, s.allocMB, s.pub.base); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	if err := s.pub.check(r.Context(), func(snap *compile.Snapshot) {
+		if cur, ok := findService(*snap, project, name); ok {
+			cur.Candidate, cur.Action = &compile.Release{ID: "rcheck", Image: image, Strategy: strategy}, ""
+		}
+	}); err != nil {
+		s.fail(w, "check release", err)
+		return
+	}
+	id, err := s.model.CreateRelease(r.Context(), project, name, image, strategy)
+	if err != nil {
+		s.fail(w, "create release", err)
+		return
+	}
+	rev, err := s.pub.publish(r.Context(), nil)
+	if err != nil {
+		s.fail(w, "publish", err)
+		return
+	}
+	s.audit(r, action, map[string]any{"project": project, "service": name, "release": id, "image": image, "revision": rev})
+	writeJSON(w, http.StatusCreated, map[string]any{"release": id, "revision": rev})
+}
+
+func (s *server) deploy(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Image    string `json:"image"`
+		Strategy string `json:"strategy"`
+		Replace  bool   `json:"replace"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	if b.Image == "" {
+		writeError(w, http.StatusBadRequest, "image is required")
+		return
+	}
+	s.pub.mu.Lock()
+	defer s.pub.mu.Unlock()
+	s.release(w, r, r.PathValue("p"), r.PathValue("s"), b.Image, b.Strategy, b.Replace, "release.deploy")
+}
+
+// rollback redeploys a release that served before; a release in progress is replaced.
+func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
+	project, name := r.PathValue("p"), r.PathValue("s")
+	var b struct {
+		Release string `json:"release"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	s.pub.mu.Lock()
+	defer s.pub.mu.Unlock()
+	recs, err := s.model.Releases(r.Context(), project, name)
+	if err != nil {
+		s.fail(w, "releases", err)
+		return
+	}
+	i := slices.IndexFunc(recs, func(x compile.ReleaseRecord) bool { return x.ID == b.Release && x.Status == "promoted" })
+	if i < 0 {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("release %s never served %s/%s", b.Release, project, name))
+		return
+	}
+	s.release(w, r, project, name, recs[i].Image, "", true, "release.rollback")
+}
+
+var actions = map[string]bool{plan.ActionPromote: true, plan.ActionPause: true, plan.ActionResume: true, plan.ActionAbort: true}
+
+func (s *server) action(w http.ResponseWriter, r *http.Request) {
+	project, name, act := r.PathValue("p"), r.PathValue("s"), r.PathValue("action")
+	if !actions[act] {
+		writeError(w, http.StatusNotFound, "unknown action "+act)
+		return
+	}
+	s.pub.mu.Lock()
+	defer s.pub.mu.Unlock()
+	snap, err := s.model.Snapshot(r.Context())
+	if err != nil {
+		s.fail(w, "snapshot", err)
+		return
+	}
+	svc, ok := findService(snap, project, name)
+	if !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("service %s/%s not found", project, name))
+		return
+	}
+	if svc.Candidate == nil {
+		writeError(w, http.StatusConflict, fmt.Sprintf("no release of %s/%s is in progress", project, name))
+		return
+	}
+	rev, err := s.model.SetAction(r.Context(), project, name, act)
+	if err != nil {
+		s.fail(w, "set action", err)
+		return
+	}
+	planRev, err := s.pub.publish(r.Context(), nil)
+	if err != nil {
+		s.fail(w, "publish", err)
+		return
+	}
+	s.audit(r, "release."+act, map[string]any{"project": project, "service": name, "release": svc.Candidate.ID, "revision": planRev})
+	writeJSON(w, http.StatusOK, map[string]any{"release": svc.Candidate.ID, "action_revision": rev, "revision": planRev})
+}
+
+func (s *server) listReleases(w http.ResponseWriter, r *http.Request) {
+	recs, err := s.model.Releases(r.Context(), r.PathValue("p"), r.PathValue("s"))
+	if err != nil {
+		s.fail(w, "releases", err)
+		return
+	}
+	if recs == nil {
+		recs = []compile.ReleaseRecord{}
+	}
+	writeJSON(w, http.StatusOK, recs)
+}
+
+func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
+	after, err := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	if r.URL.Query().Get("after") == "" {
+		after, err = 0, nil
+	}
+	if err != nil || after < 0 {
+		writeError(w, http.StatusBadRequest, "after must be a non-negative cursor")
+		return
+	}
+	evs, err := s.model.EventsAfter(r.Context(), after, 500)
+	if err != nil {
+		s.fail(w, "events", err)
+		return
+	}
+	if evs == nil {
+		evs = []compile.StoredEvent{}
+	}
+	writeJSON(w, http.StatusOK, evs)
+}

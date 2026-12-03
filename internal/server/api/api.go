@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 )
 
 // Store is what the API needs from the database.
@@ -31,13 +33,27 @@ type Store interface {
 
 const maxBody = 1 << 20
 
-// New returns the API handler.
-func New(store Store, log *slog.Logger) http.Handler {
+// New returns the API handler without the project model (plans only).
+func New(store Store, log *slog.Logger) http.Handler { return NewWith(Config{Store: store, Log: log}) }
+
+// NewWith returns the API handler.
+func NewWith(cfg Config) http.Handler {
+	log := cfg.Log
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	s := &server{store: store, log: log}
+	s := &server{store: cfg.Store, log: log, model: cfg.Model, allocMB: cfg.AllocatableMB,
+		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base}}
 	mux := http.NewServeMux()
+	if s.model != nil {
+		mux.Handle("POST /v1/projects", s.auth("owner", s.createProject))
+		mux.Handle("PUT /v1/projects/{p}/services/{s}", s.auth("owner", s.putService))
+		mux.Handle("POST /v1/projects/{p}/services/{s}/deploy", s.auth("owner", s.deploy))
+		mux.Handle("POST /v1/projects/{p}/services/{s}/rollback", s.auth("owner", s.rollback))
+		mux.Handle("POST /v1/projects/{p}/services/{s}/{action}", s.auth("owner", s.action))
+		mux.Handle("GET /v1/projects/{p}/services/{s}/releases", s.auth("owner", s.listReleases))
+		mux.Handle("GET /v1/events", s.auth("owner", s.listEvents))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
@@ -49,8 +65,11 @@ func New(store Store, log *slog.Logger) http.Handler {
 }
 
 type server struct {
-	store Store
-	log   *slog.Logger
+	store   Store
+	log     *slog.Logger
+	model   Model
+	allocMB int
+	pub     *publisher
 }
 
 func (s *server) auth(kind string, next http.HandlerFunc) http.Handler {
@@ -140,6 +159,17 @@ func (s *server) postEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	// A finished release changes stable and candidate: recompile the plan.
+	if s.model != nil && slices.ContainsFunc(evs, func(e release.Event) bool {
+		return e.Kind == release.KindPromoted || e.Kind == release.KindRolledBack || e.Kind == release.KindFailed
+	}) {
+		s.pub.mu.Lock()
+		_, err := s.pub.publish(r.Context(), nil)
+		s.pub.mu.Unlock()
+		if err != nil {
+			s.log.Error("publish after release finished", "err", err)
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -162,11 +192,28 @@ func (s *server) putPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Revision = 0
+	if len(p.Services) > 0 {
+		writeError(w, http.StatusBadRequest, "services are not written by hand: create them with /v1/projects and deploy them")
+		return
+	}
 	if err := p.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	rev, err := s.store.PutPlan(r.Context(), p)
+	var rev int64
+	var err error
+	if s.model != nil {
+		// Keep the deployed services next to the owner's containers.
+		s.pub.mu.Lock()
+		rev, err = s.pub.publish(r.Context(), &p)
+		s.pub.mu.Unlock()
+		if errors.Is(err, compile.ErrInvalid) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else {
+		rev, err = s.store.PutPlan(r.Context(), p)
+	}
 	if err != nil {
 		s.log.Error("put plan", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")

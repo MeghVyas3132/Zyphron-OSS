@@ -18,8 +18,8 @@ import (
 
 // Errors of the project model.
 var (
-	ErrExists   = errors.New("already exists")
-	ErrNotFound = errors.New("not found")
+	ErrExists   = compile.ErrExists
+	ErrNotFound = compile.ErrNotFound
 )
 
 // Release statuses.
@@ -46,7 +46,7 @@ func (d *DB) CreateProject(ctx context.Context, name string) error {
 	case "23505":
 		return fmt.Errorf("project %s: %w", name, ErrExists)
 	case "23514":
-		return fmt.Errorf("project name %q must be a lowercase DNS label of at most 32 characters", name)
+		return fmt.Errorf("%w: project name %q must be a lowercase DNS label of at most 32 characters", compile.ErrInvalid, name)
 	}
 	return err
 }
@@ -84,7 +84,7 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 			return fmt.Errorf("project %s: %w", project, ErrNotFound)
 		}
 		if pgCode(err) == "23514" {
-			return fmt.Errorf("service %q: name must be a lowercase DNS label of at most 24 characters; port 0-65535; replicas 1-20", s.Name)
+			return fmt.Errorf("%w: service %q: name must be a lowercase DNS label of at most 24 characters; port 0-65535; replicas 1-20; memory and cpus not negative", compile.ErrInvalid, s.Name)
 		}
 		if err != nil {
 			return err
@@ -139,9 +139,10 @@ func newReleaseID() string {
 	return "r" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))[:9]
 }
 
-// CreateRelease makes image the service's candidate. A release still in progress
-// is superseded; a pending manual action is cleared.
-func (d *DB) CreateRelease(ctx context.Context, project, service, image string) (string, error) {
+// CreateRelease makes image the service's candidate, released with strategy
+// ("" for the service's own). A release still in progress is superseded; a
+// pending manual action is cleared.
+func (d *DB) CreateRelease(ctx context.Context, project, service, image, strategy string) (string, error) {
 	id := newReleaseID()
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		sid, err := serviceID(ctx, tx, project, service)
@@ -155,7 +156,8 @@ func (d *DB) CreateRelease(ctx context.Context, project, service, image string) 
 		if _, err := tx.Exec(ctx, `update services set action = '' where id = $1`, sid); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `insert into releases (id, service_id, image, status) values ($1, $2, $3, 'releasing')`, id, sid, image)
+		_, err = tx.Exec(ctx, `insert into releases (id, service_id, image, status, strategy) values ($1, $2, $3, 'releasing', $4)`,
+			id, sid, image, strategy)
 		return err
 	})
 	return id, err
@@ -200,7 +202,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 		select p.name, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, s.env, s.memory_mb, s.cpus,
 			s.health_path, s.release_command, s.action, s.action_revision,
 			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id), '{}'),
-			st.id, st.image, c.id, c.image
+			st.id, st.image, c.id, c.image, c.strategy
 		from projects p
 		left join services s on s.project_id = p.id
 		left join lateral (select id, image from releases where service_id = s.id and status = 'promoted'
@@ -214,18 +216,18 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	var snap compile.Snapshot
 	for rows.Next() {
 		var (
-			proj                                     string
-			sid                                      *int64
-			name, strategy, health, action           *string
-			port, replicas, memory                   *int
-			cpus                                     *float64
-			policy, env, cmd                         []byte
-			actionRev                                *int64
-			hosts                                    []string
-			stableID, stableImage, candID, candImage *string
+			proj                                                   string
+			sid                                                    *int64
+			name, strategy, health, action                         *string
+			port, replicas, memory                                 *int
+			cpus                                                   *float64
+			policy, env, cmd                                       []byte
+			actionRev                                              *int64
+			hosts                                                  []string
+			stableID, stableImage, candID, candImage, candStrategy *string
 		)
 		if err := rows.Scan(&proj, &sid, &name, &port, &replicas, &strategy, &policy, &env, &memory, &cpus,
-			&health, &cmd, &action, &actionRev, &hosts, &stableID, &stableImage, &candID, &candImage); err != nil {
+			&health, &cmd, &action, &actionRev, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
 			return snap, err
 		}
 		if n := len(snap.Projects); n == 0 || snap.Projects[n-1].Name != proj {
@@ -257,10 +259,52 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			s.Stable = &compile.Release{ID: *stableID, Image: *stableImage}
 		}
 		if candID != nil {
-			s.Candidate = &compile.Release{ID: *candID, Image: *candImage}
+			s.Candidate = &compile.Release{ID: *candID, Image: *candImage, Strategy: *candStrategy}
 		}
 		p := &snap.Projects[len(snap.Projects)-1]
 		p.Services = append(p.Services, s)
 	}
 	return snap, rows.Err()
+}
+
+// Releases lists a service's releases, newest first (at most 100).
+func (d *DB) Releases(ctx context.Context, project, service string) ([]compile.ReleaseRecord, error) {
+	sid, err := serviceID(ctx, d.pool, project, service)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := d.pool.Query(ctx, `select id, image, strategy, status, created_at, finished_at, summary
+		from releases where service_id = $1 order by created_at desc, id limit 100`, sid)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (compile.ReleaseRecord, error) {
+		var rec compile.ReleaseRecord
+		var summary []byte
+		err := r.Scan(&rec.ID, &rec.Image, &rec.Strategy, &rec.Status, &rec.CreatedAt, &rec.FinishedAt, &summary)
+		rec.Summary = summary
+		return rec, err
+	})
+}
+
+// EventsAfter returns up to limit events with a cursor above after, oldest first.
+func (d *DB) EventsAfter(ctx context.Context, after int64, limit int) ([]compile.StoredEvent, error) {
+	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at
+		from events where seq > $1 order by seq limit $2`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (compile.StoredEvent, error) {
+		var e compile.StoredEvent
+		var nums []byte
+		if err := r.Scan(&e.Seq, &e.ID, &e.Service, &e.Release, &e.Kind, &e.Message, &nums, &e.At); err != nil {
+			return e, err
+		}
+		if nums != nil {
+			if err := json.Unmarshal(nums, &e.Numbers); err != nil {
+				return e, err
+			}
+		}
+		return e, nil
+	})
 }

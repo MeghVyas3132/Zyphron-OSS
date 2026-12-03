@@ -3,10 +3,21 @@
 package compile
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+)
+
+// Errors of the model, shared by the store and the API.
+var (
+	ErrExists   = errors.New("already exists")
+	ErrNotFound = errors.New("not found")
+	ErrInvalid  = errors.New("invalid")
 )
 
 // Base is install-wide configuration.
@@ -48,8 +59,26 @@ type Service struct {
 
 // Release is one built image of a service.
 type Release struct {
-	ID    string
-	Image string
+	ID       string
+	Image    string
+	Strategy string // this deploy's strategy; "" uses the service's
+}
+
+// ReleaseRecord is a release as the API lists it.
+type ReleaseRecord struct {
+	ID         string          `json:"id"`
+	Image      string          `json:"image"`
+	Strategy   string          `json:"strategy,omitempty"`
+	Status     string          `json:"status"`
+	CreatedAt  time.Time       `json:"created_at"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty"`
+	Summary    json.RawMessage `json:"summary,omitempty"`
+}
+
+// StoredEvent is an agent event with the server's cursor.
+type StoredEvent struct {
+	Seq int64 `json:"seq"`
+	release.Event
 }
 
 // Compile builds the agent's plan.
@@ -73,6 +102,9 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 			}
 			if s.Candidate != nil {
 				ps.Candidate = version(s, *s.Candidate, base, s.ReleaseCommand)
+				if s.Candidate.Strategy != "" {
+					ps.Strategy = s.Candidate.Strategy
+				}
 			}
 			p.Services = append(p.Services, ps)
 			if s.Port == 0 {

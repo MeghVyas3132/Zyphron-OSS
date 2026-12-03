@@ -128,3 +128,13 @@ func TestAdmitRefusesOverMemory(t *testing.T) {
 		t.Fatalf("redeploy: %v", err)
 	}
 }
+
+func TestCompileDeployStrategyOverride(t *testing.T) {
+	s := web("r1", "r2")
+	s.Strategy = plan.StrategyCanary
+	s.Candidate.Strategy = plan.StrategyBlueGreen
+	p := Compile(Snapshot{Projects: []Project{{Name: "demo", Services: []Service{s}}}}, base)
+	if p.Services[0].Strategy != plan.StrategyBlueGreen {
+		t.Fatalf("strategy = %q, want the deploy's blue-green", p.Services[0].Strategy)
+	}
+}

@@ -1,0 +1,178 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+func newProjectsCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "projects", Short: "Manage projects"}
+	create := &cobra.Command{
+		Use:   "create <name>",
+		Short: "Create a project (its name becomes <name>.<base domain>)",
+		Args:  cobra.ExactArgs(1),
+	}
+	c := ownerFlags(create)
+	create.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := c.call(cmd.Context(), "POST", "/v1/projects", map[string]string{"name": args[0]}, nil); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "project %s created\n", args[0])
+		return err
+	}
+	cmd.AddCommand(create)
+	return cmd
+}
+
+func newServicesCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "services", Short: "Manage services"}
+	set := &cobra.Command{
+		Use:   "set <project>/<service>",
+		Short: "Create or change a service's configuration (takes effect with the next deploy)",
+		Args:  cobra.ExactArgs(1),
+	}
+	c := ownerFlags(set)
+	var (
+		port, replicas, memory int
+		cpus                   float64
+		strategy, health, cmdl string
+		hosts, env             []string
+	)
+	f := set.Flags()
+	f.IntVar(&port, "port", 0, "container port to route to (0: a worker, no route)")
+	f.IntVar(&replicas, "replicas", 1, "replicas")
+	f.StringVar(&strategy, "strategy", "", "blue-green, canary, rolling or recreate (default: blue-green, rolling with replicas)")
+	f.IntVar(&memory, "memory", 0, "memory limit in MB (default: the server's)")
+	f.Float64Var(&cpus, "cpus", 0, "CPU limit")
+	f.StringVar(&health, "health-path", "", "HTTP path that answers 2xx when healthy")
+	f.StringSliceVar(&hosts, "host", nil, "custom domain (repeatable)")
+	f.StringArrayVar(&env, "env", nil, "KEY=VALUE (repeatable)")
+	f.StringVar(&cmdl, "release-command", "", "command run once before each release takes traffic, e.g. migrations")
+	set.RunE = func(cmd *cobra.Command, args []string) error {
+		project, service, err := target(args[0])
+		if err != nil {
+			return err
+		}
+		body := map[string]any{"port": port, "replicas": replicas, "strategy": strategy, "memory_mb": memory,
+			"cpus": cpus, "health_path": health}
+		if len(hosts) > 0 {
+			body["hosts"] = hosts
+		}
+		if len(env) > 0 {
+			m := map[string]string{}
+			for _, kv := range env {
+				k, v, ok := strings.Cut(kv, "=")
+				if !ok || k == "" {
+					return fmt.Errorf("--env %q: want KEY=VALUE", kv)
+				}
+				m[k] = v
+			}
+			body["env"] = m
+		}
+		if cmdl != "" {
+			body["release_command"] = strings.Fields(cmdl)
+		}
+		var out struct{ Revision int64 }
+		if err := c.call(cmd.Context(), "PUT", servicePath(project, service), body, &out); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "service %s/%s saved (plan revision %d)\n", project, service, out.Revision)
+		return err
+	}
+	cmd.AddCommand(set)
+	return cmd
+}
+
+func newDeployCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "deploy <project>/<service>",
+		Short: "Release an image: the agent shifts traffic, analyses it and rolls back on its own",
+		Args:  cobra.ExactArgs(1),
+	}
+	c := ownerFlags(cmd)
+	var image, strategy string
+	var replace bool
+	cmd.Flags().StringVar(&image, "image", "", "image to release")
+	cmd.Flags().StringVar(&strategy, "strategy", "", "strategy for this release only")
+	cmd.Flags().BoolVar(&replace, "replace", false, "replace a release still in progress")
+	_ = cmd.MarkFlagRequired("image")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		project, service, err := target(args[0])
+		if err != nil {
+			return err
+		}
+		body := map[string]any{"image": image}
+		if strategy != "" {
+			body["strategy"] = strategy
+		}
+		if replace {
+			body["replace"] = true
+		}
+		var out struct {
+			Release  string
+			Revision int64
+		}
+		if err := c.call(cmd.Context(), "POST", servicePath(project, service)+"/deploy", body, &out); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "release %s of %s/%s started (plan revision %d); follow it with: zyphron events --follow\n",
+			out.Release, project, service, out.Revision)
+		return err
+	}
+	return cmd
+}
+
+// newActionCmd is promote, pause, resume or abort.
+func newActionCmd(action, short string) *cobra.Command {
+	cmd := &cobra.Command{Use: action + " <project>/<service>", Short: short, Args: cobra.ExactArgs(1)}
+	c := ownerFlags(cmd)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		project, service, err := target(args[0])
+		if err != nil {
+			return err
+		}
+		var out struct{ Release string }
+		if err := c.call(cmd.Context(), "POST", servicePath(project, service)+"/"+action, nil, &out); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s sent for release %s of %s/%s\n", action, out.Release, project, service)
+		return err
+	}
+	return cmd
+}
+
+func newRollbackCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "rollback <project>/<service> <release>",
+		Short: "Release again an image that served before (replaces a release in progress)",
+		Args:  cobra.ExactArgs(2),
+	}
+	c := ownerFlags(cmd)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		project, service, err := target(args[0])
+		if err != nil {
+			return err
+		}
+		var out struct{ Release string }
+		if err := c.call(cmd.Context(), "POST", servicePath(project, service)+"/rollback", map[string]string{"release": args[1]}, &out); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "rolling back %s/%s to the image of %s as release %s\n", project, service, args[1], out.Release)
+		return err
+	}
+	return cmd
+}
+
+func releaseCommands() []*cobra.Command {
+	return []*cobra.Command{
+		newProjectsCmd(), newServicesCmd(), newDeployCmd(), newRollbackCmd(), newReleasesCmd(), newEventsCmd(),
+		newActionCmd(plan.ActionPromote, "Send the release in progress to 100% now"),
+		newActionCmd(plan.ActionPause, "Hold the release in progress at its current step"),
+		newActionCmd(plan.ActionResume, "Continue a paused release"),
+		newActionCmd(plan.ActionAbort, "Stop the release in progress and return all traffic to stable"),
+	}
+}

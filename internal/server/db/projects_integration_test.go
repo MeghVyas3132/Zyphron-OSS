@@ -60,7 +60,7 @@ func TestProjectsCRUDAndEventsIdempotent(t *testing.T) {
 		t.Fatalf("service round trip: %+v", got)
 	}
 
-	r1, err := d.CreateRelease(ctx, "demo", "web", "web:1")
+	r1, err := d.CreateRelease(ctx, "demo", "web", "web:1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,8 +78,8 @@ func TestProjectsCRUDAndEventsIdempotent(t *testing.T) {
 		t.Fatalf("after promotion: stable %+v candidate %+v", got.Stable, got.Candidate)
 	}
 
-	r2, _ := d.CreateRelease(ctx, "demo", "web", "web:2")
-	r3, _ := d.CreateRelease(ctx, "demo", "web", "web:3") // supersedes r2
+	r2, _ := d.CreateRelease(ctx, "demo", "web", "web:2", "")
+	r3, _ := d.CreateRelease(ctx, "demo", "web", "web:3", "") // supersedes r2
 	if got := service(t, d, "demo", "web"); got.Candidate == nil || got.Candidate.ID != r3 {
 		t.Fatalf("newest release is not the candidate: %+v", got.Candidate)
 	}

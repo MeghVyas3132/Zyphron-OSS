@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
 )
 
@@ -58,7 +60,8 @@ func writeSecret(path, secret string) error {
 }
 
 func newServerCmd() *cobra.Command {
-	var rawDB, dbPasswordFile, listen string
+	var rawDB, dbPasswordFile, listen, domain, network string
+	var allocMB, defaultMemMB int
 	open := func(ctx context.Context) (*db.DB, error) {
 		u, err := dbURL(rawDB, dbPasswordFile)
 		if err != nil {
@@ -82,7 +85,9 @@ func newServerCmd() *cobra.Command {
 			if err := d.Migrate(ctx); err != nil {
 				return err
 			}
-			srv := &http.Server{Addr: listen, Handler: api.New(d, log), ReadHeaderTimeout: 10 * time.Second}
+			srv := &http.Server{Addr: listen, Handler: api.NewWith(api.Config{Store: d, Model: d, Log: log,
+				Base:          compile.Base{Domain: domain, Network: network, DefaultMemoryMB: defaultMemMB},
+				AllocatableMB: allocatable(allocMB)}), ReadHeaderTimeout: 10 * time.Second}
 			errc := make(chan error, 1)
 			go func() { errc <- srv.ListenAndServe() }()
 			log.Info("zyphron server listening", "addr", listen)
@@ -106,6 +111,10 @@ func newServerCmd() *cobra.Command {
 	cmd.PersistentFlags().StringVar(&rawDB, "db", defDB, "Postgres URL without the password (or ZYPHRON_DB)")
 	cmd.PersistentFlags().StringVar(&dbPasswordFile, "db-password-file", "", "file holding the Postgres password (e.g. /etc/zyphron/secrets/postgres-password)")
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:7800", "listen address")
+	cmd.Flags().StringVar(&domain, "domain", envOr("ZYPHRON_DOMAIN", "localhost"), "base domain: projects answer at <project>.<domain> (or ZYPHRON_DOMAIN)")
+	cmd.Flags().StringVar(&network, "network", "zyphron", "Docker network app containers join (the one Caddy is on)")
+	cmd.Flags().IntVar(&defaultMemMB, "default-memory-mb", 256, "memory limit for services that set none")
+	cmd.Flags().IntVar(&allocMB, "allocatable-mb", -1, "memory limits the server may hand out in all; -1: host memory minus 2 GiB, 0: no admission check")
 
 	var agentTokenFile string
 	initCmd := &cobra.Command{
@@ -144,4 +153,31 @@ func newServerCmd() *cobra.Command {
 	initCmd.Flags().StringVar(&agentTokenFile, "agent-token-file", "", "write the agent token to this file (mode 0600) instead of printing it")
 	cmd.AddCommand(initCmd)
 	return cmd
+}
+
+// allocatable resolves --allocatable-mb: -1 reads the host's memory.
+func allocatable(flag int) int {
+	if flag >= 0 {
+		return flag
+	}
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0 // not Linux: no admission check
+	}
+	return allocatableFrom(string(b), 2048)
+}
+
+// allocatableFrom is MemTotal minus reserveMB for the system and Zyphron itself.
+func allocatableFrom(meminfo string, reserveMB int) int {
+	for _, line := range strings.Split(meminfo, "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "MemTotal:" {
+			kb, err := strconv.Atoi(f[1])
+			if err != nil {
+				return 0
+			}
+			return max(kb/1024-reserveMB, 0) // meminfo counts KiB; limits are MiB
+		}
+	}
+	return 0
 }
