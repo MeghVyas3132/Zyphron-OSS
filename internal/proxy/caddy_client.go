@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -15,7 +16,9 @@ import (
 
 // Client talks to Caddy's admin API.
 type Client struct {
-	Admin string       // base URL, e.g. http://127.0.0.1:2019
+	// Admin is the admin endpoint: http://127.0.0.1:2019, or unix:///path/to/admin.sock
+	// (preferred on Linux: app containers cannot reach a socket on the host).
+	Admin string
 	HTTP  *http.Client // optional; defaults to a client with a 10 s timeout
 }
 
@@ -23,13 +26,27 @@ func (c Client) http() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+	hc := &http.Client{Timeout: 10 * time.Second}
+	if sock, ok := strings.CutPrefix(c.Admin, "unix://"); ok {
+		hc.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		}}
+	}
+	return hc
+}
+
+// base is the URL prefix for admin requests.
+func (c Client) base() string {
+	if strings.HasPrefix(c.Admin, "unix://") {
+		return "http://caddy-admin"
+	}
+	return strings.TrimRight(c.Admin, "/")
 }
 
 // Load replaces Caddy's whole config. Caddy applies it atomically: on error the
 // running config stays in place.
 func (c Client) Load(ctx context.Context, cfg []byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.Admin, "/")+"/load", bytes.NewReader(cfg))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base()+"/load", bytes.NewReader(cfg))
 	if err != nil {
 		return err
 	}
@@ -48,7 +65,7 @@ func (c Client) Load(ctx context.Context, cfg []byte) error {
 
 // Current returns Caddy's running config.
 func (c Client) Current(ctx context.Context) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.Admin, "/")+"/config/", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base()+"/config/", nil)
 	if err != nil {
 		return nil, err
 	}

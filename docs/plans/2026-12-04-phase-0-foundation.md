@@ -171,10 +171,10 @@
 
 **Files:**
 - Create: `deploy/system.yaml` (Postgres 17 and Caddy as plan containers with `art.zyphron.system=true`), `internal/agent/system.go` + test (agent merges system containers from `/etc/zyphron/system.yaml` with the server plan; system containers are reconciled even when no server plan exists), `deploy/systemd/zyphron-agent.service`, `.goreleaser.yaml`, `install.sh`, `.github/workflows/release.yml`
-- [ ] **Step 1: Failing test** `TestSystemContainersAppliedWithoutServerPlan` and `TestPlanCannotOverrideSystemService` (a server plan container with the same `Service` as a system one is rejected with an error in Result).
-- [ ] **Step 2–4:** FAIL → implement → PASS.
-- [ ] **Step 5:** `goreleaser release --snapshot --clean` builds linux amd64/arm64, darwin amd64/arm64, windows amd64; `shellcheck install.sh`; `install.sh --dry-run` on the Mac prints the steps (detect OS/arch, download, verify checksum, install binary, install systemd unit, write `/etc/zyphron`) without executing.
-- [ ] **Step 6:** commit `feat: system components, release pipeline and installer skeleton`.
+- [x] **Step 1: Failing test** `TestSystemContainersAppliedWithoutServerPlan` and `TestPlanCannotOverrideSystemService` (a server plan container with the same `Service` as a system one is rejected with an error in Result).
+- [x] **Step 2–4:** FAIL → implement → PASS.
+- [x] **Step 5:** `goreleaser release --snapshot --clean` builds linux amd64/arm64, darwin amd64/arm64, windows amd64; `shellcheck install.sh`; `install.sh --dry-run` on the Mac prints the steps (detect OS/arch, download, verify checksum, install binary, install systemd unit, write `/etc/zyphron`) without executing.
+- [x] **Step 6:** commit `feat: system components, release pipeline and installer skeleton`.
 
 ### Task 12: Phase 0 verification
 

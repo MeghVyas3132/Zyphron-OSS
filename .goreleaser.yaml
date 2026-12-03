@@ -1,0 +1,59 @@
+# Release build: `goreleaser release --clean` on a v* tag (see .github/workflows/release.yml).
+# Local check: `goreleaser release --snapshot --clean --skip=sign`.
+version: 2
+project_name: zyphron
+
+builds:
+  - id: zyphron
+    main: ./cmd/zyphron
+    binary: zyphron
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ignore:
+      - {goos: windows, goarch: arm64}
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/MeghVyas3132/Zyphron-OSS/internal/version.Version={{ .Version }}
+      - -X github.com/MeghVyas3132/Zyphron-OSS/internal/version.Commit={{ .ShortCommit }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - {goos: windows, formats: [zip]}
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - NOTICE
+      - README.md
+      - deploy/system.yaml
+      - deploy/systemd/zyphron-agent.service
+      - deploy/edge-handover/*
+
+checksum:
+  name_template: checksums.txt
+
+# Keyless signing of the checksum file (GitHub OIDC); verify with
+# cosign verify-blob --bundle checksums.txt.sigstore.json checksums.txt \
+#   --certificate-identity-regexp 'https://github.com/MeghVyas3132/Zyphron-OSS/' \
+#   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: [sign-blob, "--bundle=${signature}", "${artifact}", "--yes"]
+
+sboms:
+  - artifacts: archive
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  use: github
+
+release:
+  draft: true
+  prerelease: auto

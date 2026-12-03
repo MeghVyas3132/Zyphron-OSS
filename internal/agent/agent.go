@@ -28,6 +28,7 @@ type Config struct {
 	RetryMax  time.Duration // backoff ceiling (default 30s)
 	Runtime   runtime.Runtime
 	Proxy     ProxyApplier // optional
+	System    plan.Plan    // bootstrap components (LoadSystem), enforced even without a server plan
 	Reconcile Options      // zero value means DefaultOptions
 	Logger    *slog.Logger
 }
@@ -77,7 +78,11 @@ func Run(ctx context.Context, cfg Config) error {
 	var routesApplied [32]byte
 	proxyOK := false
 	apply := func() {
-		res := ReconcileWith(ctx, cfg.Runtime, current, cfg.Reconcile)
+		effective, conflicts := MergeSystem(cfg.System, current)
+		res := ReconcileWith(ctx, cfg.Runtime, effective, cfg.Reconcile)
+		for k, e := range conflicts {
+			res.Errors[k] = e
+		}
 		st := plan.Status{Revision: current.Revision, Started: res.Started, Replaced: res.Replaced,
 			Removed: res.Removed, ObservedAt: time.Now().UTC()}
 		if len(res.Errors) > 0 {
@@ -87,7 +92,7 @@ func Run(ctx context.Context, cfg Config) error {
 				log.Error("reconcile", "service", k, "err", e)
 			}
 		}
-		if cfg.Proxy != nil {
+		if cfg.Proxy != nil && have { // no server plan yet: leave Caddy's config alone
 			h := routesHash(current.Routes)
 			if !proxyOK || h != routesApplied {
 				if err := cfg.Proxy.Apply(ctx, current.Routes); err != nil {
@@ -108,7 +113,8 @@ func Run(ctx context.Context, cfg Config) error {
 		}()
 	}
 
-	if have {
+	enforce := func() bool { return have || len(cfg.System.Containers) > 0 }
+	if enforce() {
 		apply()
 	}
 	tick := time.NewTicker(cfg.Interval)
@@ -134,7 +140,7 @@ func Run(ctx context.Context, cfg Config) error {
 			log.Info("applying plan", "revision", p.Revision)
 			apply()
 		case <-tick.C:
-			if have {
+			if enforce() {
 				apply()
 			}
 		}

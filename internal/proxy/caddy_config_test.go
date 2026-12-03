@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"flag"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -116,6 +118,27 @@ func TestClientLoadSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got != `POST /load application/json {"x":1}` {
+		t.Fatalf("request was %q", got)
+	}
+}
+
+func TestClientOverUnixSocket(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "admin.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = r.Method + " " + r.URL.Path + " " + string(b)
+	})}
+	go func() { _ = srv.Serve(l) }()
+	defer srv.Close()
+	if err := (Client{Admin: "unix://" + sock}).Load(context.Background(), []byte(`{"x":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got != `POST /load {"x":1}` {
 		t.Fatalf("request was %q", got)
 	}
 }

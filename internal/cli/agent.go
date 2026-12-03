@@ -16,10 +16,18 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
 
+// Caddy's admin endpoint: a Unix socket in a host directory bind-mounted into the
+// Caddy container at the same path, so app containers cannot reach it.
+const (
+	defaultCaddyAdmin       = "unix:///run/zyphron/caddy/admin.sock"
+	defaultCaddyAdminListen = "unix//run/zyphron/caddy/admin.sock"
+)
+
 func newAgentCmd() *cobra.Command {
-	var server, tokenFile, state, caddyAdmin string
+	var server, tokenFile, state, systemPath, caddyAdmin, caddyListen string
 	var interval time.Duration
-	var httpPort int
+	var httpPort, httpsPort int
+	var autoHTTPS bool
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "Run the node agent: keep this host matching the plan",
@@ -32,29 +40,39 @@ func newAgentCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("read token file: %w", err)
 			}
+			system, err := agent.LoadSystem(systemPath)
+			if err != nil {
+				return err
+			}
 			rt, err := runtime.NewDocker()
 			if err != nil {
 				return err
 			}
 			defer rt.Close()
 			cfg := agent.Config{ServerURL: server, Token: strings.TrimSpace(string(tok)), StatePath: state,
-				Interval: interval, Runtime: rt, Logger: log}
+				Interval: interval, Runtime: rt, System: system, Logger: log}
 			if caddyAdmin != "" {
 				cfg.Proxy = proxy.Applier{
 					Client:       proxy.Client{Admin: caddyAdmin},
 					UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
-					Options:      proxy.Options{AdminListen: strings.TrimPrefix(strings.TrimPrefix(caddyAdmin, "http://"), "https://"), HTTPPort: httpPort, AccessLog: true},
+					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
+						AutoHTTPS: autoHTTPS, AccessLog: true},
 				}
 			}
-			log.Info("zyphron agent starting", "server", server, "state", state)
+			log.Info("zyphron agent starting", "server", server, "state", state, "system_components", len(system.Containers))
 			return agent.Run(ctx, cfg)
 		},
 	}
-	cmd.Flags().StringVar(&server, "server", "http://127.0.0.1:7800", "server URL")
-	cmd.Flags().StringVar(&tokenFile, "token-file", "/etc/zyphron/agent.token", "file holding the agent token")
-	cmd.Flags().StringVar(&state, "state", "/var/lib/zyphron/agent/plan.json", "where the last plan is kept")
-	cmd.Flags().DurationVar(&interval, "interval", 15*time.Second, "reconcile interval")
-	cmd.Flags().StringVar(&caddyAdmin, "caddy-admin", "", "Caddy admin URL, e.g. http://127.0.0.1:2019 (empty: don't manage Caddy)")
-	cmd.Flags().IntVar(&httpPort, "caddy-http-port", 80, "port Caddy serves HTTP on")
+	f := cmd.Flags()
+	f.StringVar(&server, "server", "http://127.0.0.1:7800", "server URL")
+	f.StringVar(&tokenFile, "token-file", "/etc/zyphron/agent.token", "file holding the agent token")
+	f.StringVar(&state, "state", "/var/lib/zyphron/agent/plan.json", "where the last plan is kept")
+	f.StringVar(&systemPath, "system", agent.DefaultSystemPath, "bootstrap components file (missing = none)")
+	f.DurationVar(&interval, "interval", 15*time.Second, "reconcile interval")
+	f.StringVar(&caddyAdmin, "caddy-admin", defaultCaddyAdmin, `Caddy admin endpoint as the agent reaches it ("" = don't manage Caddy)`)
+	f.StringVar(&caddyListen, "caddy-admin-listen", defaultCaddyAdminListen, "Caddy admin listen address as Caddy sees it")
+	f.IntVar(&httpPort, "caddy-http-port", 80, "port Caddy serves HTTP on")
+	f.IntVar(&httpsPort, "caddy-https-port", 443, "port Caddy serves HTTPS on")
+	f.BoolVar(&autoHTTPS, "caddy-https", true, "let Caddy obtain certificates and redirect HTTP to HTTPS")
 	return cmd
 }

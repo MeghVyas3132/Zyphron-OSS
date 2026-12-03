@@ -14,6 +14,8 @@ import (
 // LabelManaged=true are never stopped, removed or recreated.
 const (
 	LabelManaged = "art.zyphron.managed"
+	// LabelSystem marks bootstrap components from system.yaml.
+	LabelSystem  = "art.zyphron.system"
 	LabelService = "art.zyphron.service"
 	LabelSpec    = "art.zyphron.spec"
 )
@@ -135,6 +137,9 @@ func reconcileOne(ctx context.Context, rt runtime.Runtime, c plan.Container, exi
 	spec := c
 	spec.Name = fmt.Sprintf("%s-%s", c.Name, hash[:8])
 	labels := map[string]string{LabelManaged: "true", LabelService: c.Service, LabelSpec: hash}
+	if c.System {
+		labels[LabelSystem] = "true"
+	}
 	id, err := rt.Create(ctx, spec, labels)
 	if err != nil {
 		return "", err

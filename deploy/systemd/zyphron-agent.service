@@ -1,0 +1,25 @@
+[Unit]
+Description=Zyphron agent: keeps this host matching its plan
+Documentation=https://github.com/MeghVyas3132/Zyphron-OSS
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/zyphron agent
+Restart=always
+RestartSec=2
+# The agent drives Docker (root-equivalent); keep the rest of the system read-only to it.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/zyphron /run/zyphron
+StateDirectory=zyphron
+RuntimeDirectory=zyphron
+RuntimeDirectoryPreserve=yes
+ConfigurationDirectory=zyphron
+
+[Install]
+WantedBy=multi-user.target

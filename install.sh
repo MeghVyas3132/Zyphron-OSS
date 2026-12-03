@@ -1,0 +1,152 @@
+#!/bin/sh
+# Zyphron installer.
+#
+#   curl -fsSL https://zyphron.art/install.sh | sh
+#   sh install.sh --dry-run            # print every step, change nothing
+#   sh install.sh --version v0.1.0     # a specific release
+#   ZYPHRON_DOWNLOAD_BASE=<url>        # a mirror holding the release files
+#
+# Linux (amd64/arm64): installs the binary, the agent's systemd unit and
+# /etc/zyphron. macOS and other systems: installs the CLI only.
+# Every step is also documented in docs/INSTALL.md for people who don't
+# pipe to a shell.
+set -eu
+
+REPO="MeghVyas3132/Zyphron-OSS"
+VERSION=""
+DRY_RUN=0
+PREFIX="/usr/local/bin"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+run() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    say "  would run: $*"
+  else
+    "$@"
+  fi
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1 ;;
+    --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION=$2; shift ;;
+    --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX=$2; shift ;;
+    -h | --help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) die "unknown option: $1" ;;
+  esac
+  shift
+done
+
+need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required"; }
+need uname
+need tar
+
+# 1. Platform.
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+case "$os" in
+  linux | darwin) ;;
+  *) die "unsupported OS: $os (use the release archives on GitHub)" ;;
+esac
+case "$(uname -m)" in
+  x86_64 | amd64) arch=amd64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) die "unsupported architecture: $(uname -m)" ;;
+esac
+say "1. platform: $os/$arch"
+
+if command -v curl >/dev/null 2>&1; then
+  fetch() { curl -fsSL -o "$2" "$1"; }
+  fetch_stdout() { curl -fsSL "$1"; }
+elif command -v wget >/dev/null 2>&1; then
+  fetch() { wget -qO "$2" "$1"; }
+  fetch_stdout() { wget -qO- "$1"; }
+else
+  die "curl or wget is required"
+fi
+
+# 2. Version.
+if [ -z "$VERSION" ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    VERSION="vX.Y.Z"
+    say "2. version: latest release (looked up from GitHub when not a dry run)"
+  else
+    VERSION=$(fetch_stdout "https://api.github.com/repos/$REPO/releases/latest" |
+      sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
+    [ -n "$VERSION" ] || die "could not find the latest release; pass --version"
+    say "2. version: $VERSION"
+  fi
+else
+  say "2. version: $VERSION"
+fi
+num=${VERSION#v}
+archive="zyphron_${num}_${os}_${arch}.tar.gz"
+base=${ZYPHRON_DOWNLOAD_BASE:-"https://github.com/$REPO/releases/download/$VERSION"}
+
+# 3. Download and verify.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+say "3. download $base/$archive and checksums.txt"
+run fetch "$base/$archive" "$tmp/$archive"
+run fetch "$base/checksums.txt" "$tmp/checksums.txt"
+
+say "4. verify the SHA-256 checksum"
+if [ "$DRY_RUN" -eq 0 ]; then
+  want=$(grep " $archive\$" "$tmp/checksums.txt" | cut -d ' ' -f 1)
+  [ -n "$want" ] || die "$archive is not listed in checksums.txt"
+  if command -v sha256sum >/dev/null 2>&1; then
+    got=$(sha256sum "$tmp/$archive" | cut -d ' ' -f 1)
+  else
+    got=$(shasum -a 256 "$tmp/$archive" | cut -d ' ' -f 1)
+  fi
+  [ "$got" = "$want" ] || die "checksum mismatch for $archive"
+  if command -v cosign >/dev/null 2>&1; then
+    fetch "$base/checksums.txt.sigstore.json" "$tmp/checksums.txt.sigstore.json"
+    cosign verify-blob --bundle "$tmp/checksums.txt.sigstore.json" \
+      --certificate-identity-regexp "^https://github.com/$REPO/" \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+      "$tmp/checksums.txt" >/dev/null 2>&1 || die "signature check failed for checksums.txt"
+    say "   signature verified with cosign"
+  else
+    say "   (install cosign to also verify the release signature)"
+  fi
+fi
+
+# 5. Install the binary.
+sudo=""
+if [ "$(id -u)" -ne 0 ]; then sudo="sudo"; fi
+say "5. install zyphron to $PREFIX"
+run tar -xzf "$tmp/$archive" -C "$tmp"
+run $sudo install -m 0755 "$tmp/zyphron" "$PREFIX/zyphron"
+
+if [ "$os" != linux ]; then
+  say "done: the zyphron CLI is installed. Servers run on Linux (amd64 or arm64)."
+  exit 0
+fi
+
+# 6. Host setup (Linux).
+if ! command -v docker >/dev/null 2>&1; then
+  say "warning: Docker Engine is not installed. Install it (https://docs.docker.com/engine/install/) before starting the agent."
+fi
+if ! command -v systemctl >/dev/null 2>&1; then
+  say "warning: systemd not found; run 'zyphron agent' under your own supervisor."
+  exit 0
+fi
+say "6. write /etc/zyphron (kept if it exists) and the systemd unit"
+run $sudo install -d -m 0700 /etc/zyphron /etc/zyphron/secrets /var/lib/zyphron
+if [ "$DRY_RUN" -eq 1 ] || [ ! -f /etc/zyphron/system.yaml ]; then
+  run $sudo install -m 0600 "$tmp/deploy/system.yaml" /etc/zyphron/system.yaml
+fi
+if [ "$DRY_RUN" -eq 1 ]; then
+  say "  would run: generate /etc/zyphron/secrets/postgres-password (32 random bytes, mode 0600) if missing"
+elif [ ! -f /etc/zyphron/secrets/postgres-password ]; then
+  (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' |
+    $sudo tee /etc/zyphron/secrets/postgres-password >/dev/null)
+fi
+run $sudo install -m 0644 "$tmp/deploy/systemd/zyphron-agent.service" /etc/systemd/system/zyphron-agent.service
+run $sudo systemctl daemon-reload
+
+say "done. Next:"
+say "  1. sudo zyphron server init --db 'postgres://zyphron:<password>@127.0.0.1:5433/zyphron'  (prints the owner and agent tokens)"
+say "  2. put the agent token in /etc/zyphron/agent.token (mode 0600)"
+say "  3. sudo systemctl enable --now zyphron-agent"

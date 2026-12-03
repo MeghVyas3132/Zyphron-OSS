@@ -15,7 +15,10 @@ type Container struct {
 	// Service is the stable identity the agent reconciles by (unique per plan).
 	Service string `json:"service"`
 	// Name is the preferred container name; the agent may suffix it.
-	Name     string            `json:"name"`
+	Name string `json:"name"`
+	// System marks a bootstrap component from the agent's system.yaml. Server
+	// plans cannot set it (the agent clears it).
+	System   bool              `json:"system,omitempty"`
 	Image    string            `json:"image"`
 	Env      map[string]string `json:"env,omitempty"`
 	Command  []string          `json:"command,omitempty"`

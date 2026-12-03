@@ -1,0 +1,47 @@
+# Zyphron bootstrap components: run by `zyphron agent` from /etc/zyphron/system.yaml,
+# before and independently of the server. A server plan cannot replace them.
+# Keys are the node plan's fields (see internal/plan/plan.go).
+networks: [zyphron]
+containers:
+  - service: zyphron-postgres
+    name: zyphron-postgres
+    image: postgres:17-alpine
+    networks: [zyphron]
+    env:
+      POSTGRES_USER: zyphron
+      POSTGRES_DB: zyphron
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    volumes:
+      - {source: zyphron-postgres, target: /var/lib/postgresql/data}
+      - {source: /etc/zyphron/secrets/postgres-password, target: /run/secrets/postgres-password, read_only: true}
+    # Loopback only, for `zyphron server` running on the host.
+    ports: [{host_ip: 127.0.0.1, host: 5433, container: 5432}]
+    health: {cmd: [pg_isready, -h, 127.0.0.1, -U, zyphron], interval_s: 5, timeout_s: 3, retries: 10}
+    memory_mb: 512
+    restart: unless-stopped
+
+  - service: zyphron-caddy
+    name: zyphron-caddy
+    image: caddy:2.11-alpine
+    networks: [zyphron]
+    # --resume reloads the last config the agent loaded, so a restart keeps every route.
+    # The admin API is a Unix socket in a host directory, unreachable from app containers.
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /run/zyphron/caddy &&
+        printf '%s' '{"admin":{"listen":"unix//run/zyphron/caddy/admin.sock"}}' > /tmp/boot.json &&
+        exec caddy run --resume --config /tmp/boot.json
+    volumes:
+      - {source: /run/zyphron/caddy, target: /run/zyphron/caddy}
+      - {source: zyphron-caddy-data, target: /data}
+      - {source: zyphron-caddy-config, target: /config}
+    # On a host whose 80/443 are still served by another proxy, use other host ports
+    # and follow deploy/edge-handover/README.md.
+    ports:
+      - {host: 80, container: 80}
+      - {host: 443, container: 443}
+      - {host: 443, container: 443, proto: udp}
+    memory_mb: 256
+    restart: unless-stopped
