@@ -4,10 +4,10 @@ The single place to see where the Go rewrite stands and what happens next.
 Updated at the end of every work session.
 
 ## Now
-- Phase 1b plan: [plans/2026-12-04-phase-1b-builds-pipelines.md](plans/2026-12-04-phase-1b-builds-pipelines.md)
+- Phase 1c plan: [plans/2026-12-04-phase-1c-domains-selfdeploy.md](plans/2026-12-04-phase-1c-domains-selfdeploy.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1b final review (whole branch, independent reviewer), then Phase 1c
-- Next plan (written, starts after the review): [plans/2026-12-04-phase-1c-domains-selfdeploy.md](plans/2026-12-04-phase-1c-domains-selfdeploy.md)
+- Current task: Phase 1c Task 2 (domains: verification and the sslip.io quick start are written; the database, API and CLI are next)
+- Phase 1b is done ([plan](plans/2026-12-04-phase-1b-builds-pipelines.md)), including its final review
 
 ## Done
 - 2026-12-04: product locked, design, docs, Apache-2.0 licence, legacy Next.js dashboard removed, CNCF research ([CNCF.md](CNCF.md)), Phase 0 plan.
@@ -148,6 +148,23 @@ Updated at the end of every work session.
   - fixed on the way: hosts Zyphron does not serve got Caddy's empty 200
     (looks like a live site); they now get 404. A run cut off by a server
     restart left its GitHub check in progress; it now fails with the reason
+- 2026-12-04, Phase 1b final review (independent reviewer, whole branch). It
+  found 1 critical and 8 important problems; all are fixed, each with a test
+  that failed first (the database ones run in CI):
+  - a Dockerfile path in `zyphron.yaml` could name any host file; the server
+    (root) read it and the build error showed it in the GitHub check, e.g. the
+    master key. Repository paths now never leave the checkout, symlinks included
+  - the registry (no authentication), BuildKit and Postgres were on the network
+    every app and preview joins; they now have their own networks
+  - one pipeline run at a time by default (the rest wait queued)
+  - closing a pull request stops its runs (a late run used to deploy a preview
+    after the close) and frees its images even when no preview existed
+  - a preview shows on GitHub as in progress until its release is ready
+  - previews no longer get production's environment (anyone who can open a pull
+    request runs code in them); only `preview: env:` from `zyphron.yaml`
+  - service env is sealed at rest with the master key
+  - `zyphron.yaml` settings that deploys do not apply yet are named in a warning
+- **Phase 1b done** ([plan](plans/2026-12-04-phase-1b-builds-pipelines.md)).
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
@@ -186,7 +203,34 @@ Full list with costs in the Phase 1a ledger and commits.
 - Image retention ("keep 5") is done in 1b with the registry; images from other
   registries are never deleted.
 
+## Decisions made without the owner (Phase 1b)
+Full list with costs in the Phase 1b ledger and commits.
+- Railpack is not built in; a repository without a Dockerfile or a known
+  framework fails with a message. Compose files are not imported yet.
+- `zyphron.yaml` builds (Dockerfile, context, tests, previews) but its service
+  settings (port, health, replicas, resources, strategy, release command, env)
+  are not applied yet; each run warns about the ones it skips.
+- The registry has no authentication; only BuildKit and the host's loopback
+  reach it. A collaborator's Dockerfile `RUN` step could still delete images.
+- Previews get only `preview: env:`; production env never reaches them.
+- Check runs have no link to a page (there is no dashboard yet); their summary
+  shows the last 50 log lines and `zyphron logs <run>`.
+- The master key is not in the backups: keep a copy elsewhere, or a restore
+  cannot read sealed credentials or env.
+
 ## Known small issues (deferred)
+- From the Phase 1b review:
+  - a webhook delivery is recorded before it is handled; if handling fails,
+    GitHub's manual redelivery is ignored as a duplicate
+  - a server restart leaves the cut-off run's test container running (up to its timeout)
+  - retention can delete a just-pushed image in the moment before its release exists
+  - retention matches kept images on the `--registry` host; spelling it
+    differently from `--pull-registry` would keep nothing
+  - `FROM` lines make the server fetch from any host (blind SSRF)
+  - test jobs have no PIDs or disk limit
+  - a service named `pr-3` (or project `pr-3-shop`) can take pull request 3's preview host
+  - a newer push is decided by webhook arrival order, not commit order
+  - shutting down can wait on GitHub retries during a GitHub outage
 - From the Phase 1a review:
   - events can be lost if the agent crashes between saving release state and queueing them
   - the release command has no timeout; an abort or a newer release leaves it running
