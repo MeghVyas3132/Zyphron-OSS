@@ -57,7 +57,7 @@ type TestConfig struct {
 type PreviewConfig struct {
 	Enabled  *bool             `yaml:"enabled"` // nil: on
 	TTLHours int               `yaml:"ttl_hours"`
-	Env      map[string]string `yaml:"env"` // overrides the service's env in previews
+	Env      map[string]string `yaml:"env"` // a preview's whole env (production's never reaches one)
 }
 
 // On reports whether pull requests get previews (they do unless turned off).

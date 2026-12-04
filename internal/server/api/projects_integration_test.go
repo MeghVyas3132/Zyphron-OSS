@@ -250,6 +250,8 @@ func TestPreviewLifecycle(t *testing.T) {
 	}
 	e.promote(prodRel)
 	e.call("PUT", "/v1/projects/demo/services/pr1-x", `{"port":8080}`, http.StatusBadRequest) // kept for previews
+	// Production secrets stay in production: a pull request runs whoever-wrote-it's code.
+	e.call("PUT", "/v1/projects/demo/services/web", `{"env":{"DATABASE_URL":"postgres://prod","MODE":"prod"}}`, http.StatusOK)
 
 	pr := func(n int) pipeline.Request {
 		return pipeline.Request{Project: "demo", Service: "web", PR: n, Branch: fmt.Sprintf("pr-%d", n)}
@@ -266,7 +268,7 @@ func TestPreviewLifecycle(t *testing.T) {
 		}
 	}
 	if pv == nil || pv.Candidate == nil || pv.Candidate.Container.MemoryMB != 256 || pv.Candidate.Container.Env["MODE"] != "preview" ||
-		pv.Strategy != plan.StrategyBlueGreen {
+		pv.Candidate.Container.Env["DATABASE_URL"] != "" || pv.Strategy != plan.StrategyBlueGreen {
 		t.Fatalf("preview service %+v", pv)
 	}
 	for n := 2; n <= 4; n++ {

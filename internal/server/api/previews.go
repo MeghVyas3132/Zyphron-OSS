@@ -54,11 +54,10 @@ func (r Releaser) Preview(ctx context.Context, req pipeline.Request, image strin
 	if label, _, _ := strings.Cut(host, "."); len(label) > 63 {
 		return "", "", fmt.Errorf("preview host %s is longer than a DNS label allows; shorten the project or service name", host)
 	}
-	merged := maps.Clone(parent.Env)
-	if merged == nil {
-		merged = map[string]string{}
-	}
-	maps.Copy(merged, env)
+	// Only zyphron.yaml's preview env: anyone who can open a pull request in
+	// the repository runs code here, without the deploy branch's review, so
+	// production's env (its secrets) never reaches a preview.
+	merged := maps.Clone(env)
 	name := compile.PreviewName(parent.Name, req.PR)
 	pv := compile.Service{Name: name, PreviewPR: req.PR, PreviewOf: parent.Name, Port: parent.Port, Replicas: 1,
 		Strategy: plan.StrategyBlueGreen, Env: merged, MemoryMB: previewMemoryMB, CPUs: parent.CPUs, HealthPath: parent.HealthPath}
