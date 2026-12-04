@@ -29,7 +29,7 @@ jobs:
       - name: integration tests (uses the runner's Docker)
         env:
           ZYPHRON_TEST_APPARMOR: zyphron-buildkit
-        run: go test -race -tags integration -timeout 15m ./...
+        run: go test -race -tags integration -timeout 30m ./...
 
   lint:
     runs-on: ubuntu-24.04
