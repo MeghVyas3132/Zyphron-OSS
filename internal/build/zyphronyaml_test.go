@@ -1,6 +1,8 @@
 package build
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -93,5 +95,34 @@ func TestPreviewOnByDefault(t *testing.T) {
 	off := false
 	if (PreviewConfig{Enabled: &off}).On() {
 		t.Fatal("enabled: false ignored")
+	}
+}
+
+// A Dockerfile path in zyphron.yaml is read only from inside the checkout:
+// the server runs as root, and a build error shows the file's first line in
+// a GitHub check run.
+func TestDockerfileOutsideCheckoutRefused(t *testing.T) {
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "master.key")
+	for _, f := range []string{secret, filepath.Join(outside, "Dockerfile")} {
+		if err := os.WriteFile(f, []byte("s3cr3t\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, df := range []string{"../../../../../../../.." + secret, secret, "sub/../../x", "link/Dockerfile"} {
+		dir := tree(t, map[string]string{"zyphron.yaml": "services:\n  web:\n    build:\n      dockerfile: " + df + "\n"})
+		if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Detect(dir)
+		if err == nil || strings.Contains(string(s.Dockerfile), "s3cr3t") || strings.Contains(err.Error(), "s3cr3t") {
+			t.Fatalf("dockerfile %q: spec %q, err %v", df, s.Dockerfile, err)
+		}
+	}
+	// A Dockerfile in the repository still works, also through an inside symlink.
+	dir := tree(t, map[string]string{"zyphron.yaml": "services:\n  web:\n    build:\n      dockerfile: deploy/../docker/web.df\n",
+		"docker/web.df": "FROM alpine:3.22\n"})
+	if s, err := Detect(dir); err != nil || !strings.HasPrefix(string(s.Dockerfile), "FROM alpine") {
+		t.Fatalf("inside: %q, %v", s.Dockerfile, err)
 	}
 }

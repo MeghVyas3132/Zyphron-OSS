@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -67,7 +65,7 @@ func (p PreviewConfig) On() bool { return p.Enabled == nil || *p.Enabled }
 
 // LoadConfig reads dir/zyphron.yaml; it returns nil without error when there is none.
 func LoadConfig(dir string) (*Config, error) {
-	b, err := os.ReadFile(filepath.Join(dir, ConfigFile))
+	b, err := readIn(dir, ConfigFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

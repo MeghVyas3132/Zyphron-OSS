@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -104,7 +105,7 @@ func Detect(dir string) (Spec, error) {
 var exposeRe = regexp.MustCompile(`(?mi)^\s*EXPOSE\s+(\d+)`)
 
 func dockerfileSpec(dir, name string) (Spec, error) {
-	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+	b, err := readIn(dir, name)
 	if err != nil {
 		return Spec{}, fmt.Errorf("dockerfile %s: %w", name, err)
 	}
@@ -180,7 +181,7 @@ func packageManager(dir string) pm {
 const npmPlaceholderTest = `echo "Error: no test specified" && exit 1`
 
 func detectNode(dir string) (*stack, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	b, err := readIn(dir, "package.json")
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +264,7 @@ func detectNode(dir string) (*stack, error) {
 func detectPython(dir string) (*stack, error) {
 	var deps string
 	for _, f := range []string{"requirements.txt", "pyproject.toml"} {
-		b, err := os.ReadFile(filepath.Join(dir, f))
+		b, err := readIn(dir, f)
 		if err == nil {
 			deps += strings.ToLower(string(b))
 		}
@@ -331,7 +332,7 @@ func djangoProject(dir string) (string, error) {
 // pyApp finds the module that creates the app (app.py, main.py, wsgi.py, ...).
 func pyApp(dir, marker string) string {
 	for _, f := range []string{"app.py", "main.py", "wsgi.py", "server.py", "application.py"} {
-		if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil && strings.Contains(string(b), marker) {
+		if b, err := readIn(dir, f); err == nil && strings.Contains(string(b), marker) {
 			return strings.TrimSuffix(f, ".py")
 		}
 	}
@@ -351,7 +352,7 @@ func pythonTests(dir string) bool {
 var goVersionRe = regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`)
 
 func detectGo(dir string) (*stack, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	b, err := readIn(dir, "go.mod")
 	if err != nil {
 		return nil, err
 	}
@@ -404,4 +405,35 @@ func goTests(dir string) bool {
 		return nil
 	})
 	return found
+}
+
+// maxRepoFile caps a file read for detection.
+const maxRepoFile = 10 << 20
+
+// readIn reads a repository file named by the repository (zyphron.yaml, a
+// Dockerfile path) without leaving dir: no absolute paths, no "..", and no
+// symlink out of the tree. The server runs as root, and build errors end up
+// in GitHub check runs.
+func readIn(dir, name string) ([]byte, error) {
+	clean := filepath.Clean(filepath.FromSlash(name))
+	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%q is outside the repository", name)
+	}
+	f, err := os.OpenInRoot(dir, clean)
+	if err != nil {
+		var pe *os.PathError
+		if errors.As(err, &pe) && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%q is outside the repository or unreadable", name)
+		}
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q is not a regular file", name)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxRepoFile+1))
+	if err == nil && len(b) > maxRepoFile {
+		return nil, fmt.Errorf("%q is larger than %d MB", name, maxRepoFile>>20)
+	}
+	return b, err
 }

@@ -113,7 +113,20 @@ func within(dir, rel string) (string, error) {
 	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("build context %q is outside the repository", rel)
 	}
-	return filepath.Join(dir, clean), nil
+	// BuildKit reads the context directory following symlinks: resolve them and
+	// check again.
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(filepath.Join(dir, clean))
+	if err != nil {
+		return "", fmt.Errorf("build context %q: %w", rel, err)
+	}
+	if r, err := filepath.Rel(root, real); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("build context %q is outside the repository", rel)
+	}
+	return real, nil
 }
 
 // writeProgress prints each step once when it starts, its output, and errors.

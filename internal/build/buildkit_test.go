@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -61,5 +63,29 @@ func TestCheckArchRefusesMissingVariant(t *testing.T) {
 	missing := Spec{Kind: KindDockerfile, Dockerfile: []byte("FROM " + hub + "/nope:1.0\n")}
 	if err := b.CheckArch(context.Background(), missing); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("missing image: %v", err)
+	}
+}
+
+// The build context never leaves the checkout, also not through a symlink.
+func TestBuildContextWithinCheckout(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "app"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "etc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("app", filepath.Join(dir, "inside")); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"..", "../x", "/etc", "etc", "etc/sub", "app/../.."} {
+		if got, err := within(dir, bad); err == nil {
+			t.Errorf("within(%q) = %q, want an error", bad, got)
+		}
+	}
+	for _, good := range []string{"", ".", "app", "inside", "app/../app"} {
+		if _, err := within(dir, good); err != nil {
+			t.Errorf("within(%q): %v", good, err)
+		}
 	}
 }
