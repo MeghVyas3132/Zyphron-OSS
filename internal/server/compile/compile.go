@@ -90,7 +90,7 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 			if s.Stable == nil && s.Candidate == nil {
 				continue // nothing built yet
 			}
-			ps := plan.Service{Project: proj.Name, Name: s.Name, Port: s.Port, Replicas: s.Replicas,
+			ps := plan.Service{Project: proj.Name, Name: s.Name, Port: s.Port, Replicas: s.Replicas, HealthPath: s.HealthPath,
 				Strategy: s.Strategy, Action: s.Action, ActionRevision: s.ActionRevision}
 			pol := plan.DefaultReleasePolicy()
 			if s.Policy != nil {
@@ -165,6 +165,21 @@ func Admit(snap Snapshot, project string, next Service, allocatableMB int, base 
 	}
 	if need > allocatableMB {
 		return fmt.Errorf("not enough memory: this deploy needs %d MB of limits in all (running services plus the new version), the server can allocate %d MB; lower a memory limit or free memory", need, allocatableMB)
+	}
+	return nil
+}
+
+// Fits refuses a change to running services (replicas, memory) when the memory
+// limits of everything running would exceed allocatableMB.
+func Fits(snap Snapshot, allocatableMB int, base Base) error {
+	need := 0
+	for _, proj := range snap.Projects {
+		for _, s := range proj.Services {
+			need += footprint(s, base)
+		}
+	}
+	if need > allocatableMB {
+		return fmt.Errorf("not enough memory: running services would need %d MB of limits, the server can allocate %d MB; lower replicas or a memory limit, or free memory", need, allocatableMB)
 	}
 	return nil
 }

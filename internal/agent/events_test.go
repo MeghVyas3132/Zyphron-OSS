@@ -234,3 +234,27 @@ func TestOrphanVersionContainersRemoved(t *testing.T) {
 		t.Fatal("version container of a service no longer in the plan was kept")
 	}
 }
+
+func TestRestartKeepsRoutesInProxy(t *testing.T) {
+	rt := runtime.NewFake()
+	p := canaryPlan()
+	p.Services[0].Candidate = nil // r1 serves, nothing in progress
+	e := newEventServer(t, p)
+	c := releaseCfg(t, e.srv.URL, rt, &recordingProxy{})
+	runFor(t, c, 300*time.Millisecond)
+
+	// The agent restarts: every config it pushes must keep the route to r1.
+	px := &recordingProxy{}
+	c.Proxy = px
+	runFor(t, c, 300*time.Millisecond)
+	px.mu.Lock()
+	defer px.mu.Unlock()
+	if len(px.routes) == 0 {
+		t.Fatal("nothing applied after restart")
+	}
+	for i, routes := range px.routes {
+		if len(routes) == 0 {
+			t.Fatalf("config %d after restart has no routes: the site would 404", i)
+		}
+	}
+}

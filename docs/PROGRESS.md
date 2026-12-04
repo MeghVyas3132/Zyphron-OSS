@@ -4,10 +4,9 @@ The single place to see where the Go rewrite stands and what happens next.
 Updated at the end of every work session.
 
 ## Now
-- Phase 1a plan: [plans/2026-12-04-phase-1a-releases.md](plans/2026-12-04-phase-1a-releases.md)
+- Phase 1b plan: [plans/2026-12-04-phase-1b-builds-pipelines.md](plans/2026-12-04-phase-1b-builds-pipelines.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1a final review of the whole branch, then the Phase 1b plan
-  (registry, builds, GitHub App, pipelines, previews)
+- Current task: Phase 1b Task 3 (source checkout)
 
 ## Done
 - 2026-12-04: product locked, design, docs, Apache-2.0 licence, legacy Next.js dashboard removed, CNCF research ([CNCF.md](CNCF.md)), Phase 0 plan.
@@ -79,6 +78,32 @@ Updated at the end of every work session.
     walks 5/25/50/100 with zero failed requests; a broken canary rolls back on
     its first step and the email shows the 5xx rate and the limit
 
+- 2026-12-04, Phase 1a final review (independent reviewer, whole branch). It
+  found 3 critical and 7 important problems; nine are fixed, each with a test
+  that failed first:
+  - readiness now asks the app over HTTP (health path, default `/`, any non-5xx)
+    through Caddy, which is on the app network; before, a slow-booting app got
+    100 % of traffic while it was only "running"
+  - changing a service's release policy during a canary crashed the agent in a
+    loop; the policy, strategy and both versions are now fixed when a release begins
+  - a deploy or rollback that reached the agent after it had promoted (but before
+    the server heard) removed the serving version; the new release now goes over
+    what actually serves, and the server records that late promotion
+  - an agent restart no longer pushes Caddy a config without app routes
+  - a manual promote waits until every new replica is ready; a promote asked
+    for before that is kept, not dropped
+  - a rollback moves traffic back only once the old version's replicas are ready
+  - one slow image pull or container stop no longer holds up every other service
+  - stable recovering after an incident sends a "resolved" email
+  - `services set` changes only the settings given (it used to reset the rest,
+    e.g. drop the route), and replica or memory changes must fit in memory
+- 2026-12-04, Phase 1b Tasks 1–2:
+  - credentials are sealed at rest (AES-256-GCM, a master key written once by
+    `server init`; back it up separately from the database)
+  - zot image registry on loopback with garbage collection; after each
+    promotion the server keeps the newest 5 promoted images per service (never
+    fewer than two, so rollback always has the previous one)
+
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
 - The edge handover is **not ready for a production host**: it is rehearsed with
@@ -96,8 +121,14 @@ Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
 Full list with costs in the Phase 1a ledger and commits.
 - Release analysis runs in the agent, so a rollback never waits for the server;
   email is sent by the server (events wait in the agent's disk queue).
-- Readiness is "running and not restarting" (plus the image's own healthcheck)
-  on 3 consecutive ticks; the HTTP health path is Caddy's active check.
+- Readiness is "running and not restarting" plus an HTTP answer below 500 on the
+  health path (default `/`) on 3 consecutive ticks. The probe goes through a
+  Caddy server on a Unix socket next to the admin socket, so it works wherever
+  Caddy can reach the app (also on Docker Desktop).
+- A rollback inside the blue-green hold is a new release, so it waits for the
+  new containers to be ready (seconds) instead of switching to the warm ones at
+  once as the spec says; switching instantly is planned for Phase 1c. The site
+  keeps serving meanwhile.
 - A release command (migrations) runs once before traffic shifts; if the agent
   restarts while it runs, the release fails rather than running it twice.
 - If stable dies during a canary, the release holds; a breach seen meanwhile
@@ -107,10 +138,23 @@ Full list with costs in the Phase 1a ledger and commits.
 - Admission control defaults to host memory minus 2 GiB (`--allocatable-mb`).
 - Emails waiting for a retry are lost if the server restarts (the events stay
   in the feed).
-- Image retention ("keep 5") moves to 1b with the registry; until then the
-  agent never deletes images.
+- Image retention ("keep 5") is done in 1b with the registry; images from other
+  registries are never deleted.
 
 ## Known small issues (deferred)
+- From the Phase 1a review:
+  - events can be lost if the agent crashes between saving release state and queueing them
+  - the release command has no timeout; an abort or a newer release leaves it running
+  - low traffic between the sample minimum and the request minimum advances a
+    step without a "low traffic" event; a blue-green watch with no requests promotes silently
+  - after an agent restart the metrics window starts empty while step timers continue
+  - email: one stuck message delays the others (up to ~36 min of retries);
+    permanent 4xx errors are retried; Resend calls carry no idempotency key
+  - secrets in argv: `--smtp-url` with a password and `--token`; add `*-file` flags
+  - `KeepReleases` in the policy is validated but unused (retention keeps 5)
+  - `events --follow` can skip an event written by a concurrent transaction
+  - lowering replicas leaves the extra replicas running (unrouted) until the next release
+  - a failed plan publish after agent events is only logged
 - Status reports can arrive out of order; an older one may overwrite a newer one.
 - The Caddy client opens a new connection pool per call.
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the

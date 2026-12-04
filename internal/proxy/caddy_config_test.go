@@ -177,3 +177,35 @@ func TestAccessLogFileWriter(t *testing.T) {
 		t.Fatalf("no file writer %s in:\n%s", want, b)
 	}
 }
+
+func TestProbeServerOnlyWhenListening(t *testing.T) {
+	var cfg struct {
+		Apps struct {
+			HTTP struct {
+				Servers map[string]struct {
+					Listen []string          `json:"listen"`
+					Routes []json.RawMessage `json:"routes"`
+					Logs   json.RawMessage   `json:"logs"`
+				} `json:"servers"`
+			} `json:"http"`
+		} `json:"apps"`
+	}
+	b, err := BuildConfig(nil, nil, Options{ProbeListen: "unix//run/zyphron/caddy/probe.sock", AccessLog: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	ps, ok := cfg.Apps.HTTP.Servers["zyphron_probe"]
+	if !ok || len(ps.Listen) != 1 || ps.Listen[0] != "unix//run/zyphron/caddy/probe.sock" || len(ps.Routes) != 1 {
+		t.Fatalf("probe server = %+v", ps)
+	}
+	if ps.Logs != nil || !strings.Contains(string(ps.Routes[0]), "{http.request.header.X-Zyphron-Upstream}") {
+		t.Fatalf("probe route logs to the access log or dials a fixed upstream: %s", ps.Routes[0])
+	}
+	b, _ = BuildConfig(nil, nil, Options{})
+	if strings.Contains(string(b), "zyphron_probe") {
+		t.Fatal("probe server without ProbeListen")
+	}
+}

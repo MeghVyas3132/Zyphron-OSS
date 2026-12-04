@@ -27,6 +27,7 @@ const (
 	KindResumed         = "release.resumed"
 	KindLowTraffic      = "release.low_traffic"
 	KindStableUnhealthy = "incident.stable_unhealthy"
+	KindStableRecovered = "incident.stable_recovered"
 )
 
 // Event is one decision of a release, with the numbers behind it. ID is unique
@@ -51,6 +52,12 @@ type JobRunner interface {
 	RunJob(ctx context.Context, j runtime.Job, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 }
 
+// Prober sends an HTTP GET to path on upstream (host:port on the service
+// network) and returns the status code (proxy.Prober satisfies it).
+type Prober interface {
+	Probe(ctx context.Context, upstream, path string) (int, error)
+}
+
 // Machine runs the releases of plan services. Step is called on every tick for
 // each service and never waits: each call moves a release forward at most as far
 // as the clock, health and metrics allow. State survives agent restarts.
@@ -58,13 +65,18 @@ type Machine struct {
 	RT          runtime.Runtime
 	Jobs        JobRunner // optional; required for services with a release command
 	Metrics     StatsSource
+	Probe       Prober // HTTP readiness; nil checks container health only
 	Now         func() time.Time
 	StateDir    string
 	StopTimeout time.Duration // grace period for stopping a version (default 30s)
+	// InlineWait is how long one Step waits for image pulls and container stops
+	// (default 2s); slower ones finish in the background and later ticks go on.
+	InlineWait time.Duration
 
 	mu     sync.Mutex
 	states map[string]*State
 	jobs   map[string]chan jobResult // service/release -> finished release command
+	bg     map[string]chan error     // pulls and stops still running
 }
 
 type jobResult struct {
@@ -82,6 +94,7 @@ type pass struct {
 	now    time.Time
 	events []Event
 	have   map[string]runtime.Observed // version container name -> observed
+	until  time.Time                   // wall-clock end of this Step's inline wait
 }
 
 // Step advances the release of s and returns the route weights (release id ->
@@ -90,7 +103,7 @@ func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []E
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.states == nil {
-		m.states, m.jobs = map[string]*State{}, map[string]chan jobResult{}
+		m.states, m.jobs, m.bg = map[string]*State{}, map[string]chan jobResult{}, map[string]chan error{}
 	}
 	st, ok := m.states[s.ID()]
 	if !ok {
@@ -101,9 +114,26 @@ func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []E
 		m.states[s.ID()] = st
 	}
 	before := cloneState(st)
-	p := &pass{m: m, ctx: ctx, s: s, st: st, now: m.Now(), pol: plan.DefaultReleasePolicy()}
+	wait := m.InlineWait
+	if wait <= 0 {
+		wait = 2 * time.Second
+	}
+	p := &pass{m: m, ctx: ctx, s: s, st: st, now: m.Now(), pol: plan.DefaultReleasePolicy(), until: time.Now().Add(wait)}
 	if s.Release != nil {
 		p.pol = *s.Release
+	}
+	if s.Candidate != nil && st.Release == s.Candidate.ReleaseID {
+		if st.Policy != nil {
+			p.pol, p.s.Strategy = *st.Policy, st.Strategy
+		}
+		if st.StableSpec != nil {
+			p.s.Stable = st.StableSpec
+		}
+	} else if s.Candidate != nil && st.Phase == PhasePromoted && st.Spec != nil &&
+		(s.Stable == nil || s.Stable.ReleaseID != st.Release) {
+		// The agent promoted st.Release but the plan has not caught up (the server
+		// replaced the release before hearing): the new release goes over what serves.
+		p.s.Stable = st.Spec
 	}
 	if err := p.observe(); err != nil {
 		return nil, nil, err
@@ -161,6 +191,31 @@ func (p *pass) stopTimeout() time.Duration {
 
 // ---- containers ----
 
+// bg runs fn once per key in the background and waits for it until the Step's
+// inline wait ends. done reports that it finished (err is its result, reported
+// once); otherwise a later Step picks it up.
+func (p *pass) bg(key string, timeout time.Duration, fn func(ctx context.Context) error) (done bool, err error) {
+	ch, ok := p.m.bg[key]
+	if !ok {
+		ch = make(chan error, 1)
+		p.m.bg[key] = ch
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(p.ctx), timeout)
+		go func() {
+			defer cancel()
+			ch <- fn(ctx)
+		}()
+	}
+	t := time.NewTimer(max(time.Until(p.until), 0))
+	defer t.Stop()
+	select {
+	case err := <-ch:
+		delete(p.m.bg, key)
+		return true, err
+	case <-t.C:
+		return false, nil
+	}
+}
+
 // ensure makes the first n replicas of v exist and run.
 func (p *pass) ensure(v plan.Version, n int) error { return p.ensureRange(v, 1, n) }
 
@@ -183,7 +238,12 @@ func (p *pass) ensureRange(v plan.Version, from, to int) error {
 			continue
 		}
 		if have, err := p.m.RT.HasImage(p.ctx, c.Image); err != nil || !have {
-			if err := p.m.RT.Pull(p.ctx, c.Image); err != nil {
+			image := c.Image
+			done, err := p.bg("pull "+image, 30*time.Minute, func(ctx context.Context) error { return p.m.RT.Pull(ctx, image) })
+			if !done {
+				continue // still pulling
+			}
+			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
@@ -216,8 +276,27 @@ func (p *pass) healthy(release string, n int) bool {
 		if ok, err := p.m.RT.Healthy(p.ctx, o.ID); err != nil || !ok {
 			return false
 		}
+		if !p.answers(release, i) {
+			return false
+		}
 	}
 	return true
+}
+
+// answers reports whether replica i of release answers HTTP with a non-5xx
+// status on the health path (workers without a port are not probed).
+func (p *pass) answers(release string, i int) bool {
+	if p.m.Probe == nil || p.s.Port == 0 {
+		return true
+	}
+	path := p.s.HealthPath
+	if path == "" {
+		path = "/"
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
+	defer cancel()
+	code, err := p.m.Probe.Probe(ctx, fmt.Sprintf("%s-%s-%d:%d", p.s.ID(), release, i, p.s.Port), path)
+	return err == nil && code > 0 && code < 500
 }
 
 // anyHealthy reports whether at least one of replicas from..to of release serves.
@@ -236,8 +315,6 @@ func (p *pass) anyHealthy(release string, from, to int) bool {
 // stop stops the running replicas of release (they are kept for rollback);
 // only replica n when n > 0.
 func (p *pass) stop(release string, n int) error {
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(p.ctx), p.stopTimeout()+30*time.Second)
-	defer cancel()
 	var errs []error
 	for name, o := range p.have {
 		if o.Labels[LabelRelease] != release || !o.Running {
@@ -246,7 +323,11 @@ func (p *pass) stop(release string, n int) error {
 		if n > 0 && name != fmt.Sprintf("%s-%s-%d", p.s.ID(), release, n) {
 			continue
 		}
-		if err := p.m.RT.Stop(cleanup, o.ID, p.stopTimeout()); err != nil {
+		done, err := p.stopContainer(o.ID)
+		if !done {
+			continue
+		}
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -254,6 +335,12 @@ func (p *pass) stop(release string, n int) error {
 		p.have[name] = o
 	}
 	return errors.Join(errs...)
+}
+
+// stopContainer stops a container, in the background if it takes long.
+func (p *pass) stopContainer(id string) (done bool, err error) {
+	timeout := p.stopTimeout()
+	return p.bg("stop "+id, timeout+30*time.Second, func(ctx context.Context) error { return p.m.RT.Stop(ctx, id, timeout) })
 }
 
 // prune removes the containers of releases not in keep.
@@ -265,7 +352,11 @@ func (p *pass) prune(keep ...string) error {
 			continue
 		}
 		if o.Running {
-			if err := p.m.RT.Stop(p.ctx, o.ID, p.stopTimeout()); err != nil {
+			done, err := p.stopContainer(o.ID)
+			if !done {
+				continue
+			}
+			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
@@ -311,8 +402,27 @@ func (p *pass) steady() error {
 		st.Stable = stable
 	}
 	var errs []error
-	if err := p.ensure(*p.s.Stable, p.s.ReplicaCount()); err != nil {
+	n := p.s.ReplicaCount()
+	if err := p.ensure(*p.s.Stable, n); err != nil {
 		errs = append(errs, err)
+	}
+	target := map[string]int{stable: 100}
+	if len(st.Weights) > 0 && !maps.Equal(st.Weights, target) {
+		// Traffic is on another version (the agent promoted a release the plan
+		// dropped): it serves until stable is ready.
+		if !p.healthy(stable, n) {
+			keep := []string{stable, st.Previous}
+			for rel := range st.Weights {
+				keep = append(keep, rel)
+			}
+			errs = append(errs, p.prune(keep...))
+			return errors.Join(errs...)
+		}
+		for rel := range st.Weights {
+			if rel != stable {
+				st.Previous, st.WarmUntil = rel, p.now
+			}
+		}
 	}
 	if st.Previous != "" && !p.now.Before(st.WarmUntil) {
 		if err := p.stop(st.Previous, 0); err != nil {
@@ -322,7 +432,7 @@ func (p *pass) steady() error {
 	if err := p.prune(stable, st.Previous); err != nil {
 		errs = append(errs, err)
 	}
-	st.Weights = map[string]int{stable: 100}
+	st.Weights = target
 	return errors.Join(errs...)
 }
 
@@ -332,6 +442,15 @@ func (p *pass) release() error {
 	st, cand := p.st, p.s.Candidate.ReleaseID
 	if st.Release != cand {
 		p.begin()
+		cand := *p.s.Candidate
+		st.Spec, st.StableSpec = &cand, nil
+		if p.s.Stable != nil {
+			stable := *p.s.Stable
+			st.StableSpec = &stable
+		}
+		pol := p.pol
+		st.Policy, st.Strategy = &pol, p.s.EffectiveStrategy()
+		p.s.Strategy = st.Strategy
 	}
 	if p.s.ActionRevision > st.ActionRev && p.s.Action != "" {
 		st.ActionRev = p.s.ActionRevision
@@ -515,14 +634,22 @@ func (p *pass) shift() error {
 		p.canaryWeights()
 		p.setPhase(PhaseReleasing)
 		st.StepSince = p.now
-		w := p.pol.CanarySteps[0]
+		w := p.st.Weights[cand]
 		p.emit(KindStep, fmt.Sprintf("canary: %d%% to %s", w, cand), map[string]float64{"weight": float64(w)})
 		return nil
 	}
 }
 
 func (p *pass) canaryWeights() {
-	w := p.pol.CanarySteps[p.st.Step]
+	steps := p.pol.CanarySteps
+	if len(steps) == 0 {
+		steps = []int{100}
+	}
+	p.st.Step = min(p.st.Step, len(steps)-1)
+	w := steps[p.st.Step]
+	if p.st.Step == len(steps)-1 {
+		w = 100
+	}
 	p.st.Weights = map[string]int{p.st.Release: w}
 	if w < 100 {
 		p.st.Weights[p.st.Stable] = 100 - w
@@ -566,8 +693,22 @@ func numbers(stable, cand metrics.Stats, extra map[string]float64) map[string]fl
 	return n
 }
 
+// promoteWhenReady promotes on the owner's request once every candidate
+// replica is ready; until then traffic stays as it is.
+func (p *pass) promoteWhenReady() error {
+	n := p.s.ReplicaCount()
+	err := p.ensure(*p.s.Candidate, n)
+	if !p.healthy(p.st.Release, n) {
+		return err
+	}
+	return errors.Join(err, p.promote("promoted manually by the owner", nil))
+}
+
 func (p *pass) releasing() error {
 	st := p.st
+	if st.PromoteWanted {
+		return p.promoteWhenReady()
+	}
 	// Stable must be able to take traffic back before the release goes on.
 	from, to := p.stableRange()
 	if st.Stable != "" && p.s.Stable != nil && from <= to && !p.anyHealthy(st.Stable, from, to) {
@@ -584,6 +725,7 @@ func (p *pass) releasing() error {
 	}
 	if st.StableDown {
 		st.StableDown = false
+		p.emit(KindStableRecovered, fmt.Sprintf("stable %s serves again", st.Stable), nil)
 		if st.Pending != "" {
 			return p.rollback(PhaseRolledBack, "rolled back once stable recovered: "+st.Pending, nil)
 		}
@@ -678,6 +820,9 @@ func (p *pass) rolling() error {
 
 func (p *pass) watching() error {
 	st := p.st
+	if st.PromoteWanted {
+		return p.promoteWhenReady()
+	}
 	// Stable's baseline is its traffic since the release started; the candidate's
 	// is the watch window.
 	var stable metrics.Stats
@@ -716,24 +861,34 @@ func (p *pass) promote(msg string, nums map[string]float64) error {
 	return p.settled()
 }
 
-// rollback puts all traffic back on stable and stops the candidate (kept).
+// rollback ends the release on stable: all traffic goes back to stable and the
+// candidate stops (kept) as soon as every stable replica is ready; until then
+// traffic stays where it is (see switchBack).
 func (p *pass) rollback(phase, reason string, nums map[string]float64) error {
-	st := p.st
-	var errs []error
-	if st.Stable != "" && p.s.Stable != nil {
-		errs = append(errs, p.ensure(*p.s.Stable, p.s.ReplicaCount()))
-		st.Weights = map[string]int{st.Stable: 100}
-	} else {
-		st.Weights = map[string]int{}
-	}
 	p.setPhase(phase)
 	kind := KindRolledBack
 	if phase == PhaseFailed {
 		kind = KindFailed
 	}
 	p.emit(kind, reason, nums)
-	errs = append(errs, p.stop(st.Release, 0))
-	return errors.Join(errs...)
+	return p.switchBack()
+}
+
+// switchBack moves traffic to stable once it is ready, then stops the candidate.
+func (p *pass) switchBack() error {
+	st := p.st
+	if st.Stable == "" || p.s.Stable == nil {
+		st.Weights = map[string]int{}
+		return p.stop(st.Release, 0)
+	}
+	n := p.s.ReplicaCount()
+	err := p.ensure(*p.s.Stable, n)
+	switched := st.Weights[st.Release] == 0 && st.Weights[st.Stable] == 100
+	if !switched && !p.healthy(st.Stable, n) {
+		return err
+	}
+	st.Weights = map[string]int{st.Stable: 100}
+	return errors.Join(err, p.stop(st.Release, 0))
 }
 
 func (p *pass) fail(reason string) error { return p.rollback(PhaseFailed, reason, nil) }
@@ -751,10 +906,7 @@ func (p *pass) settled() error {
 		st.Weights = map[string]int{st.Release: 100}
 		return errors.Join(errs...)
 	default: // rolled back, aborted or failed: stable serves
-		if st.Stable != "" && p.s.Stable != nil {
-			return p.ensure(*p.s.Stable, p.s.ReplicaCount())
-		}
-		return nil
+		return p.switchBack()
 	}
 }
 
@@ -779,13 +931,18 @@ func (p *pass) action(a string) error {
 			p.emit(KindResumed, "resumed by the owner", nil)
 		}
 	case plan.ActionPromote:
-		if st.Phase == PhaseStarting || st.Phase == PhaseReady {
-			return nil // nothing is proven ready yet
+		if st.Phase == PhasePaused {
+			p.setPhase(st.PausedOf)
+			st.PausedOf = ""
 		}
-		if err := p.ensure(*p.s.Candidate, p.s.ReplicaCount()); err != nil {
-			return err
+		st.PromoteWanted = true
+		if st.Phase == PhaseReleasing || st.Phase == PhaseWatching {
+			if err := p.promoteWhenReady(); err != nil || terminal(st.Phase) {
+				return err
+			}
 		}
-		return p.promote("promoted manually by the owner", nil)
+		p.emit(KindStep, fmt.Sprintf("promote requested by the owner: %s takes all traffic once its %d replica(s) are ready",
+			st.Release, p.s.ReplicaCount()), nil)
 	case plan.ActionAbort:
 		return p.rollback(PhaseAborted, "aborted by the owner", nil)
 	}

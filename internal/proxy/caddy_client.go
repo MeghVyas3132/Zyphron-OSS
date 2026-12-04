@@ -119,3 +119,32 @@ func (a Applier) Apply(ctx context.Context, routes []plan.Route) error {
 	}
 	return ApplyWithRetry(ctx, a.Client, cfg, 3)
 }
+
+// Prober sends readiness probes through Caddy's probe server (Options.ProbeListen).
+type Prober struct {
+	// Addr is the probe server as the agent reaches it: http://127.0.0.1:2020 or
+	// unix:///run/zyphron/caddy/probe.sock.
+	Addr string
+}
+
+// Probe GETs path on upstream (host:port) and returns the status code; Caddy
+// answers 502 when the upstream cannot be reached.
+func (p Prober) Probe(ctx context.Context, upstream, path string) (int, error) {
+	c := Client{Admin: p.Addr}
+	base := c.base()
+	if base == "http://caddy-admin" {
+		base = "http://caddy-probe"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set(ProbeHeader, upstream)
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("probe %s: %w", upstream, err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+	return resp.StatusCode, nil
+}

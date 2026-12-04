@@ -20,10 +20,12 @@ import (
 const (
 	defaultCaddyAdmin       = "unix:///run/zyphron/caddy/admin.sock"
 	defaultCaddyAdminListen = "unix//run/zyphron/caddy/admin.sock"
+	defaultCaddyProbe       = "unix:///run/zyphron/caddy/probe.sock"
+	defaultCaddyProbeListen = "unix//run/zyphron/caddy/probe.sock"
 )
 
 func newAgentCmd() *cobra.Command {
-	var server, tokenFile, state, systemPath, caddyAdmin, caddyListen, accessLog string
+	var server, tokenFile, state, systemPath, caddyAdmin, caddyListen, caddyProbe, caddyProbeListen, accessLog string
 	var interval time.Duration
 	var httpPort, httpsPort int
 	var autoHTTPS bool
@@ -53,9 +55,12 @@ func newAgentCmd() *cobra.Command {
 					Client:       proxy.Client{Admin: caddyAdmin},
 					UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
 					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
-						AutoHTTPS: autoHTTPS, AccessLog: true, AccessLogFile: accessLog},
+						AutoHTTPS: autoHTTPS, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
 				}
 				cfg.AccessLog = accessLog
+				if caddyProbe != "" && caddyProbeListen != "" {
+					cfg.Probe = proxy.Prober{Addr: caddyProbe}
+				}
 			}
 			log.Info("zyphron agent starting", "server", server, "state", state, "system_components", len(system.Containers))
 			return agent.Run(ctx, cfg)
@@ -69,6 +74,8 @@ func newAgentCmd() *cobra.Command {
 	f.DurationVar(&interval, "interval", 15*time.Second, "reconcile interval")
 	f.StringVar(&caddyAdmin, "caddy-admin", defaultCaddyAdmin, `Caddy admin endpoint as the agent reaches it ("" = don't manage Caddy)`)
 	f.StringVar(&caddyListen, "caddy-admin-listen", defaultCaddyAdminListen, "Caddy admin listen address as Caddy sees it")
+	f.StringVar(&caddyProbe, "caddy-probe", defaultCaddyProbe, `Caddy's readiness-probe endpoint as the agent reaches it ("" = container health only)`)
+	f.StringVar(&caddyProbeListen, "caddy-probe-listen", defaultCaddyProbeListen, "Caddy's readiness-probe listen address as Caddy sees it (never a public address)")
 	f.IntVar(&httpPort, "caddy-http-port", 80, "port Caddy serves HTTP on")
 	f.IntVar(&httpsPort, "caddy-https-port", 443, "port Caddy serves HTTPS on")
 	f.StringVar(&accessLog, "caddy-access-log", "/var/log/zyphron/caddy/access.log",

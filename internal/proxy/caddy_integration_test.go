@@ -196,3 +196,55 @@ func TestCaddyAccessLogHasUpstream(t *testing.T) {
 		t.Fatalf("no sample from the access log; file:\n%s", b)
 	}
 }
+
+// The agent's readiness probe reaches version containers through Caddy, which is
+// on the service network (the host may not be: Docker Desktop).
+func TestCaddyProbe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	rt, err := runtime.NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := time.Now().Format("150405")
+	netName := "zyphron-probe-it-" + suffix
+	if err := rt.EnsureNetwork(ctx, netName); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
+	app := "zy-it-probe-app-" + suffix
+	run(t, ctx, rt, plan.Container{Service: "app", Name: app, Image: "traefik/whoami:v1.10", Networks: []string{netName}})
+	adminPort, probePort := freePort(t), freePort(t)
+	boot := `{"admin":{"listen":"0.0.0.0:2019","origins":["127.0.0.1:` + fmt.Sprint(adminPort) + `"]}}`
+	run(t, ctx, rt, plan.Container{Service: "caddy", Name: "zy-it-probe-caddy-" + suffix, Image: "caddy:2.11-alpine",
+		Networks: []string{netName},
+		Command:  []string{"sh", "-c", "echo '" + boot + "' > /tmp/boot.json && caddy run --config /tmp/boot.json"},
+		Ports: []plan.Port{
+			{HostIP: "127.0.0.1", Host: adminPort, Container: 2019},
+			{HostIP: "127.0.0.1", Host: probePort, Container: 2020},
+		}})
+	c := Client{Admin: fmt.Sprintf("http://127.0.0.1:%d", adminPort)}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := c.Current(ctx); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("caddy admin never came up: %v", err)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	a := Applier{Client: c, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
+		Options: Options{AdminListen: "0.0.0.0:2019", AdminOrigins: []string{fmt.Sprintf("127.0.0.1:%d", adminPort)},
+			HTTPPort: 80, ProbeListen: "0.0.0.0:2020"}}
+	if err := a.Apply(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	pr := Prober{Addr: fmt.Sprintf("http://127.0.0.1:%d", probePort)}
+	code, err := pr.Probe(ctx, app+":80", "/health")
+	if err != nil || code != 200 {
+		t.Fatalf("probe of a serving app = %d, %v", code, err)
+	}
+	if code, err := pr.Probe(ctx, "zy-it-nothing-"+suffix+":80", "/"); err != nil || code != 502 {
+		t.Fatalf("probe of a missing app = %d, %v (want 502)", code, err)
+	}
+}

@@ -188,11 +188,13 @@ func (d *DB) SetAction(ctx context.Context, project, service, action string) (in
 	return rev, err
 }
 
-// finishRelease moves a release in progress to its outcome; events about
-// releases that already finished or were superseded change nothing.
+// finishRelease moves a release in progress to its outcome. Events about
+// releases that already finished change nothing, except a promotion of a
+// superseded release: the agent promoted it before it heard of the newer one, so
+// it is what serves (and the newer release goes over it).
 func finishRelease(ctx context.Context, tx pgx.Tx, id, status string, summary []byte) error {
 	_, err := tx.Exec(ctx, `update releases set status = $2, finished_at = now(), summary = $3
-		where id = $1 and status = 'releasing'`, id, status, summary)
+		where id = $1 and (status = 'releasing' or (status = 'superseded' and $2 = 'promoted'))`, id, status, summary)
 	return err
 }
 

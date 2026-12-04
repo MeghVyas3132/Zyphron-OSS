@@ -32,8 +32,11 @@ func newServicesCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "services", Short: "Manage services"}
 	set := &cobra.Command{
 		Use:   "set <project>/<service>",
-		Short: "Create or change a service's configuration (takes effect with the next deploy)",
-		Args:  cobra.ExactArgs(1),
+		Short: "Create a service or change the settings given (others are kept)",
+		Long: `Create a service or change the settings given; settings not given keep their value.
+Port and replicas apply to the running version at once (a change must fit in the
+server's memory); the other settings apply with the next deploy.`,
+		Args: cobra.ExactArgs(1),
 	}
 	c := ownerFlags(set)
 	var (
@@ -57,10 +60,19 @@ func newServicesCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		body := map[string]any{"port": port, "replicas": replicas, "strategy": strategy, "memory_mb": memory,
-			"cpus": cpus, "health_path": health}
-		if len(hosts) > 0 {
-			body["hosts"] = hosts
+		// Only the flags given: the server keeps every other setting.
+		body := map[string]any{}
+		for _, f := range []struct {
+			flag, key string
+			value     any
+		}{
+			{"port", "port", port}, {"replicas", "replicas", replicas}, {"strategy", "strategy", strategy},
+			{"memory", "memory_mb", memory}, {"cpus", "cpus", cpus}, {"health-path", "health_path", health},
+			{"host", "hosts", hosts},
+		} {
+			if cmd.Flags().Changed(f.flag) {
+				body[f.key] = f.value
+			}
 		}
 		if len(env) > 0 {
 			m := map[string]string{}
@@ -73,7 +85,7 @@ func newServicesCmd() *cobra.Command {
 			}
 			body["env"] = m
 		}
-		if cmdl != "" {
+		if cmd.Flags().Changed("release-command") {
 			body["release_command"] = strings.Fields(cmdl)
 		}
 		var out struct{ Revision int64 }

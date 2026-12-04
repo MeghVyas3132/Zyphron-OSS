@@ -147,3 +147,14 @@ func TestServiceAndProjectCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestServicesSetSendsOnlyGivenFlags(t *testing.T) {
+	var rc recorder
+	srv := rc.server(t, http.StatusOK, `{"revision":3}`)
+	if _, err := run(t, "services", "set", "demo/web", "--replicas", "2", "--server", srv.URL, "--token", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if want := `PUT /v1/projects/demo/services/web Bearer t {"replicas":2}`; len(rc.reqs) != 1 || rc.reqs[0] != want {
+		t.Fatalf("requests = %q (a flag not given would reset that setting)", rc.reqs)
+	}
+}

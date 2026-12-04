@@ -86,14 +86,23 @@ func TestProjectsCRUDAndEventsIdempotent(t *testing.T) {
 	if st, _ := d.ReleaseStatus(ctx, r2); st != StatusSuperseded {
 		t.Fatalf("r2 status = %q", st)
 	}
-	// A late event about the superseded release changes nothing.
-	_, _ = d.RecordEvents(ctx, []release.Event{{ID: "demo-web-" + r2 + "-5", Service: "demo-web", Release: r2, Kind: release.KindPromoted, Message: "late", At: time.Now()}})
+	// A late rollback of the superseded release changes nothing...
+	_, _ = d.RecordEvents(ctx, []release.Event{{ID: "demo-web-" + r2 + "-4", Service: "demo-web", Release: r2, Kind: release.KindRolledBack, Message: "late", At: time.Now()}})
 	if st, _ := d.ReleaseStatus(ctx, r2); st != StatusSuperseded {
-		t.Fatalf("late event revived r2: %q", st)
+		t.Fatalf("late rollback revived r2: %q", st)
+	}
+	// ...but a late promotion is what the agent serves now: r2 becomes stable, and
+	// r3 (still releasing) goes over it, as the agent does.
+	_, _ = d.RecordEvents(ctx, []release.Event{{ID: "demo-web-" + r2 + "-5", Service: "demo-web", Release: r2, Kind: release.KindPromoted, Message: "late", At: time.Now()}})
+	if st, _ := d.ReleaseStatus(ctx, r2); st != StatusPromoted {
+		t.Fatalf("late promotion of r2 not recorded: %q", st)
+	}
+	if got := service(t, d, "demo", "web"); got.Stable == nil || got.Stable.ID != r2 || got.Candidate == nil || got.Candidate.ID != r3 {
+		t.Fatalf("after late promotion: stable %+v candidate %+v", got.Stable, got.Candidate)
 	}
 	_, _ = d.RecordEvents(ctx, []release.Event{{ID: "demo-web-" + r3 + "-4", Service: "demo-web", Release: r3, Kind: release.KindRolledBack,
 		Message: "5xx 4.0% > 1.0%", Numbers: map[string]float64{"candidate_error_rate": 0.04}, At: time.Now()}})
-	if got := service(t, d, "demo", "web"); got.Stable.ID != r1 || got.Candidate != nil {
+	if got := service(t, d, "demo", "web"); got.Stable.ID != r2 || got.Candidate != nil {
 		t.Fatalf("after rollback: stable %+v candidate %+v", got.Stable, got.Candidate)
 	}
 	if st, _ := d.ReleaseStatus(ctx, r3); st != StatusRolledBack {

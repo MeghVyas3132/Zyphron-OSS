@@ -31,6 +31,9 @@ type Service struct {
 	Name     string `json:"name"`
 	Port     int    `json:"port,omitempty"`     // container port Caddy routes to; 0 for workers
 	Replicas int    `json:"replicas,omitempty"` // 0 means 1
+	// HealthPath is probed before a version gets traffic (any non-5xx answer
+	// passes); "" means "/".
+	HealthPath string `json:"health_path,omitempty"`
 	// Strategy is blue-green, canary, rolling or recreate; "" picks blue-green for
 	// one replica and rolling for more.
 	Strategy  string         `json:"strategy,omitempty"`

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -184,32 +185,63 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, body)
 }
 
-type serviceBody struct {
-	Port           int                 `json:"port"`
-	Replicas       int                 `json:"replicas"`
-	Strategy       string              `json:"strategy"`
-	Policy         *plan.ReleasePolicy `json:"policy"`
-	Env            map[string]string   `json:"env"`
-	MemoryMB       int                 `json:"memory_mb"`
-	CPUs           float64             `json:"cpus"`
-	HealthPath     string              `json:"health_path"`
-	Hosts          []string            `json:"hosts"`
-	ReleaseCommand []string            `json:"release_command"`
-}
-
+// putService creates a service or changes the fields the body names; fields
+// left out keep their value. Port and replicas apply to running versions at
+// once (so a change must fit in memory); the rest applies with the next deploy.
 func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	project, name := r.PathValue("p"), r.PathValue("s")
-	var b serviceBody
-	if !decode(w, r, &b) {
+	var raw map[string]json.RawMessage
+	if !decode(w, r, &raw) {
 		return
 	}
-	cfg := compile.Service{Name: name, Port: b.Port, Replicas: max(b.Replicas, 1), Strategy: b.Strategy, Policy: b.Policy,
-		Env: b.Env, MemoryMB: b.MemoryMB, CPUs: b.CPUs, HealthPath: b.HealthPath, Hosts: b.Hosts, ReleaseCommand: b.ReleaseCommand}
 	s.pub.mu.Lock()
 	defer s.pub.mu.Unlock()
+	snap, err := s.model.Snapshot(r.Context())
+	if err != nil {
+		s.fail(w, "snapshot", err)
+		return
+	}
+	cfg := compile.Service{Name: name, Replicas: 1}
+	cur, exists := findService(snap, project, name)
+	if exists {
+		cfg = *cur
+		cfg.Stable, cfg.Candidate, cfg.Action, cfg.ActionRevision = nil, nil, "", 0
+	}
+	fields := map[string]any{"port": &cfg.Port, "replicas": &cfg.Replicas, "strategy": &cfg.Strategy, "policy": &cfg.Policy,
+		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath, "hosts": &cfg.Hosts,
+		"release_command": &cfg.ReleaseCommand}
+	for k, v := range raw {
+		dst, ok := fields[k]
+		if !ok {
+			writeError(w, http.StatusBadRequest, "unknown field "+strconv.Quote(k))
+			return
+		}
+		if err := json.Unmarshal(v, dst); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("%s: %v", k, err))
+			return
+		}
+	}
+	cfg.Replicas = max(cfg.Replicas, 1)
+	if exists && s.allocMB > 0 && (cur.Stable != nil || cur.Candidate != nil) &&
+		(cfg.Replicas != cur.Replicas || cfg.MemoryMB != cur.MemoryMB) {
+		next := cfg
+		next.Stable, next.Candidate = cur.Stable, cur.Candidate
+		trial := snap
+		trial.Projects = slices.Clone(snap.Projects)
+		for i := range trial.Projects {
+			trial.Projects[i].Services = slices.Clone(trial.Projects[i].Services)
+		}
+		if t, ok := findService(trial, project, name); ok {
+			*t = next
+		}
+		if err := compile.Fits(trial, s.allocMB, s.pub.base); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
 	// The new configuration must compile into a valid plan, with a release in
 	// progress so the release policy is checked too.
-	err := s.pub.check(r.Context(), func(snap *compile.Snapshot) {
+	err = s.pub.check(r.Context(), func(snap *compile.Snapshot) {
 		next := cfg
 		if cur, ok := findService(*snap, project, name); ok {
 			next.Stable, next.Candidate = cur.Stable, cur.Candidate

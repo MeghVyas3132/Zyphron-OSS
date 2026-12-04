@@ -37,6 +37,9 @@ func TestCompileFirstDeploy(t *testing.T) {
 	if c.Image != "web:r1" || c.Env["A"] != "1" || c.MemoryMB != 512 || !slices.Equal(c.Networks, []string{"zyphron"}) {
 		t.Fatalf("container template = %+v", c)
 	}
+	if s.HealthPath != "/healthz" {
+		t.Fatalf("readiness probes the wrong path: %q", s.HealthPath)
+	}
 	if s.Release == nil || s.Release.StepHold != plan.DefaultReleasePolicy().StepHold {
 		t.Fatalf("default policy not applied: %+v", s.Release)
 	}
@@ -136,5 +139,20 @@ func TestCompileDeployStrategyOverride(t *testing.T) {
 	p := Compile(Snapshot{Projects: []Project{{Name: "demo", Services: []Service{s}}}}, base)
 	if p.Services[0].Strategy != plan.StrategyBlueGreen {
 		t.Fatalf("strategy = %q, want the deploy's blue-green", p.Services[0].Strategy)
+	}
+}
+
+func TestFitsCountsRunningVersions(t *testing.T) {
+	base := Base{DefaultMemoryMB: 100}
+	snap := Snapshot{Projects: []Project{{Name: "demo", Services: []Service{
+		{Name: "web", Replicas: 3, MemoryMB: 200, Stable: &Release{ID: "r1"}},
+		{Name: "api", Stable: &Release{ID: "a1"}, Candidate: &Release{ID: "a2"}}, // 2 x 100
+		{Name: "idle", Replicas: 5}, // nothing runs
+	}}}}
+	if err := Fits(snap, 800, base); err != nil {
+		t.Fatalf("800 MB fits 600+200: %v", err)
+	}
+	if err := Fits(snap, 799, base); err == nil || !strings.Contains(err.Error(), "799") {
+		t.Fatalf("799 MB: %v", err)
 	}
 }

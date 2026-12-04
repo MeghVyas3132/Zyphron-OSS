@@ -177,3 +177,31 @@ func TestManualActionsBumpRevision(t *testing.T) {
 	}
 	e.call("POST", "/v1/projects/demo/services/web/rollback", `{"release":"rnope"}`, http.StatusNotFound)
 }
+
+func TestServiceChangeKeepsUnsetFieldsAndIsAdmitted(t *testing.T) {
+	e := newEnv(t, 600)
+	e.setup() // port 8080, 256 MB, /healthz
+	e.call("PUT", "/v1/projects/demo/services/web", `{"env":{"A":"1"},"release_command":["migrate"]}`, http.StatusOK)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"replicas":2}`, http.StatusOK)
+	web := func() compile.Service {
+		snap, err := e.d.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.Projects[0].Services[0]
+	}
+	if s := web(); s.Port != 8080 || s.MemoryMB != 256 || s.HealthPath != "/healthz" || s.Env["A"] != "1" ||
+		len(s.ReleaseCommand) != 1 || s.Replicas != 2 {
+		t.Fatalf("a partial change reset other fields: %+v", s)
+	}
+	out := e.call("POST", "/v1/projects/demo/services/web/deploy", `{"image":"web:1"}`, http.StatusCreated)
+	e.promote(out["release"].(string))
+	// Replicas apply to the running version now, so they pass admission: 3 x 256 > 600.
+	refusal := e.call("PUT", "/v1/projects/demo/services/web", `{"replicas":3}`, http.StatusUnprocessableEntity)
+	if msg, _ := refusal["error"].(string); !strings.Contains(msg, "600") {
+		t.Fatalf("refusal: %v", refusal)
+	}
+	if s := web(); s.Replicas != 2 {
+		t.Fatalf("refused change applied: replicas %d", s.Replicas)
+	}
+}

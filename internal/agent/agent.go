@@ -43,6 +43,7 @@ type Config struct {
 	AccessLog   string              // Caddy access log file to tail for release analysis
 	Metrics     release.StatsSource // overrides the access-log window (tests)
 	Jobs        release.JobRunner   // runs release commands
+	Probe       release.Prober      // HTTP readiness probes (through Caddy)
 	ReleaseDir  string              // release state (default: <state dir>/releases)
 	EventsDir   string              // undelivered events (default: <state dir>/events)
 	ReleaseTick time.Duration       // how often releases advance (default Interval/5, at least 1s)
@@ -118,10 +119,20 @@ func Run(ctx context.Context, cfg Config) error {
 			go tailInto(ctx, cfg.AccessLog, w, log)
 		}
 	}
-	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Now: time.Now, StateDir: cfg.ReleaseDir}
+	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Probe: cfg.Probe, Now: time.Now, StateDir: cfg.ReleaseDir}
 	queue := &EventQueue{Dir: cfg.EventsDir}
 	go deliverLoop(ctx, cfg, client, queue)
 	weights := map[string]map[string]int{} // service id -> release id -> weight, from the last release tick
+	if have {
+		// Route as before the restart until the first release tick.
+		for _, s := range current.Services {
+			if w, err := machine.Weights(s.ID()); err != nil {
+				log.Error("release state", "service", s.ID(), "err", err)
+			} else if len(w) > 0 {
+				weights[s.ID()] = w
+			}
+		}
+	}
 
 	var routesApplied [32]byte
 	proxyOK := false

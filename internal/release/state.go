@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
 // Phases of a release.
@@ -57,6 +60,19 @@ type State struct {
 	Pending     string         `json:"pending_rollback,omitempty"` // breach seen while stable was down
 	Seq         int            `json:"seq"`
 	ActionRev   int64          `json:"action_revision,omitempty"`
+	// Policy and Strategy are pinned when a release begins: a service change
+	// while it runs applies to the next release.
+	Policy *plan.ReleasePolicy `json:"policy,omitempty"`
+	// PromoteWanted: the owner asked to promote; done once every candidate
+	// replica is ready.
+	PromoteWanted bool `json:"promote_wanted,omitempty"`
+	// Spec is the candidate's version and StableSpec the version it releases
+	// over, pinned when the release begins: after the agent promotes, Spec is what
+	// serves even if the server never heard (a later plan may still name the old
+	// stable).
+	Spec       *plan.Version `json:"spec,omitempty"`
+	StableSpec *plan.Version `json:"stable_spec,omitempty"`
+	Strategy   string        `json:"strategy,omitempty"`
 }
 
 func statePath(dir, service string) string { return filepath.Join(dir, service+".json") }
@@ -111,4 +127,20 @@ func saveState(dir string, st *State) error {
 	}
 	defer func() { _ = d.Close() }()
 	return d.Sync()
+}
+
+// Weights returns the route weights service id had when its state was last
+// saved (nothing if it has none), so a restarted agent routes as before its
+// first release tick.
+func (m *Machine) Weights(id string) (map[string]int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if st, ok := m.states[id]; ok {
+		return maps.Clone(st.Weights), nil
+	}
+	st, err := loadState(m.StateDir, id)
+	if err != nil {
+		return nil, err
+	}
+	return maps.Clone(st.Weights), nil
 }

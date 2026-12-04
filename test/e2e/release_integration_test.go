@@ -170,13 +170,14 @@ func TestE2EReleases(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
 	logDir := t.TempDir()
-	adminPort, httpPort := testutil.FreePort(t), testutil.FreePort(t)
+	adminPort, httpPort, probePort := testutil.FreePort(t), testutil.FreePort(t), testutil.FreePort(t)
 	origin := fmt.Sprintf("127.0.0.1:%d", adminPort)
 	boot := `{"admin":{"listen":"0.0.0.0:2019","origins":["` + origin + `"]}}`
 	caddy := plan.Container{Service: "caddy", Name: "zy-e2e-rel-caddy-" + suffix, Image: "caddy:2.11-alpine", Networks: []string{netName},
 		Command: []string{"sh", "-c", "echo '" + boot + "' > /tmp/b.json && caddy run --config /tmp/b.json"},
 		Volumes: []plan.Mount{{Source: logDir, Target: "/logs"}},
-		Ports:   []plan.Port{{HostIP: "127.0.0.1", Host: adminPort, Container: 2019}, {HostIP: "127.0.0.1", Host: httpPort, Container: 80}}}
+		Ports: []plan.Port{{HostIP: "127.0.0.1", Host: adminPort, Container: 2019}, {HostIP: "127.0.0.1", Host: httpPort, Container: 80},
+			{HostIP: "127.0.0.1", Host: probePort, Container: 2020}}}
 	if err := rt.Pull(ctx, caddy.Image); err != nil {
 		t.Fatal(err)
 	}
@@ -200,11 +201,11 @@ func TestE2EReleases(t *testing.T) {
 		_ = agent.Run(agentCtx, agent.Config{
 			ServerURL: srv.URL, Token: agentTok, StatePath: filepath.Join(t.TempDir(), "plan.json"),
 			Interval: 2 * time.Second, LongPoll: 5 * time.Second, RetryMin: 200 * time.Millisecond, RetryMax: time.Second,
-			Runtime: rt, Jobs: rt, AccessLog: filepath.Join(logDir, "access.log"), ReleaseTick: 500 * time.Millisecond,
+			Runtime: rt, Jobs: rt, Probe: proxy.Prober{Addr: fmt.Sprintf("http://127.0.0.1:%d", probePort)}, AccessLog: filepath.Join(logDir, "access.log"), ReleaseTick: 500 * time.Millisecond,
 			Reconcile: agent.Options{HealthTimeout: 30 * time.Second, PollEvery: 200 * time.Millisecond, StopTimeout: 5 * time.Second},
 			Proxy: proxy.Applier{Client: admin, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
 				Options: proxy.Options{AdminListen: "0.0.0.0:2019", AdminOrigins: []string{origin}, HTTPPort: 80,
-					AccessLog: true, AccessLogFile: "/logs/access.log"}},
+					AccessLog: true, AccessLogFile: "/logs/access.log", ProbeListen: "0.0.0.0:2020"}},
 		})
 	}()
 

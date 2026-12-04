@@ -21,7 +21,15 @@ type Options struct {
 	// AccessLogFile writes the access log to this file (rolled at 20 MB, 3 kept)
 	// for the agent's tailer; empty means Caddy's default output (stderr).
 	AccessLogFile string
+	// ProbeListen adds a server (e.g. "unix//run/zyphron/caddy/probe.sock") that
+	// forwards a request to the upstream named in its X-Zyphron-Upstream header:
+	// the agent's readiness probe, which reaches version containers through
+	// Caddy's network. Never on a public address.
+	ProbeListen string
 }
+
+// ProbeHeader names the upstream (host:port) a probe request goes to.
+const ProbeHeader = "X-Zyphron-Upstream"
 
 const accessLogger = "zyphron_access"
 
@@ -85,6 +93,17 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 			"http_port": orDefault(o.HTTPPort, 80), "https_port": orDefault(o.HTTPSPort, 443),
 			"servers": map[string]any{"zyphron": server},
 		}},
+	}
+	if o.ProbeListen != "" {
+		cfg["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["zyphron_probe"] = map[string]any{
+			"listen":          []string{o.ProbeListen},
+			"automatic_https": map[string]any{"disable": true},
+			"routes": []any{map[string]any{"handle": []any{map[string]any{
+				"handler":   "reverse_proxy",
+				"upstreams": []any{map[string]any{"dial": "{http.request.header." + ProbeHeader + "}"}},
+				"transport": map[string]any{"protocol": "http", "dial_timeout": "2s", "response_header_timeout": "4s"},
+			}}}},
+		}
 	}
 	if o.AccessLog {
 		server["logs"] = map[string]any{"default_logger_name": accessLogger}
