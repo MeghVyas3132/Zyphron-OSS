@@ -85,7 +85,18 @@ func TestAgentAppliesPlanFromServer(t *testing.T) {
 	rt, px := runtime.NewFake(), &recordingProxy{}
 	srv, statuses := planServer(t, http.StatusOK, validPlan(4))
 	c := cfg(t, srv.URL, rt, px)
-	runFor(t, c, 300*time.Millisecond)
+	// Run until the agent has applied the plan and reported, not for a fixed
+	// time: a slow CI machine under -race needs longer than a laptop.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = Run(ctx, c); close(done) }()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if px.calls() > 0 && statuses.Load() > 0 {
+			break
+		}
+	}
+	cancel()
+	<-done
 	if imageOf(t, rt, "web") != "traefik/whoami:v1.10" {
 		t.Fatalf("plan not applied: %+v", managed(t, rt))
 	}
