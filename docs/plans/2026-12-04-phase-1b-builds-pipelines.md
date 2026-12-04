@@ -72,8 +72,8 @@
   The format is version byte, nonce, then AES-256-GCM ciphertext, with the key id as additional data.
 - `DB.PutSecret(ctx, name string, sealed []byte)`, `DB.Secret(ctx, name)`.
 
-- [ ] Failing tests: `TestSealOpenRoundTrip`, `TestOpenRejectsTamperedOrWrongKey`, `TestLoadRefusesWorldReadableKey`, `TestInitWritesMasterKeyOnce`.
-- [ ] Implement; commit `feat(secret): encrypted secrets at rest`.
+- [x] Failing tests: `TestSealOpenRoundTrip`, `TestOpenRejectsTamperedOrWrongKey`, `TestLoadRefusesWorldReadableKey`, `TestInitWritesMasterKeyOnce`.
+- [x] Implement; commit `feat(secret): encrypted secrets at rest`.
 
 ### Task 2: zot registry and retention
 
@@ -86,8 +86,8 @@
 - `Retain(ctx, c, keep map[string][]string)`: deletes every other tag. `keep` holds the tags of the 5 newest promoted releases plus running and candidate ones.
 - zot's config enables `storage.gc` and `delete`, and listens on `127.0.0.1:5000`.
 
-- [ ] Failing tests: `TestRetainKeepsNewestFiveAndRunning`, `TestRetainNeverDeletesPreviousStable`, and integration `TestZotPushDeleteGC` (real zot; push with `crane`-style HTTP from the test).
-- [ ] Implement; the release outcome hook runs retention after each promotion. Commit `feat(registry): zot and image retention`.
+- [x] Failing tests: `TestRetainKeepsNewestFiveAndRunning`, `TestRetainNeverDeletesPreviousStable`, and integration `TestZotPushDeleteGC` (real zot; push with `crane`-style HTTP from the test).
+- [x] Implement; the release outcome hook runs retention after each promotion. Commit `feat(registry): zot and image retention`.
 
 ### Task 3: Source checkout
 
