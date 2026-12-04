@@ -217,8 +217,8 @@
 - One preview comment per PR, edited in place: `Preview: https://pr-<n>-<project>.<domain>`.
 - Failures to report are retried and recorded in the feed. They never fail the run.
 
-- [ ] Failing tests: `TestCheckRunLifecycle`, `TestDeploymentStatusFollowsRollback`, `TestPreviewCommentEditedNotDuplicated`, `TestStatusFailureDoesNotFailRun`.
-- [ ] Implement; commit `feat(github): check runs, deployments and preview links`.
+- [x] Failing tests: `TestCheckRunLifecycle`, `TestDeploymentStatusFollowsRollback`, `TestPreviewCommentEditedNotDuplicated`, `TestStatusFailureDoesNotFailRun`.
+- [x] Implement; commit `feat(github): check runs, deployments and preview links`.
 
 ### Task 10: Preview environments
 

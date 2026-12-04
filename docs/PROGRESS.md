@@ -6,7 +6,7 @@ Updated at the end of every work session.
 ## Now
 - Phase 1b plan: [plans/2026-12-04-phase-1b-builds-pipelines.md](plans/2026-12-04-phase-1b-builds-pipelines.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1b Task 9 (GitHub status: Check Runs, Deployments, PR comment)
+- Current task: Phase 1b Task 10 (preview environments)
 
 ## Done
 - 2026-12-04: product locked, design, docs, Apache-2.0 licence, legacy Next.js dashboard removed, CNCF research ([CNCF.md](CNCF.md)), Phase 0 plan.
@@ -126,6 +126,10 @@ Updated at the end of every work session.
   signed webhooks acted on once, push to the deploy branch deploys, pull
   requests from the same repository build and test (forks are ignored),
   `zyphron github setup`, `zyphron services link`
+- 2026-12-04, Phase 1b Task 9: test and build show as Check Runs on the commit
+  (a failure shows its last 50 lines), each release is a GitHub Deployment whose
+  status follows promotion or rollback, one preview comment per pull request;
+  a report GitHub never gets is retried, then noted in the feed, never failing the run
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
