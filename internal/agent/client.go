@@ -27,7 +27,11 @@ type Client struct {
 
 func (c Client) do(ctx context.Context, method, path string, body any, timeout time.Duration) (*http.Response, error) {
 	var r io.Reader
-	if body != nil {
+	raw, isRaw := body.([]byte)
+	switch {
+	case isRaw:
+		r = bytes.NewReader(raw)
+	case body != nil:
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
@@ -39,7 +43,9 @@ func (c Client) do(ctx context.Context, method, path string, body any, timeout t
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
-	if body != nil {
+	if isRaw {
+		req.Header.Set("Content-Type", "application/octet-stream")
+	} else if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	hc := c.HTTP
@@ -84,6 +90,67 @@ func (c Client) ReportStatus(ctx context.Context, st plan.Status) error {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("report status: %s", resp.Status)
+	}
+	return nil
+}
+
+// ClaimJob long-polls for a job to run. ok is false when none was queued within wait.
+func (c Client) ClaimJob(ctx context.Context, wait time.Duration) (j plan.Job, ok bool, err error) {
+	resp, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/v1/agent/jobs?wait=%d", int(wait.Seconds())), nil, wait+10*time.Second)
+	if err != nil {
+		return j, false, fmt.Errorf("claim job: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusNoContent:
+		return j, false, nil
+	case http.StatusOK:
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&j); err != nil {
+			return j, false, fmt.Errorf("decode job: %w", err)
+		}
+		return j, true, nil
+	default:
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return j, false, fmt.Errorf("claim job: %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+}
+
+// JobLog sends a chunk of a job's output (none is a heartbeat). cancelled
+// means stop the job; a job the server no longer runs returns plan.ErrNoJob.
+func (c Client) JobLog(ctx context.Context, id string, chunk []byte) (cancelled bool, err error) {
+	resp, err := c.do(ctx, http.MethodPost, "/v1/agent/jobs/"+id+"/logs", chunk, 30*time.Second)
+	if err != nil {
+		return false, fmt.Errorf("job log: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		var ack struct {
+			Cancelled bool `json:"cancelled"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&ack); err != nil {
+			return false, fmt.Errorf("job log: %w", err)
+		}
+		return ack.Cancelled, nil
+	case http.StatusNotFound:
+		return false, plan.ErrNoJob
+	default:
+		return false, fmt.Errorf("job log: %s", resp.Status)
+	}
+}
+
+// JobResult reports how a job ended.
+func (c Client) JobResult(ctx context.Context, id string, res plan.JobResult) error {
+	resp, err := c.do(ctx, http.MethodPost, "/v1/agent/jobs/"+id+"/result", res, 30*time.Second)
+	if err != nil {
+		return fmt.Errorf("job result: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return plan.ErrNoJob
+	case resp.StatusCode/100 != 2:
+		return fmt.Errorf("job result: %s", resp.Status)
 	}
 	return nil
 }

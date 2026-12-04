@@ -23,6 +23,33 @@ type Job struct {
 	Binds   []string // "host:container[:ro]"
 	User    string   // "uid:gid"; empty means the image default
 	Network string
+	Workdir string
+	// Limits; zero means none. CPUShares is the cgroup CPU weight relative to
+	// containers' default 1024: lower yields to live apps under contention.
+	MemoryMB  int
+	CPUs      float64
+	CPUShares int64
+	Labels    map[string]string // added to the job label
+	// SecurityOpt are Docker security options, e.g. no-new-privileges:true.
+	SecurityOpt []string
+}
+
+func (j Job) hostConfig() *container.HostConfig {
+	hc := &container.HostConfig{Binds: j.Binds, Resources: container.Resources{
+		Memory: int64(j.MemoryMB) * 1024 * 1024, NanoCPUs: int64(j.CPUs * 1e9), CPUShares: j.CPUShares,
+	}, SecurityOpt: j.SecurityOpt}
+	if j.Network != "" {
+		hc.NetworkMode = container.NetworkMode(j.Network)
+	}
+	return hc
+}
+
+func (j Job) labels() map[string]string {
+	l := map[string]string{LabelJob: "true"}
+	for k, v := range j.Labels {
+		l[k] = v
+	}
+	return l
 }
 
 // Execer runs commands inside existing containers and one-off job containers.
@@ -37,13 +64,9 @@ type Execer interface {
 // StartJob creates and starts a named, detached job container (for example a
 // throwaway database) and returns its id. The caller removes it.
 func (d *Docker) StartJob(ctx context.Context, name string, j Job) (string, error) {
-	cfg := &container.Config{Image: j.Image, Cmd: j.Cmd, Env: envList(j.Env), User: j.User,
-		Labels: map[string]string{LabelJob: "true"}}
-	hc := &container.HostConfig{Binds: j.Binds}
-	if j.Network != "" {
-		hc.NetworkMode = container.NetworkMode(j.Network)
-	}
-	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: hc})
+	cfg := &container.Config{Image: j.Image, Cmd: j.Cmd, Env: envList(j.Env), User: j.User, WorkingDir: j.Workdir,
+		Labels: j.labels()}
+	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: j.hostConfig()})
 	if err != nil {
 		return "", fmt.Errorf("create job %s: %w", name, err)
 	}
@@ -87,25 +110,36 @@ func (d *Docker) Exec(ctx context.Context, containerName string, cmd []string, s
 }
 
 // RunJob runs j to completion, streaming stdin in and output out, and removes
-// the container afterwards.
+// the container afterwards. When ctx ends the container is killed at once.
 func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	cfg := &container.Config{
-		Image: j.Image, Cmd: j.Cmd, Env: envList(j.Env), User: j.User,
-		Labels:       map[string]string{LabelJob: "true"},
+		Image: j.Image, Cmd: j.Cmd, Env: envList(j.Env), User: j.User, WorkingDir: j.Workdir,
+		Labels:       j.labels(),
 		AttachStdout: true, AttachStderr: true,
 	}
 	if stdin != nil {
 		cfg.OpenStdin, cfg.StdinOnce, cfg.AttachStdin = true, true, true
 	}
-	hc := &container.HostConfig{Binds: j.Binds}
-	if j.Network != "" {
-		hc.NetworkMode = container.NetworkMode(j.Network)
-	}
-	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: hc})
+	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: j.hostConfig()})
 	if err != nil {
 		return -1, fmt.Errorf("create job %s: %w", j.Image, err)
 	}
-	defer func() { _ = d.Remove(context.Background(), created.ID) }()
+	// Reading the output blocks until the container exits: removing it is what
+	// stops a cancelled or timed-out job. The container is gone when RunJob returns.
+	done, killed := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(killed)
+		select {
+		case <-ctx.Done():
+			_ = d.Remove(context.WithoutCancel(ctx), created.ID)
+		case <-done:
+		}
+	}()
+	defer func() {
+		close(done)
+		<-killed
+		_ = d.Remove(context.Background(), created.ID)
+	}()
 
 	att, err := d.cli.ContainerAttach(ctx, created.ID, client.ContainerAttachOptions{
 		Stream: true, Stdin: stdin != nil, Stdout: true, Stderr: true,
@@ -119,7 +153,13 @@ func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, std
 		return -1, err
 	}
 	if err := pump(att.HijackedResponse, stdin, stdout, stderr); err != nil {
+		if ctx.Err() != nil {
+			return -1, ctx.Err()
+		}
 		return -1, err
+	}
+	if ctx.Err() != nil {
+		return -1, ctx.Err()
 	}
 	select {
 	case res := <-wait.Result:

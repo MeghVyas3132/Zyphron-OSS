@@ -42,11 +42,16 @@ type Config struct {
 	// Releases of plan services.
 	AccessLog   string              // Caddy access log file to tail for release analysis
 	Metrics     release.StatsSource // overrides the access-log window (tests)
-	Jobs        release.JobRunner   // runs release commands
+	Jobs        release.JobRunner   // runs release commands and server jobs (nil: no server jobs)
 	Probe       release.Prober      // HTTP readiness probes (through Caddy)
 	ReleaseDir  string              // release state (default: <state dir>/releases)
 	EventsDir   string              // undelivered events (default: <state dir>/events)
 	ReleaseTick time.Duration       // how often releases advance (default Interval/5, at least 1s)
+
+	// Server jobs (pipeline tests).
+	JobDir        string        // scratch copies of checkouts (default: <state dir>/jobs)
+	JobSourceRoot string        // checkouts a job may copy must be under it ("" refuses them)
+	JobHeartbeat  time.Duration // how often job output is sent (default 2s)
 }
 
 func (c *Config) defaults() {
@@ -73,6 +78,12 @@ func (c *Config) defaults() {
 	}
 	if c.EventsDir == "" {
 		c.EventsDir = filepath.Join(filepath.Dir(c.StatePath), "events")
+	}
+	if c.JobDir == "" {
+		c.JobDir = filepath.Join(filepath.Dir(c.StatePath), "jobs")
+	}
+	if c.JobHeartbeat == 0 {
+		c.JobHeartbeat = 2 * time.Second
 	}
 	if c.ReleaseTick == 0 {
 		c.ReleaseTick = max(c.Interval/5, time.Second)
@@ -122,6 +133,11 @@ func Run(ctx context.Context, cfg Config) error {
 	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Probe: cfg.Probe, Now: time.Now, StateDir: cfg.ReleaseDir}
 	queue := &EventQueue{Dir: cfg.EventsDir}
 	go deliverLoop(ctx, cfg, client, queue)
+	if cfg.Jobs != nil {
+		w := &jobWorker{RT: cfg.Runtime, Jobs: cfg.Jobs, Client: client, Dir: cfg.JobDir, SourceRoot: cfg.JobSourceRoot,
+			LongPoll: cfg.LongPoll, Heartbeat: cfg.JobHeartbeat, RetryMin: cfg.RetryMin, RetryMax: cfg.RetryMax, Log: log}
+		go w.Loop(ctx)
+	}
 	weights := map[string]map[string]int{} // service id -> release id -> weight, from the last release tick
 	if have {
 		// Route as before the restart until the first release tick.

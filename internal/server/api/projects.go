@@ -35,6 +35,7 @@ type Config struct {
 	Base          compile.Base
 	AllocatableMB int // memory the server may hand out to app containers; 0 disables admission
 	Notifier      Notifier
+	Jobs          JobStore // nil: no job API
 	// AfterPromotion runs (in the background, one at a time) after a release is
 	// promoted: image retention.
 	AfterPromotion func(ctx context.Context)

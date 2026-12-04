@@ -137,11 +137,11 @@
   - times out at 30 minutes.
 - `CheckArch(ctx, spec)` reads the base images' manifests and fails with `base image X has no linux/<arch> variant`.
 
-- [ ] Failing tests:
+- [x] Failing tests:
   - integration `TestBuildPushesToZot`, with real buildkitd and zot, and the app from `test/e2e/testdata/flaky` given a Dockerfile;
   - `TestBuildCancelStopsSolve`;
   - `TestCheckArchRefusesMissingVariant`, with an httptest registry.
-- [ ] Implement; commit `feat(build): rootless BuildKit builds pushed to zot`.
+- [x] Implement; commit `feat(build): rootless BuildKit builds pushed to zot`.
 
 ### Task 6: Agent jobs (tests run here)
 
@@ -159,8 +159,8 @@
   - never mounts the Docker socket;
   - removes the container afterwards.
 
-- [ ] Failing tests: `TestAgentRunsJobAndStreamsLogs`, `TestJobTimeoutKillsContainer`, `TestCancelledJobStops`, `TestJobHasNoDockerSocket` (integration: the job runs `test ! -e /var/run/docker.sock`), `TestOnlyOneAgentClaimsAJob`.
-- [ ] Implement; commit `feat: test jobs run by the agent`.
+- [x] Failing tests: `TestAgentRunsJobAndStreamsLogs`, `TestJobTimeoutKillsContainer`, `TestCancelledJobStops`, `TestJobHasNoDockerSocket` (integration: the job runs `test ! -e /var/run/docker.sock`), `TestOnlyOneAgentClaimsAJob`.
+- [x] Implement; commit `feat: test jobs run by the agent`.
 
 ### Task 7: Pipelines
 

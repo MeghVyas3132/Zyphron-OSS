@@ -100,7 +100,7 @@ func newServerCmd() *cobra.Command {
 			} else {
 				log.Info("no mail settings: release events go to the activity feed only")
 			}
-			srv := &http.Server{Addr: listen, Handler: api.NewWith(api.Config{Store: d, Model: d, Log: log,
+			srv := &http.Server{Addr: listen, Handler: api.NewWith(api.Config{Store: d, Model: d, Jobs: d, Log: log,
 				Base:          compile.Base{Domain: domain, Network: network, DefaultMemoryMB: defaultMemMB},
 				AllocatableMB: allocatable(allocMB), Notifier: notifier,
 				AfterPromotion: retention(registryURL, d, log)}), ReadHeaderTimeout: 10 * time.Second}

@@ -25,7 +25,7 @@ const (
 )
 
 func newAgentCmd() *cobra.Command {
-	var server, tokenFile, state, systemPath, caddyAdmin, caddyListen, caddyProbe, caddyProbeListen, accessLog string
+	var server, tokenFile, state, systemPath, caddyAdmin, caddyListen, caddyProbe, caddyProbeListen, accessLog, jobSources string
 	var interval time.Duration
 	var httpPort, httpsPort int
 	var autoHTTPS bool
@@ -49,7 +49,7 @@ func newAgentCmd() *cobra.Command {
 			// The token file may not exist yet (before `zyphron server init`): the agent
 			// then enforces system components only and picks the token up when it appears.
 			cfg := agent.Config{ServerURL: server, TokenFile: tokenFile, StatePath: state,
-				Interval: interval, Runtime: rt, System: system, Logger: log, Jobs: rt}
+				Interval: interval, Runtime: rt, System: system, Logger: log, Jobs: rt, JobSourceRoot: jobSources}
 			if caddyAdmin != "" {
 				cfg.Proxy = proxy.Applier{
 					Client:       proxy.Client{Admin: caddyAdmin},
@@ -80,6 +80,7 @@ func newAgentCmd() *cobra.Command {
 	f.IntVar(&httpsPort, "caddy-https-port", 443, "port Caddy serves HTTPS on")
 	f.StringVar(&accessLog, "caddy-access-log", "/var/log/zyphron/caddy/access.log",
 		"Caddy's access log, at the same path on the host and in the Caddy container (release analysis)")
+	f.StringVar(&jobSources, "job-sources", "/var/lib/zyphron/sources", `checkouts the server may hand to jobs live under this directory ("" = refuse them)`)
 	f.BoolVar(&autoHTTPS, "caddy-https", true, "let Caddy obtain certificates and redirect HTTP to HTTPS")
 	return cmd
 }

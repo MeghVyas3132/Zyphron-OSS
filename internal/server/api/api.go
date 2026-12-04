@@ -55,6 +55,13 @@ func NewWith(cfg Config) http.Handler {
 		mux.Handle("GET /v1/projects/{p}/services/{s}/releases", s.auth("owner", s.listReleases))
 		mux.Handle("GET /v1/events", s.auth("owner", s.listEvents))
 	}
+	if cfg.Jobs != nil {
+		s.jobs = cfg.Jobs
+		mux.Handle("GET /v1/agent/jobs", s.auth("agent", s.claimJob))
+		mux.Handle("POST /v1/agent/jobs/{id}/logs", s.auth("agent", s.jobLogs))
+		mux.Handle("POST /v1/agent/jobs/{id}/result", s.auth("agent", s.jobResult))
+		mux.Handle("POST /v1/jobs/{id}/cancel", s.auth("owner", s.cancelJob))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
@@ -72,6 +79,7 @@ type server struct {
 	allocMB  int
 	notifier Notifier
 	pub      *publisher
+	jobs     JobStore
 	after    func(context.Context) // after a promotion (retention)
 	afterMu  sync.Mutex
 }
