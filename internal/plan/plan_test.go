@@ -99,3 +99,14 @@ func TestSpecHashFormatIsStable(t *testing.T) {
 		t.Fatalf("SpecHash changed: %s (update deliberately, knowing it replaces every container)", got)
 	}
 }
+
+func TestSecurityOptOnlyForSystemComponents(t *testing.T) {
+	c := Container{Service: "bk", Name: "bk", Image: "moby/buildkit:v0.35.1-rootless", SecurityOpt: []string{"seccomp=unconfined"}}
+	if err := (Plan{Containers: []Container{c}}).Validate(); err == nil || !strings.Contains(err.Error(), "security_opt") {
+		t.Fatalf("a server plan weakened container isolation: %v", err)
+	}
+	c.System = true
+	if err := (Plan{Containers: []Container{c}}).Validate(); err != nil {
+		t.Fatalf("system component refused: %v", err)
+	}
+}

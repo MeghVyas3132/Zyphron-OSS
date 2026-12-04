@@ -63,3 +63,21 @@ containers:
     ports: [{host_ip: 127.0.0.1, host: 5000, container: 5000}]
     memory_mb: 256
     restart: unless-stopped
+
+  # Rootless BuildKit for builds (spec §7.5): no Docker socket, runs as uid 1000.
+  # The server reaches it through the socket in /run/zyphron/buildkit (created
+  # for uid 1000 by deploy/tmpfiles.d/zyphron.conf); it pushes to
+  # zyphron-registry:5000 on the zyphron network. Its cache is a named volume.
+  - service: zyphron-buildkit
+    name: zyphron-buildkit
+    image: moby/buildkit:v0.35.1-rootless
+    networks: [zyphron]
+    command: [--addr, unix:///run/zyphron/buildkit/buildkitd.sock, --oci-worker-no-process-sandbox]
+    # What rootless BuildKit needs inside a container; allowed only in this file.
+    security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
+    volumes:
+      - {source: /run/zyphron/buildkit, target: /run/zyphron/buildkit}
+      - {source: zyphron-buildkit, target: /home/user/.local/share/buildkit}
+    memory_mb: 2048
+    cpus: 1
+    restart: unless-stopped

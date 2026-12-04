@@ -88,6 +88,14 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 			NanoCPUs: int64(c.CPUs * 1e9),
 		},
 	}
+	for _, o := range c.SecurityOpt {
+		if o == "systempaths=unconfined" {
+			// A docker CLI option, not an API one: it means no masked or read-only /proc paths.
+			host.MaskedPaths, host.ReadonlyPaths = []string{}, []string{}
+			continue
+		}
+		host.SecurityOpt = append(host.SecurityOpt, o)
+	}
 	for _, m := range c.Volumes {
 		bind := m.Source + ":" + m.Target
 		if m.ReadOnly {

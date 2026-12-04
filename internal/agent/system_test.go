@@ -130,7 +130,7 @@ func TestShippedSystemYamlIsValid(t *testing.T) {
 	for _, c := range p.Containers {
 		have[c.Service] = true
 	}
-	for _, s := range []string{"zyphron-postgres", "zyphron-caddy", "zyphron-registry"} {
+	for _, s := range []string{"zyphron-postgres", "zyphron-caddy", "zyphron-registry", "zyphron-buildkit"} {
 		if !have[s] {
 			t.Fatalf("shipped system plan lacks %s: %v", s, have)
 		}

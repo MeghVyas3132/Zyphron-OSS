@@ -38,6 +38,9 @@ type Container struct {
 	MemoryMB int          `json:"memory_mb,omitempty"`
 	CPUs     float64      `json:"cpus,omitempty"`
 	Health   *HealthCheck `json:"health,omitempty"`
+	// SecurityOpt are Docker security options (e.g. seccomp=unconfined for
+	// rootless BuildKit); only system components may set them.
+	SecurityOpt []string `json:"security_opt,omitempty"`
 	// Restart is a Docker restart policy: "", "no", "unless-stopped", "always" or "on-failure".
 	Restart string `json:"restart,omitempty"`
 }

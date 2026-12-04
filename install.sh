@@ -147,6 +147,8 @@ elif [ ! -f /etc/zyphron/secrets/postgres-password ]; then
   (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' |
     $sudo tee /etc/zyphron/secrets/postgres-password >/dev/null)
 fi
+run $sudo install -m 0644 "$tmp/deploy/tmpfiles.d/zyphron.conf" /etc/tmpfiles.d/zyphron.conf
+run $sudo systemd-tmpfiles --create /etc/tmpfiles.d/zyphron.conf
 run $sudo install -m 0644 "$tmp/deploy/systemd/zyphron-agent.service" /etc/systemd/system/zyphron-agent.service
 run $sudo install -m 0644 "$tmp/deploy/systemd/zyphron-server.service" /etc/systemd/system/zyphron-server.service
 run $sudo systemctl daemon-reload

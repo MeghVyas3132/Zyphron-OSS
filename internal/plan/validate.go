@@ -31,6 +31,8 @@ func (p Plan) Validate() error {
 			return fmt.Errorf("service %q: unknown update mode %q", c.Service, c.Update)
 		case c.MemoryMB < 0 || c.CPUs < 0:
 			return fmt.Errorf("service %q: limits must not be negative", c.Service)
+		case len(c.SecurityOpt) > 0 && !c.System:
+			return fmt.Errorf("service %q: security_opt is allowed only in system.yaml", c.Service)
 		}
 		services[c.Service] = true
 	}
