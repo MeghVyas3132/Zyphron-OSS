@@ -74,6 +74,8 @@ containers:
     networks: [zyphron]
     command: [--addr, unix:///run/zyphron/buildkit/buildkitd.sock, --oci-worker-no-process-sandbox]
     # What rootless BuildKit needs inside a container; allowed only in this file.
+    # Where AppArmor is active, install.sh loads deploy/apparmor/zyphron-buildkit
+    # and puts apparmor=zyphron-buildkit here (it allows the user namespace).
     security_opt: [seccomp=unconfined, apparmor=unconfined, systempaths=unconfined]
     volumes:
       - {source: /run/zyphron/buildkit, target: /run/zyphron/buildkit}

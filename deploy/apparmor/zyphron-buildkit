@@ -1,0 +1,12 @@
+# Lets rootless BuildKit (the zyphron-buildkit container) create the user
+# namespace it builds in, on hosts that restrict unprivileged user namespaces
+# (Ubuntu 23.10 and later: kernel.apparmor_restrict_unprivileged_userns=1).
+# Otherwise unconfined, as the container would be with apparmor=unconfined.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile zyphron-buildkit flags=(unconfined) {
+  userns,
+
+  include if exists <local/zyphron-buildkit>
+}

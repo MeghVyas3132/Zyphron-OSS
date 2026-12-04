@@ -149,6 +149,13 @@ elif [ ! -f /etc/zyphron/secrets/postgres-password ]; then
 fi
 run $sudo install -m 0644 "$tmp/deploy/tmpfiles.d/zyphron.conf" /etc/tmpfiles.d/zyphron.conf
 run $sudo systemd-tmpfiles --create /etc/tmpfiles.d/zyphron.conf
+# Rootless BuildKit needs a user namespace; hosts that restrict them through
+# AppArmor (Ubuntu 23.10+) get a profile that allows it, and BuildKit runs under it.
+if [ "$DRY_RUN" -eq 1 ] || [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = "Y" ]; then
+  run $sudo install -m 0644 "$tmp/deploy/apparmor/zyphron-buildkit" /etc/apparmor.d/zyphron-buildkit
+  run $sudo apparmor_parser -r /etc/apparmor.d/zyphron-buildkit
+  run $sudo sed -i 's/apparmor=unconfined/apparmor=zyphron-buildkit/' /etc/zyphron/system.yaml
+fi
 run $sudo install -m 0644 "$tmp/deploy/systemd/zyphron-agent.service" /etc/systemd/system/zyphron-agent.service
 run $sudo install -m 0644 "$tmp/deploy/systemd/zyphron-server.service" /etc/systemd/system/zyphron-server.service
 run $sudo systemctl daemon-reload

@@ -22,7 +22,13 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -race ./...
+      - name: let rootless BuildKit create its user namespace (as install.sh does)
+        run: |
+          sudo install -m 0644 deploy/apparmor/zyphron-buildkit /etc/apparmor.d/zyphron-buildkit
+          sudo apparmor_parser -r /etc/apparmor.d/zyphron-buildkit
       - name: integration tests (uses the runner's Docker)
+        env:
+          ZYPHRON_TEST_APPARMOR: zyphron-buildkit
         run: go test -race -tags integration -timeout 15m ./...
 
   lint:

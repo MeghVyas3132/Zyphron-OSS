@@ -41,7 +41,7 @@ func startBuildKit(t *testing.T, network string) Builder {
 	c := plan.Container{Service: "buildkit", Name: fmt.Sprintf("zy-it-buildkit-%d", port), Image: BuildKitImage, System: true,
 		Networks:    []string{network},
 		Command:     []string{"--addr", "tcp://0.0.0.0:1234", "--oci-worker-no-process-sandbox"},
-		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"},
+		SecurityOpt: []string{"seccomp=unconfined", "apparmor=" + apparmorProfile(), "systempaths=unconfined"},
 		Ports:       []plan.Port{{HostIP: "127.0.0.1", Host: port, Container: 1234}}}
 	if err := rt.Pull(ctx, c.Image); err != nil {
 		t.Fatal(err)
@@ -73,6 +73,18 @@ func startBuildKit(t *testing.T, network string) Builder {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+// apparmorProfile is the profile deploy/apparmor/zyphron-buildkit defines when
+// the host has loaded it (CI sets ZYPHRON_TEST_APPARMOR), else unconfined.
+func apparmorProfile() string {
+	if p := os.Getenv("ZYPHRON_TEST_APPARMOR"); p != "" {
+		return p
+	}
+	if b, err := os.ReadFile("/sys/kernel/security/apparmor/profiles"); err == nil && strings.Contains(string(b), "zyphron-buildkit") {
+		return "zyphron-buildkit"
+	}
+	return "unconfined"
 }
 
 func runningID(obs []runtime.Observed, id string) bool {
