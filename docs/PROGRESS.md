@@ -101,7 +101,7 @@ Updated at the end of every work session.
 - 2026-12-04, Phase 1b Tasks 1–2:
   - credentials are sealed at rest (AES-256-GCM, a master key written once by
     `server init`; back it up separately from the database)
-  - zot image registry on loopback with garbage collection; after each
+  - zot image registry (host loopback and a build-only network) with garbage collection; after each
     promotion the server keeps the newest 5 promoted images per service (never
     fewer than two, so rollback always has the previous one)
 - 2026-12-04, Phase 1b Tasks 3–7:

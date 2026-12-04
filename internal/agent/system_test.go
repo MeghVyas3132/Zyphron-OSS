@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"slices"
 	"testing"
 	"time"
 
@@ -133,6 +134,50 @@ func TestShippedSystemYamlIsValid(t *testing.T) {
 	for _, s := range []string{"zyphron-postgres", "zyphron-caddy", "zyphron-registry", "zyphron-buildkit"} {
 		if !have[s] {
 			t.Fatalf("shipped system plan lacks %s: %v", s, have)
+		}
+	}
+}
+
+// App and preview containers join the app network (the server's --network,
+// default "zyphron") with Caddy. The registry (no authentication), BuildKit
+// and Postgres must not be on it: a deployed app or a pull request's preview
+// could delete images or reach the database.
+func TestShippedSystemKeepsInfrastructureOffTheAppNetwork(t *testing.T) {
+	p, err := LoadSystem("../../deploy/system.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const apps = "zyphron"
+	for _, c := range p.Containers {
+		onApps := slices.Contains(c.Networks, apps)
+		switch c.Service {
+		case "zyphron-caddy":
+			if !onApps {
+				t.Errorf("caddy is not on the app network %q: %v", apps, c.Networks)
+			}
+		default:
+			if onApps {
+				t.Errorf("%s is on the app network %q, where every app and preview runs", c.Service, apps)
+			}
+		}
+	}
+	// BuildKit still reaches the registry by name.
+	nets := map[string][]string{}
+	for _, c := range p.Containers {
+		nets[c.Service] = c.Networks
+	}
+	shared := false
+	for _, n := range nets["zyphron-buildkit"] {
+		shared = shared || slices.Contains(nets["zyphron-registry"], n)
+	}
+	if !shared {
+		t.Errorf("buildkit %v and the registry %v share no network", nets["zyphron-buildkit"], nets["zyphron-registry"])
+	}
+	for _, c := range p.Containers {
+		for _, n := range c.Networks {
+			if !slices.Contains(p.Networks, n) {
+				t.Errorf("%s joins %q, which system.yaml does not create", c.Service, n)
+			}
 		}
 	}
 }

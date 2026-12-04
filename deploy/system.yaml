@@ -1,12 +1,16 @@
 # Zyphron bootstrap components: run by `zyphron agent` from /etc/zyphron/system.yaml,
 # before and independently of the server. A server plan cannot replace them.
 # Keys are the node plan's fields (see internal/plan/plan.go).
-networks: [zyphron]
+# zyphron: Caddy and every app and preview container (the server's --network).
+# zyphron-build: BuildKit and the registry, which has no authentication.
+# zyphron-db: Postgres (the server reaches it on 127.0.0.1:5433).
+# Apps never join the last two.
+networks: [zyphron, zyphron-build, zyphron-db]
 containers:
   - service: zyphron-postgres
     name: zyphron-postgres
     image: postgres:17-alpine
-    networks: [zyphron]
+    networks: [zyphron-db]
     env:
       POSTGRES_USER: zyphron
       POSTGRES_DB: zyphron
@@ -50,12 +54,12 @@ containers:
 
   # Image registry for builds. Reachable on the host's loopback (the agent's
   # Docker pulls 127.0.0.1:5000/..., which Docker allows without TLS) and on the
-  # zyphron network (BuildKit pushes). Old images are deleted by the server's
+  # zyphron-build network (BuildKit pushes; apps are not on it). Old images are deleted by the server's
   # retention (5 releases per service) and freed by zot's garbage collector.
   - service: zyphron-registry
     name: zyphron-registry
     image: ghcr.io/project-zot/zot:v2.1.23
-    networks: [zyphron]
+    networks: [zyphron-build]
     command: [serve, /etc/zot/zyphron.json]
     volumes:
       - {source: zyphron-registry, target: /var/lib/registry}
@@ -67,11 +71,11 @@ containers:
   # Rootless BuildKit for builds (spec §7.5): no Docker socket, runs as uid 1000.
   # The server reaches it through the socket in /run/zyphron/buildkit (created
   # for uid 1000 by deploy/tmpfiles.d/zyphron.conf); it pushes to
-  # zyphron-registry:5000 on the zyphron network. Its cache is a named volume.
+  # zyphron-registry:5000 on the zyphron-build network. Its cache is a named volume.
   - service: zyphron-buildkit
     name: zyphron-buildkit
     image: moby/buildkit:v0.35.1-rootless
-    networks: [zyphron]
+    networks: [zyphron-build]
     command: [--addr, unix:///run/zyphron/buildkit/buildkitd.sock, --oci-worker-no-process-sandbox]
     # What rootless BuildKit needs inside a container; allowed only in this file.
     # Where AppArmor is active, install.sh loads deploy/apparmor/zyphron-buildkit
