@@ -100,17 +100,21 @@ func (c Client) DeleteDigest(ctx context.Context, repo, digest string) error {
 	return resp.Body.Close()
 }
 
-// KeepTags returns the tags of repo (images under registryHost/repo) to keep:
+// KeepTags returns what to keep of repo (images under registryHost/repo):
 // releases in progress and the newest keep promoted releases, never fewer than
-// two so the previous stable stays available for rollback.
+// two so the previous stable stays available for rollback. A release names
+// its image by tag (host/repo:tag) or, from a pipeline, by digest
+// (host/repo@sha256:...); the map holds tags and digests.
 func KeepTags(recs []compile.ReleaseRecord, registryHost, repo string, keep int) map[string]bool {
-	prefix := registryHost + "/" + repo + ":"
-	ours := slices.DeleteFunc(slices.Clone(recs), func(r compile.ReleaseRecord) bool { return !strings.HasPrefix(r.Image, prefix) })
+	byTag, byDigest := registryHost+"/"+repo+":", registryHost+"/"+repo+"@"
+	ours := slices.DeleteFunc(slices.Clone(recs), func(r compile.ReleaseRecord) bool {
+		return !strings.HasPrefix(r.Image, byTag) && !strings.HasPrefix(r.Image, byDigest)
+	})
 	slices.SortStableFunc(ours, func(a, b compile.ReleaseRecord) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	out := map[string]bool{}
 	promoted := 0
 	for _, r := range ours {
-		tag := strings.TrimPrefix(r.Image, prefix)
+		tag := strings.TrimPrefix(strings.TrimPrefix(r.Image, byTag), byDigest)
 		switch {
 		case r.Status == "releasing":
 			out[tag] = true
@@ -122,7 +126,7 @@ func KeepTags(recs []compile.ReleaseRecord, registryHost, repo string, keep int)
 	return out
 }
 
-// Retain deletes repo's tags not in keep. A tag sharing its digest with a kept
+// Retain deletes repo's tags not in keep (by tag or digest). A tag sharing its digest with a kept
 // tag stays (deleting by digest would remove the kept one too). The registry's
 // garbage collector frees the blobs later.
 func Retain(ctx context.Context, c Client, repo string, keep map[string]bool) error {
@@ -141,7 +145,7 @@ func Retain(ctx context.Context, c Client, repo string, keep map[string]bool) er
 			return err
 		}
 		digests[t] = d
-		if keep[t] {
+		if keep[t] || keep[d] {
 			keptDigests[d] = true
 		}
 	}

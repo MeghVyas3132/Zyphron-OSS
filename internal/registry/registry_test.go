@@ -167,3 +167,22 @@ func TestRetainAllWalksEveryService(t *testing.T) {
 		t.Fatalf("deleted %v", f.deleted)
 	}
 }
+
+// Pipeline releases name their image by digest (host/repo@sha256:...), not by
+// the run's tag: those images are kept by digest.
+func TestRetainKeepsPipelineImagesByDigest(t *testing.T) {
+	f := &fakeRegistry{tags: map[string]map[string]string{"demo/web": {"p1": "sha256:1", "p2": "sha256:2", "p3": "sha256:3"}}}
+	recs := []compile.ReleaseRecord{
+		rec("r1", "127.0.0.1:5000/demo/web@sha256:1", "promoted", time.Hour),
+		rec("r2", "127.0.0.1:5000/demo/web@sha256:2", "promoted", time.Minute),
+		rec("r3", "127.0.0.1:5000/demo/web@sha256:3", "rolled_back", 30*time.Second),
+	}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	if err := Retain(context.Background(), Client{Base: srv.URL}, "demo/web", KeepTags(recs, "127.0.0.1:5000", "demo/web", 5)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.deleted, []string{"demo/web:p3"}) {
+		t.Fatalf("deleted %v, want only the rolled back image", f.deleted)
+	}
+}
