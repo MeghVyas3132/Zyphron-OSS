@@ -229,8 +229,8 @@
 - It uses the `recreate` strategy (unrouted while it starts), its own env overrides from `zyphron.yaml` preview settings, and 256 MB.
 - At most 3 per project: the oldest is torn down, with a feed event. Teardown removes its containers, route and tags.
 
-- [ ] Failing tests: `TestPreviewHostOneLabelDeep`, `TestPreviewLimitEvictsOldest`, `TestPRClosedTearsDown`, `TestPreviewNeverTouchesProduction`.
-- [ ] Implement; commit `feat: pull request previews`.
+- [x] Failing tests: `TestPreviewHostOneLabelDeep`, `TestPreviewLimitEvictsOldest`, `TestPRClosedTearsDown`, `TestPreviewNeverTouchesProduction`.
+- [x] Implement; commit `feat: pull request previews`.
 
 ### Task 11: Phase 1b end-to-end
 

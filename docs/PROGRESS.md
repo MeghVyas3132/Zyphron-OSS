@@ -6,7 +6,7 @@ Updated at the end of every work session.
 ## Now
 - Phase 1b plan: [plans/2026-12-04-phase-1b-builds-pipelines.md](plans/2026-12-04-phase-1b-builds-pipelines.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1b Task 10 (preview environments)
+- Current task: Phase 1b Task 11 (end-to-end pipelines)
 
 ## Done
 - 2026-12-04: product locked, design, docs, Apache-2.0 licence, legacy Next.js dashboard removed, CNCF research ([CNCF.md](CNCF.md)), Phase 0 plan.
@@ -130,6 +130,12 @@ Updated at the end of every work session.
   (a failure shows its last 50 lines), each release is a GitHub Deployment whose
   status follows promotion or rollback, one preview comment per pull request;
   a report GitHub never gets is retried, then noted in the feed, never failing the run
+- 2026-12-04, Phase 1b Task 10: pull request previews at `pr-<n>-<project>.<domain>`
+  (256 MB, at most three per project, removed with their images when the pull
+  request closes; never touching production)
+  - fixed on the way: image retention would have deleted every pipeline-built
+    image after the first promotion (they are named by digest), so rollback
+    could not have pulled its image
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
