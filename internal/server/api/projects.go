@@ -38,6 +38,7 @@ type Config struct {
 	Jobs          JobStore // nil: no job API
 	Runs          Runner   // nil: no pipeline API
 	RunStore      RunStore
+	GitHub        *GitHubConfig // nil: no GitHub routes
 	// AfterPromotion runs (in the background, one at a time) after a release is
 	// promoted: image retention.
 	AfterPromotion func(ctx context.Context)

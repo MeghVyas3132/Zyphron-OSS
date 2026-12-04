@@ -55,3 +55,24 @@ func (l LocalSource) Fetch(ctx context.Context, req Request, dir string) (string
 	}
 	return sha, nil
 }
+
+// Sources picks a run's source from its repository: an absolute path is a
+// git repository on the server, anything else a GitHub owner/name.
+type Sources struct {
+	Local  Source
+	GitHub Source // nil: GitHub is not set up
+}
+
+// Fetch checks out req from the matching source.
+func (s Sources) Fetch(ctx context.Context, req Request, dir string) (string, error) {
+	switch {
+	case req.Repo == "":
+		return "", errors.New("no repository: link the service (zyphron services link) or give --repo")
+	case filepath.IsAbs(req.Repo):
+		return s.Local.Fetch(ctx, req, dir)
+	case s.GitHub == nil:
+		return "", errors.New("GitHub is not set up on this server (--public-url and zyphron github setup)")
+	default:
+		return s.GitHub.Fetch(ctx, req, dir)
+	}
+}

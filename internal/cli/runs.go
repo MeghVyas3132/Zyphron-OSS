@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -22,17 +21,17 @@ func newRunCmd() *cobra.Command {
 		Args: cobra.ExactArgs(1)}
 	c := ownerFlags(cmd)
 	var ref, repo string
-	cmd.Flags().StringVar(&ref, "ref", "", "branch, tag or commit to run (required)")
+	cmd.Flags().StringVar(&ref, "ref", "", "branch, tag or commit to run (default for a linked service: its deploy branch)")
 	cmd.Flags().StringVar(&repo, "repo", "", "a git repository on the server, under its --local-repos directory")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		project, service, err := target(args[0])
 		if err != nil {
 			return err
 		}
-		if ref == "" {
-			return errors.New("--ref is required")
+		body := map[string]string{}
+		if ref != "" {
+			body["ref"] = ref
 		}
-		body := map[string]string{"ref": ref}
 		if repo != "" {
 			body["repo"] = repo
 		}

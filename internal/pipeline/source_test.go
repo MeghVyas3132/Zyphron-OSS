@@ -60,3 +60,22 @@ func TestLocalSourceChecksOutACommit(t *testing.T) {
 		t.Error("local checkouts allowed without a root")
 	}
 }
+
+type namedSource string
+
+func (n namedSource) Fetch(context.Context, Request, string) (string, error) { return string(n), nil }
+
+func TestSourcesRouteByRepo(t *testing.T) {
+	s := Sources{Local: namedSource("local"), GitHub: namedSource("github")}
+	for repo, want := range map[string]string{"/srv/git/shop": "local", "acme/shop": "github"} {
+		if got, err := s.Fetch(context.Background(), Request{Repo: repo}, ""); err != nil || got != want {
+			t.Fatalf("%s: %q, %v", repo, got, err)
+		}
+	}
+	if _, err := s.Fetch(context.Background(), Request{}, ""); err == nil {
+		t.Fatal("a run without a repository fetched something")
+	}
+	if _, err := (Sources{Local: namedSource("local")}).Fetch(context.Background(), Request{Repo: "acme/shop"}, ""); err == nil {
+		t.Fatal("a GitHub repository fetched without GitHub")
+	}
+}

@@ -77,6 +77,9 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		mux.Handle("GET /v1/runs/{id}/logs", s.auth("owner", s.runLogs))
 		mux.Handle("POST /v1/runs/{id}/cancel", s.auth("owner", s.cancelRun))
 	}
+	if cfg.GitHub != nil {
+		s.mountGitHub(mux, cfg.GitHub)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
@@ -97,6 +100,8 @@ type server struct {
 	jobs     JobStore
 	runs     Runner
 	runStore RunStore
+	github   *GitHubConfig
+	states   *setupStates
 	after    func(context.Context) // after a promotion (retention)
 	afterMu  sync.Mutex
 }

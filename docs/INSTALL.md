@@ -76,6 +76,31 @@ ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
 Resend only sends from a domain you have verified with them (DNS records).
 An email that cannot be sent after several tries is recorded in the feed.
 
+## Deploying on every push (GitHub)
+
+Zyphron builds from GitHub through its own GitHub App (no personal tokens).
+GitHub must reach the server over https, so give it a public URL and route
+that host to the server's listen address (`127.0.0.1:7800`) in your proxy:
+
+```sh
+zyphron server --public-url https://zyphron.example.com
+```
+
+Then create the app and connect a service:
+
+```sh
+zyphron github setup            # prints a link; open it signed in to GitHub
+                                # (--org acme to create it in an organization)
+# install the app on your repositories (the page after creation links there)
+zyphron services link shop/web --repo acme/shop --branch main
+```
+
+A push to `main` now runs the pipeline (checkout, tests, build, release). A
+pull request from the same repository is built and tested but never released
+to production; pull requests from forks are ignored. `zyphron run shop/web`
+runs the deploy branch by hand. The app's private key and webhook secret are
+stored encrypted with the master key (`/etc/zyphron/secrets/master.key`).
+
 ## Backups
 
 Create `/etc/zyphron/backup.yaml` (any restic repository: a local path, S3,

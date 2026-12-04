@@ -96,6 +96,7 @@ server's memory); the other settings apply with the next deploy.`,
 		return err
 	}
 	cmd.AddCommand(set)
+	cmd.AddCommand(linkCommands()...)
 	return cmd
 }
 

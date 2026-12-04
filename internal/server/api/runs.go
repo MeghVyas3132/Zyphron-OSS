@@ -32,16 +32,28 @@ func (s *server) startRun(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.Ref == "" {
-		writeError(w, http.StatusBadRequest, "ref is required")
-		return
-	}
 	if _, err := s.runStore.RequireTests(r.Context(), project, service); err != nil {
 		s.fail(w, "start run", err)
 		return
 	}
+	var branch string
+	if body.Repo == "" && s.github != nil {
+		// A linked service builds its repository, by default its deploy branch.
+		repo, deploy, err := s.github.Links.RepoFor(r.Context(), project, service)
+		if err != nil {
+			s.fail(w, "start run", err)
+			return
+		}
+		if body.Repo = repo; repo != "" && body.Ref == "" {
+			body.Ref, branch = deploy, deploy
+		}
+	}
+	if body.Ref == "" {
+		writeError(w, http.StatusBadRequest, "ref is required")
+		return
+	}
 	id, err := s.runs.Start(r.Context(), pipeline.Request{Project: project, Service: service, Trigger: "manual",
-		Ref: body.Ref, Repo: body.Repo})
+		Ref: body.Ref, Branch: branch, Repo: body.Repo})
 	if err != nil {
 		s.fail(w, "start run", err)
 		return

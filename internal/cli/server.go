@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/registry"
@@ -71,6 +72,7 @@ func newServerCmd() *cobra.Command {
 	var registryURL string
 	var mail mailSettings
 	var pipe pipelineSettings
+	var publicURL, keyFile string
 	open := func(ctx context.Context) (*db.DB, error) {
 		u, err := dbURL(rawDB, dbPasswordFile)
 		if err != nil {
@@ -104,11 +106,20 @@ func newServerCmd() *cobra.Command {
 			} else {
 				log.Info("no mail settings: release events go to the activity feed only")
 			}
-			runner, err := pipe.runner(ctx, d, log)
+			gh, err := gitHubSettings(publicURL, keyFile, d, log)
 			if err != nil {
 				return err
 			}
-			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runner, RunStore: d, Log: log,
+			runner, err := pipe.runner(ctx, d, gh, log)
+			if err != nil {
+				return err
+			}
+			var ghCfg *api.GitHubConfig
+			if gh != nil {
+				ghCfg = &api.GitHubConfig{PublicURL: publicURL, App: gh, Links: d,
+					Webhook: &github.Webhook{Store: hookStore{DB: d, Settings: gh}, Runs: runner, Log: log}}
+			}
+			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runner, RunStore: d, GitHub: ghCfg, Log: log,
 				Base:          compile.Base{Domain: domain, Network: network, DefaultMemoryMB: defaultMemMB},
 				AllocatableMB: allocatable(allocMB), Notifier: notifier,
 				AfterPromotion: retention(registryURL, d, log)})
@@ -146,6 +157,8 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&mail.to, "mail-to", os.Getenv("ZYPHRON_MAIL_TO"), "comma-separated recipients (or ZYPHRON_MAIL_TO)")
 	cmd.Flags().StringVar(&mail.events, "mail-events", os.Getenv("ZYPHRON_MAIL_EVENTS"), "comma-separated event kinds that email; x.* matches a prefix (default: promoted, rolled back, failed, incidents)")
 	cmd.Flags().StringVar(&registryURL, "registry", "http://127.0.0.1:5000", "the image registry builds push to; old images are deleted after each promotion (empty: no retention)")
+	cmd.Flags().StringVar(&publicURL, "public-url", "", "https URL GitHub reaches this server at (turns on the GitHub App and webhooks)")
+	cmd.Flags().StringVar(&keyFile, "master-key-file", defaultMasterKey, "key that encrypts stored credentials (written by server init)")
 	cmd.Flags().StringVar(&pipe.buildkit, "buildkit", "unix:///run/zyphron/buildkit/buildkitd.sock", "BuildKit daemon that builds images")
 	cmd.Flags().StringVar(&pipe.sources, "sources", "/var/lib/zyphron/sources", "where checkouts live during a run (the agent's --job-sources)")
 	cmd.Flags().StringVar(&pipe.localRepos, "local-repos", "", "allow manual runs from git repositories under this directory")
@@ -298,7 +311,7 @@ type pipelineSettings struct {
 
 // runner prepares the pipeline runner: runs left active by a previous server
 // process are marked interrupted and their checkouts removed.
-func (p pipelineSettings) runner(ctx context.Context, d *db.DB, log *slog.Logger) (*pipeline.Runner, error) {
+func (p pipelineSettings) runner(ctx context.Context, d *db.DB, gh *github.Settings, log *slog.Logger) (*pipeline.Runner, error) {
 	n, err := d.InterruptRuns(ctx)
 	if err != nil {
 		return nil, err
@@ -314,7 +327,44 @@ func (p pipelineSettings) runner(ctx context.Context, d *db.DB, log *slog.Logger
 			_ = os.RemoveAll(filepath.Join(p.sources, e.Name()))
 		}
 	}
-	return &pipeline.Runner{Store: pipeline.DBStore{DB: d}, Source: pipeline.LocalSource{Root: p.localRepos},
+	src := pipeline.Sources{Local: pipeline.LocalSource{Root: p.localRepos}}
+	if gh != nil {
+		src.GitHub = github.Source{Apps: gh}
+	}
+	return &pipeline.Runner{Store: pipeline.DBStore{DB: d}, Source: src,
 		Jobs: pipeline.AgentJobs{DB: d}, Builder: build.Builder{Addr: p.buildkit}, SourceRoot: p.sources,
 		PushRepo: p.pushRegistry, PullRepo: p.pullRegistry}, nil
+}
+
+// gitHubSettings turns GitHub on when the server has a public URL and a
+// master key to seal the app's credentials with.
+func gitHubSettings(publicURL, masterKeyFile string, d *db.DB, log *slog.Logger) (*github.Settings, error) {
+	if publicURL == "" {
+		log.Info("no --public-url: GitHub is off")
+		return nil, nil
+	}
+	u, err := url.Parse(publicURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") {
+		return nil, fmt.Errorf("--public-url %q: want https://host", publicURL)
+	}
+	box, err := secret.Load(masterKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("GitHub needs the master key (zyphron server init writes it): %w", err)
+	}
+	return &github.Settings{Secrets: d, Box: box}, nil
+}
+
+// hookStore is the webhook's view of the database and the app.
+type hookStore struct {
+	*db.DB
+	*github.Settings
+}
+
+func (h hookStore) LinksForRepo(ctx context.Context, repo string) ([]github.Link, error) {
+	links, err := h.DB.LinksForRepo(ctx, repo)
+	out := make([]github.Link, 0, len(links))
+	for _, l := range links {
+		out = append(out, github.Link(l))
+	}
+	return out, err
 }

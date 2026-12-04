@@ -18,9 +18,6 @@ func TestRunAndRunsCommands(t *testing.T) {
 	if want := `POST /v1/projects/shop/services/web/runs Bearer t {"ref":"main","repo":"/srv/git/shop"}`; rc.reqs[0] != want || !strings.Contains(out, "p1") {
 		t.Fatalf("requests %q, output %q", rc.reqs, out)
 	}
-	if _, err := run(t, "run", "shop/web", "--server", srv.URL, "--token", "t"); err == nil {
-		t.Fatal("run without --ref accepted")
-	}
 
 	var lr recorder
 	ls := lr.server(t, http.StatusOK, `[{"id":"p2","project":"shop","service":"web","trigger":"push","ref":"main","sha":"abcdef1234567",
