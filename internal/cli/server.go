@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -107,6 +108,9 @@ func newServerCmd() *cobra.Command {
 				go notifier.Run(ctx)
 			} else {
 				log.Info("no mail settings: release events go to the activity feed only")
+			}
+			if err := sealEnv(ctx, d, keyFile, log); err != nil {
+				return err
 			}
 			gh, err := gitHubSettings(publicURL, keyFile, d, log)
 			if err != nil {
@@ -441,4 +445,27 @@ func reportInterrupted(ctx context.Context, runs interface {
 			}
 		}
 	}
+}
+
+// sealEnv makes the store seal service env with the master key, if it exists,
+// and seals env written before it did. Without a key, env stays in the clear
+// and the log says so.
+func sealEnv(ctx context.Context, d interface {
+	UseSealer(db.Sealer)
+	SealPlainEnv(context.Context) (int, error)
+}, keyFile string, log *slog.Logger) error {
+	box, err := secret.Load(keyFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		log.Warn("no master key: service env is stored unencrypted; `zyphron server init` writes one", "path", keyFile)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("master key: %w", err)
+	}
+	d.UseSealer(box)
+	n, err := d.SealPlainEnv(ctx)
+	if n > 0 {
+		log.Info("sealed service env written before the master key existed", "services", n)
+	}
+	return err
 }

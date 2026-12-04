@@ -20,7 +20,18 @@ var migrations embed.FS
 // DB wraps a pgx connection pool.
 type DB struct {
 	pool *pgxpool.Pool
+	box  Sealer // nil: service env is stored in the clear
 }
+
+// Sealer seals values at rest (secret.Box).
+type Sealer interface {
+	Seal(plain []byte) ([]byte, error)
+	Open(sealed []byte) ([]byte, error)
+}
+
+// UseSealer seals service env with b from now on (nil: in the clear). Set it
+// before serving requests.
+func (d *DB) UseSealer(b Sealer) { d.box = b }
 
 // Open connects to Postgres and checks the connection.
 func Open(ctx context.Context, url string) (*DB, error) {

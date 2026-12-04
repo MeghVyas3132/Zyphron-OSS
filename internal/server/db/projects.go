@@ -62,7 +62,7 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 	if env == nil {
 		env = map[string]string{}
 	}
-	envJSON, err := json.Marshal(env)
+	envJSON, sealed, err := d.sealEnv(env)
 	if err != nil {
 		return err
 	}
@@ -78,15 +78,16 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 		var id int64
 		err := tx.QueryRow(ctx, `
 			insert into services (project_id, name, port, replicas, strategy, policy, env, memory_mb, cpus, health_path, release_command, require_tests,
-				preview_pr, preview_of)
-			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14 from projects p where p.name = $1
+				preview_pr, preview_of, env_sealed)
+			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15 from projects p where p.name = $1
 			on conflict (project_id, name) do update set port = excluded.port, replicas = excluded.replicas,
-				strategy = excluded.strategy, policy = excluded.policy, env = excluded.env, memory_mb = excluded.memory_mb,
+				strategy = excluded.strategy, policy = excluded.policy, env = excluded.env, env_sealed = excluded.env_sealed,
+				memory_mb = excluded.memory_mb,
 				cpus = excluded.cpus, health_path = excluded.health_path, release_command = excluded.release_command,
 				require_tests = excluded.require_tests
 			returning id`,
 			project, s.Name, s.Port, max(s.Replicas, 1), s.Strategy, policy, envJSON, s.MemoryMB, s.CPUs, s.HealthPath, cmd,
-			s.RequireTests, previewPR, previewOf).Scan(&id)
+			s.RequireTests, previewPR, previewOf, sealed).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("project %s: %w", project, ErrNotFound)
 		}
@@ -208,7 +209,8 @@ func finishRelease(ctx context.Context, tx pgx.Tx, id, status string, summary []
 // Snapshot reads the whole model for the plan compiler.
 func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	rows, err := d.pool.Query(ctx, `
-		select p.name, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, s.env, s.memory_mb, s.cpus,
+		select p.name, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
+			s.env_sealed is not null, s.memory_mb, s.cpus,
 			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of,
 			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id), '{}'),
 			st.id, st.image, c.id, c.image, c.strategy
@@ -231,6 +233,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			port, replicas, memory                                 *int
 			cpus                                                   *float64
 			policy, env, cmd                                       []byte
+			envSealed                                              bool
 			actionRev                                              *int64
 			requireTests                                           *bool
 			previewPR                                              *int
@@ -238,7 +241,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			hosts                                                  []string
 			stableID, stableImage, candID, candImage, candStrategy *string
 		)
-		if err := rows.Scan(&proj, &sid, &name, &port, &replicas, &strategy, &policy, &env, &memory, &cpus,
+		if err := rows.Scan(&proj, &sid, &name, &port, &replicas, &strategy, &policy, &env, &envSealed, &memory, &cpus,
 			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
 			return snap, err
 		}
@@ -262,8 +265,18 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 				return snap, fmt.Errorf("service %s/%s policy: %w", proj, s.Name, err)
 			}
 		}
-		if err := json.Unmarshal(env, &s.Env); err != nil {
-			return snap, err
+		if envSealed {
+			if d.box == nil {
+				return snap, fmt.Errorf("service %s/%s: its env is sealed and the server has no master key (--master-key-file)", proj, s.Name)
+			}
+			if env, err = d.box.Open(env); err != nil {
+				return snap, fmt.Errorf("service %s/%s env: %w", proj, s.Name, err)
+			}
+		}
+		if env != nil {
+			if err := json.Unmarshal(env, &s.Env); err != nil {
+				return snap, err
+			}
 		}
 		if cmd != nil {
 			if err := json.Unmarshal(cmd, &s.ReleaseCommand); err != nil {
@@ -332,4 +345,49 @@ func (d *DB) DeleteService(ctx context.Context, project, name string) error {
 		return fmt.Errorf("service %s/%s: %w", project, name, err)
 	}
 	return nil
+}
+
+// sealEnv returns the env column's value and, with a sealer, the sealed env
+// (the column then holds '{}').
+func (d *DB) sealEnv(env map[string]string) ([]byte, []byte, error) {
+	b, err := json.Marshal(env)
+	if err != nil || d.box == nil {
+		return b, nil, err
+	}
+	sealed, err := d.box.Seal(b)
+	return []byte("{}"), sealed, err
+}
+
+// SealPlainEnv seals the env of services written before the server had a
+// master key and returns how many it sealed. Without a sealer it does nothing.
+func (d *DB) SealPlainEnv(ctx context.Context) (int, error) {
+	if d.box == nil {
+		return 0, nil
+	}
+	rows, err := d.pool.Query(ctx, `select id, env from services where env_sealed is null and env <> '{}'::jsonb`)
+	if err != nil {
+		return 0, err
+	}
+	type plain struct {
+		id  int64
+		env []byte
+	}
+	todo, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (plain, error) {
+		var p plain
+		return p, r.Scan(&p.id, &p.env)
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range todo {
+		sealed, err := d.box.Seal(p.env)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := d.pool.Exec(ctx, `update services set env = '{}', env_sealed = $2 where id = $1 and env_sealed is null`,
+			p.id, sealed); err != nil {
+			return 0, err
+		}
+	}
+	return len(todo), nil
 }

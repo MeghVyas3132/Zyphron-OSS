@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/secret"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
 )
 
@@ -180,5 +183,42 @@ func TestReportInterruptedRuns(t *testing.T) {
 		"p2 /srv/git/shop test interrupted", "p2 /srv/git/shop build skipped", "p2 /srv/git/shop release skipped"}
 	if !slices.Equal(rec.got, want) {
 		t.Fatalf("reported %q, want %q", rec.got, want)
+	}
+}
+
+type sealRecorder struct {
+	sealer db.Sealer
+	sealed int
+}
+
+func (s *sealRecorder) UseSealer(b db.Sealer) { s.sealer = b }
+func (s *sealRecorder) SealPlainEnv(context.Context) (int, error) {
+	if s.sealer != nil {
+		s.sealed = 2
+	}
+	return s.sealed, nil
+}
+
+// The server seals service env whenever the master key exists (not only with
+// GitHub on), and says so plainly when it does not.
+func TestEnvSealedWhenMasterKeyExists(t *testing.T) {
+	key := filepath.Join(t.TempDir(), "master.key")
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	rec := &sealRecorder{}
+	if err := sealEnv(context.Background(), rec, key, log); err != nil || rec.sealer != nil || !strings.Contains(logs.String(), "unencrypted") {
+		t.Fatalf("no key: %v, sealer %v, logs %s", err, rec.sealer, logs.String())
+	}
+	if _, err := secret.Generate(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := sealEnv(context.Background(), rec, key, log); err != nil || rec.sealer == nil || rec.sealed != 2 {
+		t.Fatalf("with a key: %v, sealer %v, sealed %d", err, rec.sealer, rec.sealed)
+	}
+	if err := os.Chmod(key, 0o644); err != nil { //nolint:gosec // the test makes the key too open on purpose
+		t.Fatal(err)
+	}
+	if err := sealEnv(context.Background(), &sealRecorder{}, key, log); err == nil {
+		t.Fatal("a key readable by others was accepted")
 	}
 }
