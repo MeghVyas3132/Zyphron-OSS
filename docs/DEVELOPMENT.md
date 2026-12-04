@@ -7,15 +7,21 @@
 
 ## Layout
 - `cmd/zyphron` — the single binary
-- `internal/cli` — commands (`server`, `agent`, `plan`, `backup`, `projects`, `services`, `deploy`,
-  `releases`, `promote`/`pause`/`resume`/`abort`/`rollback`, `events`, `version`)
+- `internal/cli` — commands (`server`, `agent`, `plan`, `backup`, `projects`, `services`
+  (`set`, `link`, `unlink`), `deploy`, `releases`, `promote`/`pause`/`resume`/`abort`/`rollback`,
+  `events`, `run`, `runs`, `logs`, `github setup`, `version`)
 - `internal/plan` — the node plan: the contract between server and agent
 - `internal/runtime` — Docker access (only the agent uses it)
 - `internal/proxy` — Caddy configuration through its admin API
 - `internal/agent` — plan store, reconciler, agent loop, event queue
 - `internal/agent/metrics` — Caddy access-log tail and per-version request windows
 - `internal/release` — release state machine and analysis (runs in the agent)
-- `internal/server` — API, Postgres store, plan compiler (`compile`)
+- `internal/server` — API, Postgres store, plan compiler (`compile`, previews included)
+- `internal/source` — safe checkout of a commit's tarball
+- `internal/build` — build detection (`zyphron.yaml`, Dockerfile, framework rules) and BuildKit builds
+- `internal/pipeline` — runs: checkout → test (agent jobs) → build → release or preview
+- `internal/github` — the GitHub App: auth, webhooks, tarball checkout, Check Runs, Deployments, PR comments
+- `internal/registry` — zot client and image retention
 - `internal/notify` — email (SMTP, Resend) about release decisions
 - `internal/backup` — restic backups and restore tests
 - `deploy/` — systemd units, system components, edge handover scripts
@@ -29,10 +35,16 @@
 | `make test-rehearsal` | the edge-handover rehearsal in a privileged Docker-in-Docker container | Docker |
 
 Integration and rehearsal tests pull `postgres:17-alpine`, `caddy:2.11-alpine`,
-`traefik/whoami:v1.10`, `restic/restic:0.18.1`, `axllent/mailpit:v1.27` and
-`docker:29-dind` on first run. The release end-to-end test
+`traefik/whoami:v1.10`, `restic/restic:0.18.1`, `axllent/mailpit:v1.27`,
+`docker:29-dind`, zot, `moby/buildkit:v0.35.1-rootless` and `golang:1.25-alpine`
+on first run. The release end-to-end test
 (`test/e2e/release_integration_test.go`) builds a small app image
-(`test/e2e/testdata/flaky`) with the local `go` and `docker`.
+(`test/e2e/testdata/flaky`) with the local `go` and `docker`; the pipeline
+end-to-end test (`test/e2e/pipeline_integration_test.go`) builds the same app
+from a local git repository through a fake GitHub, BuildKit and zot. Rootless
+BuildKit needs user namespaces: on Ubuntu 24.04 load
+`deploy/apparmor/zyphron-buildkit` (`sudo apparmor_parser -r ...`) and set
+`ZYPHRON_TEST_APPARMOR=zyphron-buildkit`, as CI does.
 On macOS, the file-path part of the backup test runs only on Linux (Docker
 Desktop's file sharing breaks restic's `O_NOATIME` reads); CI covers it.
 

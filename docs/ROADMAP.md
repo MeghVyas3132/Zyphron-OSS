@@ -21,7 +21,10 @@ shows zero failed requests under load.
 Split into three plans: **1a** projects, releases, analysis, rollback, notifications, CLI
 (✅ 2026-12-04: canary, blue-green, rolling and recreate with automatic rollback and email,
 proven end to end under load);
-**1b** registry, builds, GitHub App, pipelines, previews; **1c** domains and TLS,
+**1b** registry, builds, GitHub App, pipelines, previews (✅ 2026-12-04: a signed push
+is tested, built with rootless BuildKit and released through a canary; a push broken
+under load is rolled back with an email and a failed GitHub deployment; pull requests
+get previews, proven end to end); **1c** domains and TLS,
 dashboard, self-deploy, resource rules, outside-in check, staging.
 
 - GitHub App, webhooks, pipelines (test → build → release), previews per PR,

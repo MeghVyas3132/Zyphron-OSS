@@ -236,12 +236,12 @@
 
 **Files:** `test/e2e/pipeline_integration_test.go`
 
-- [ ] `TestE2EPushDeploysThroughCanary` (`integration`). It runs Postgres, server, agent, Caddy, zot, buildkitd, Mailpit and a fake GitHub (httptest, serving tarballs from a local git repo, recording check runs and deployments).
+- [x] `TestE2EPushDeploysThroughCanary` (`integration`). It runs Postgres, server, agent, Caddy, zot, buildkitd, Mailpit and a fake GitHub (httptest, serving tarballs from a local git repo, recording check runs and deployments).
   - Signed push webhook for commit 1 → tests pass → built → v1 serves.
   - Push 2 → canary → promoted.
   - Push 3 has a failing handler at 30%: its tests pass (it is broken only under load), the canary breaches, it rolls back and an email shows why. The fake GitHub has the deployment status `failure` with the 5xx rate.
-- [ ] `TestE2EPullRequestPreview`: a PR webhook → preview at `pr-7-demo.e2e.test` → a comment with the URL → PR closed → preview gone.
-- [ ] Update `docs/PROGRESS.md`, `docs/DEVELOPMENT.md`, `docs/ROADMAP.md`, `docs/INSTALL.md` (GitHub App setup steps for the owner). Commit `test: phase 1b end-to-end pipelines`.
+- [x] `TestE2EPullRequestPreview`: a PR webhook → preview at `pr-7-demo.e2e.test` → a comment with the URL → PR closed → preview gone.
+- [x] Update `docs/PROGRESS.md`, `docs/DEVELOPMENT.md`, `docs/ROADMAP.md`, `docs/INSTALL.md` (GitHub App setup steps for the owner). Commit `test: phase 1b end-to-end pipelines`.
 
 ---
 

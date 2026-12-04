@@ -6,7 +6,8 @@ Updated at the end of every work session.
 ## Now
 - Phase 1b plan: [plans/2026-12-04-phase-1b-builds-pipelines.md](plans/2026-12-04-phase-1b-builds-pipelines.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1b Task 11 (end-to-end pipelines)
+- Current task: Phase 1b final review (whole branch, independent reviewer), then Phase 1c
+- Next plan (written, starts after the review): [plans/2026-12-04-phase-1c-domains-selfdeploy.md](plans/2026-12-04-phase-1c-domains-selfdeploy.md)
 
 ## Done
 - 2026-12-04: product locked, design, docs, Apache-2.0 licence, legacy Next.js dashboard removed, CNCF research ([CNCF.md](CNCF.md)), Phase 0 plan.
@@ -136,6 +137,17 @@ Updated at the end of every work session.
   - fixed on the way: image retention would have deleted every pipeline-built
     image after the first promotion (they are named by digest), so rollback
     could not have pulled its image
+- 2026-12-04, Phase 1b Task 11: end to end on real Postgres, BuildKit, zot,
+  Caddy, Mailpit and a fake GitHub serving a local git repository, on amd64
+  and arm64: a push is tested, built and released (checks green, deployment
+  success); the next push goes out by canary with no failed request; a push
+  that passes its tests but fails 30 % of requests is rolled back, the email
+  says why and GitHub's deployment fails with the 5xx rate; a pull request
+  gets a preview and a comment, and closing it removes the preview while
+  production keeps serving
+  - fixed on the way: hosts Zyphron does not serve got Caddy's empty 200
+    (looks like a live site); they now get 404. A run cut off by a server
+    restart left its GitHub check in progress; it now fails with the reason
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
@@ -216,4 +228,11 @@ These are never done automatically:
 - Opening a pull request from `go-rewrite` and merging it (PR #1 holds the design docs).
 - Tagging the first release (`v0.1.0`): the release workflow signs and publishes a draft.
 - Merging pull requests into `main`.
-- The new dashboard design (to be made with the owner).
+- The new dashboard design (to be made with the owner). The dashboard moved from
+  Phase 1c to Phase 1d so it starts after that design session; until then
+  everything is reachable from the CLI and the API.
+- Phase 1c will need (none done automatically): DNS records for the base domain
+  (`<base>` and `*.<base>`), a DNS provider token for wildcard certificates
+  (scoped to that zone), a Cloudflare token for the proxy switch, a second
+  machine for the outside-in watcher (a free OCI AMD micro instance in the
+  design), and the staging site file on the reference server's existing edge.
