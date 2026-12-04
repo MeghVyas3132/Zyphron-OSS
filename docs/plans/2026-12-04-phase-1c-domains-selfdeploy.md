@@ -187,7 +187,7 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
     - an HTTP→HTTPS redirect.
   - `api.TLSAsk` is a hostname set, swapped atomically each time a plan is published. The `ask` endpoint is reachable only on loopback and the zyphron network: it is served by the server's internal listener, never through the public route.
 
-- [ ] **Step 1:** Write the failing tests:
+- [x] **Step 1:** Write the failing tests:
   - `TestConfigTLSRoutesUseOnDemand`;
   - `TestConfigRedirectsHTTP`;
   - `TestAskAllowsOnlyServedHosts`: a plan host gives 200, a verified custom domain gives 200, a random subdomain gives 404, and a pending custom domain gives 404;
@@ -196,10 +196,10 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - Pebble with `PEBBLE_VA_ALWAYS_VALID=1`, Caddy with `acme_ca` set to Pebble, and the Pebble root trusted.
   - Assert an HTTPS GET with SNI `shop.e2e.test` returns 200, and its certificate's issuer is Pebble.
   - Assert SNI `stranger.e2e.test` fails the handshake, and Pebble's `/orders` counter is unchanged.
-- [ ] **Step 2:** Run the tests. Expected: FAIL.
-- [ ] **Step 3:** Implement. The `ask` server listens on `127.0.0.1:7801` and on the server container's zyphron network address in self-deploy (Task 9).
-- [ ] **Step 4:** Run `go test -race ./internal/proxy ./internal/server/api` and `go vet -tags integration ./...`. Expected: PASS, with the integration test passing in CI.
-- [ ] **Step 5:** Commit `feat(tls): automatic HTTPS with on-demand certificates for served hosts only`.
+- [x] **Step 2:** Run the tests. Expected: FAIL.
+- [x] **Step 3:** Implement. The `ask` server listens on `127.0.0.1:7801` and on the server container's zyphron network address in self-deploy (Task 9).
+- [x] **Step 4:** Run `go test -race ./internal/proxy ./internal/server/api` and `go vet -tags integration ./...`. Expected: PASS, with the integration test passing in CI.
+- [x] **Step 5:** Commit `feat(tls): automatic HTTPS with on-demand certificates for served hosts only`.
 
 ### Task 4: Wildcard certificates by DNS-01 and Zyphron's Caddy build
 

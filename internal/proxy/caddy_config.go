@@ -5,6 +5,7 @@ package proxy
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
@@ -17,7 +18,14 @@ type Options struct {
 	HTTPPort     int
 	HTTPSPort    int
 	AutoHTTPS    bool // let Caddy obtain certificates and redirect HTTP to HTTPS
-	AccessLog    bool // JSON access logs with the chosen upstream, for canary analysis
+	// ACME is the certificate authority (zero: Caddy's defaults, Let's Encrypt
+	// then ZeroSSL). Certificates are obtained on demand, at a host's first
+	// handshake, for hosts the ask check allows.
+	ACME ACME
+	// AskListen is where Caddy answers its own ask check, inside its container
+	// (default 127.0.0.1:7801). It allows exactly the hosts of the loaded routes.
+	AskListen string
+	AccessLog bool // JSON access logs with the chosen upstream, for canary analysis
 	// AccessLogFile writes the access log to this file (rolled at 20 MB, 3 kept)
 	// for the agent's tailer; empty means Caddy's default output (stderr).
 	AccessLogFile string
@@ -27,6 +35,16 @@ type Options struct {
 	// Caddy's network. Never on a public address.
 	ProbeListen string
 }
+
+// ACME says where certificates come from.
+type ACME struct {
+	CA           string   // directory URL; "" for Caddy's defaults
+	Email        string   // account contact, for expiry notices
+	TrustedRoots []string // PEM files the CA's own TLS is checked against (tests: Pebble)
+}
+
+// DefaultAskListen is where Caddy answers its on-demand ask check.
+const DefaultAskListen = "127.0.0.1:7801"
 
 // ProbeHeader names the upstream (host:port) a probe request goes to.
 const ProbeHeader = "X-Zyphron-Upstream"
@@ -87,19 +105,25 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 		"handle": []any{map[string]any{"handler": "static_response", "status_code": 404, "body": "No site is served at this address.\n"}},
 	})
 
-	listen := []string{":" + strconv.Itoa(orDefault(o.HTTPPort, 80))}
-	server := map[string]any{"listen": listen, "routes": caddyRoutes}
+	server := map[string]any{"listen": []string{":" + strconv.Itoa(orDefault(o.HTTPPort, 80))}, "routes": caddyRoutes}
+	servers := map[string]any{"zyphron": server}
+	apps := map[string]any{"http": map[string]any{
+		"http_port": orDefault(o.HTTPPort, 80), "https_port": orDefault(o.HTTPSPort, 443), "servers": servers,
+	}}
 	if o.AutoHTTPS {
-		server["listen"] = append(listen, ":"+strconv.Itoa(orDefault(o.HTTPSPort, 443)))
+		// HTTPS only: Caddy's automatic redirect server answers port 80 and its
+		// ACME HTTP challenges.
+		server["listen"] = []string{":" + strconv.Itoa(orDefault(o.HTTPSPort, 443))}
+		askListen := o.AskListen
+		if askListen == "" {
+			askListen = DefaultAskListen
+		}
+		servers["zyphron_ask"] = askServer(askListen, routes)
+		apps["tls"] = tlsApp(o.ACME, askListen)
 	} else {
 		server["automatic_https"] = map[string]any{"disable": true}
 	}
-	cfg := map[string]any{
-		"apps": map[string]any{"http": map[string]any{
-			"http_port": orDefault(o.HTTPPort, 80), "https_port": orDefault(o.HTTPSPort, 443),
-			"servers": map[string]any{"zyphron": server},
-		}},
-	}
+	cfg := map[string]any{"apps": apps}
 	if o.ProbeListen != "" {
 		cfg["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["zyphron_probe"] = map[string]any{
 			"listen":          []string{o.ProbeListen},
@@ -147,4 +171,44 @@ func accessLog(file string) map[string]any {
 		l["writer"] = map[string]any{"output": "file", "filename": file, "mode": "0644", "roll_size_mb": 20, "roll_keep": 3}
 	}
 	return l
+}
+
+// askServer answers Caddy's on-demand check: 200 for the hosts of routes, 404
+// for anything else. It lives in Caddy's own memory and is replaced with every
+// config, so a removed or unverified host is refused at once.
+func askServer(listen string, routes []plan.Route) map[string]any {
+	var hosts []string
+	for _, r := range routes {
+		hosts = append(hosts, r.Hosts...)
+	}
+	slices.Sort(hosts)
+	hosts = slices.Compact(hosts)
+	deny := map[string]any{"handle": []any{map[string]any{"handler": "static_response", "status_code": 404}}}
+	rs := []any{deny}
+	if len(hosts) > 0 {
+		allow := map[string]any{
+			"match":  []any{map[string]any{"path": []string{"/ask"}, "query": map[string]any{"domain": hosts}}},
+			"handle": []any{map[string]any{"handler": "static_response", "status_code": 200}},
+		}
+		rs = []any{allow, deny}
+	}
+	return map[string]any{"listen": []string{listen}, "automatic_https": map[string]any{"disable": true}, "routes": rs}
+}
+
+func tlsApp(a ACME, askListen string) map[string]any {
+	policy := map[string]any{"on_demand": true}
+	if a.CA != "" {
+		iss := map[string]any{"module": "acme", "ca": a.CA}
+		if a.Email != "" {
+			iss["email"] = a.Email
+		}
+		if len(a.TrustedRoots) > 0 {
+			iss["trusted_roots_pem_files"] = a.TrustedRoots
+		}
+		policy["issuers"] = []any{iss}
+	}
+	return map[string]any{"automation": map[string]any{
+		"policies":  []any{policy},
+		"on_demand": map[string]any{"permission": map[string]any{"module": "http", "endpoint": "http://" + askListen + "/ask"}},
+	}}
 }

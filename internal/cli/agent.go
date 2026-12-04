@@ -29,6 +29,7 @@ func newAgentCmd() *cobra.Command {
 	var interval time.Duration
 	var httpPort, httpsPort int
 	var autoHTTPS bool
+	var acme proxy.ACME
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "Run the node agent: keep this host matching the plan",
@@ -55,7 +56,7 @@ func newAgentCmd() *cobra.Command {
 					Client:       proxy.Client{Admin: caddyAdmin},
 					UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
 					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
-						AutoHTTPS: autoHTTPS, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
+						AutoHTTPS: autoHTTPS, ACME: acme, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
 				}
 				cfg.AccessLog = accessLog
 				if caddyProbe != "" && caddyProbeListen != "" {
@@ -82,5 +83,7 @@ func newAgentCmd() *cobra.Command {
 		"Caddy's access log, at the same path on the host and in the Caddy container (release analysis)")
 	f.StringVar(&jobSources, "job-sources", "/var/lib/zyphron/sources", `checkouts the server may hand to jobs live under this directory ("" = refuse them)`)
 	f.BoolVar(&autoHTTPS, "caddy-https", true, "let Caddy obtain certificates and redirect HTTP to HTTPS")
+	f.StringVar(&acme.CA, "acme-ca", os.Getenv("ZYPHRON_ACME_CA"), "ACME directory URL certificates come from (default: Let's Encrypt, then ZeroSSL) (or ZYPHRON_ACME_CA)")
+	f.StringVar(&acme.Email, "acme-email", os.Getenv("ZYPHRON_ACME_EMAIL"), "contact for the ACME account: certificate expiry notices (or ZYPHRON_ACME_EMAIL)")
 	return cmd
 }

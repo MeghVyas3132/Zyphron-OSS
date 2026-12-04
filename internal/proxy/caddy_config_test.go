@@ -244,3 +244,115 @@ func TestUnknownHostGets404(t *testing.T) {
 		t.Fatalf("empty config has no 404: %s", cfg)
 	}
 }
+
+type tlsConfig struct {
+	Apps struct {
+		HTTP struct {
+			HTTPPort  int `json:"http_port"`
+			HTTPSPort int `json:"https_port"`
+			Servers   map[string]struct {
+				Listen         []string         `json:"listen"`
+				AutomaticHTTPS map[string]any   `json:"automatic_https"`
+				Routes         []map[string]any `json:"routes"`
+			} `json:"servers"`
+		} `json:"http"`
+		TLS struct {
+			Automation struct {
+				Policies []struct {
+					OnDemand bool             `json:"on_demand"`
+					Issuers  []map[string]any `json:"issuers"`
+				} `json:"policies"`
+				OnDemand struct {
+					Permission map[string]any `json:"permission"`
+				} `json:"on_demand"`
+			} `json:"automation"`
+		} `json:"tls"`
+	} `json:"apps"`
+}
+
+func buildTLS(t *testing.T, routes []plan.Route, o Options) tlsConfig {
+	t.Helper()
+	b, err := BuildConfig(routes, dockerDNS, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c tlsConfig
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// Certificates are obtained at a host's first handshake, and only for hosts the
+// ask check allows; the ACME CA is configurable (Pebble in tests).
+func TestConfigTLSRoutesUseOnDemand(t *testing.T) {
+	c := buildTLS(t, basicRoutes(), Options{AutoHTTPS: true,
+		ACME: ACME{CA: "https://pebble:14000/dir", Email: "ops@example.com", TrustedRoots: []string{"/certs/root.pem"}}})
+	ps := c.Apps.TLS.Automation.Policies
+	if len(ps) != 1 || !ps[0].OnDemand || len(ps[0].Issuers) != 1 {
+		t.Fatalf("policies %+v", ps)
+	}
+	iss := ps[0].Issuers[0]
+	roots, _ := iss["trusted_roots_pem_files"].([]any)
+	if iss["module"] != "acme" || iss["ca"] != "https://pebble:14000/dir" || iss["email"] != "ops@example.com" ||
+		len(roots) != 1 || roots[0] != "/certs/root.pem" {
+		t.Fatalf("issuer %v", iss)
+	}
+	perm := c.Apps.TLS.Automation.OnDemand.Permission
+	if perm["module"] != "http" || perm["endpoint"] != "http://127.0.0.1:7801/ask" {
+		t.Fatalf("permission %v", perm)
+	}
+	// Without a CA: Caddy's defaults (Let's Encrypt, then ZeroSSL).
+	c = buildTLS(t, basicRoutes(), Options{AutoHTTPS: true})
+	if ps := c.Apps.TLS.Automation.Policies; len(ps) != 1 || !ps[0].OnDemand || len(ps[0].Issuers) != 0 {
+		t.Fatalf("default policies %+v", ps)
+	}
+}
+
+// With HTTPS the site server listens on 443 only, and Caddy's automatic
+// redirect answers port 80 (and its ACME HTTP challenges). Without HTTPS
+// there is no TLS app at all.
+func TestConfigRedirectsHTTP(t *testing.T) {
+	c := buildTLS(t, basicRoutes(), Options{AutoHTTPS: true, HTTPPort: 8080, HTTPSPort: 8443})
+	s := c.Apps.HTTP.Servers["zyphron"]
+	if len(s.Listen) != 1 || s.Listen[0] != ":8443" || s.AutomaticHTTPS != nil || c.Apps.HTTP.HTTPPort != 8080 {
+		t.Fatalf("https server %+v, http_port %d", s, c.Apps.HTTP.HTTPPort)
+	}
+	c = buildTLS(t, basicRoutes(), Options{})
+	s = c.Apps.HTTP.Servers["zyphron"]
+	if len(s.Listen) != 1 || s.Listen[0] != ":80" || s.AutomaticHTTPS["disable"] != true ||
+		len(c.Apps.TLS.Automation.Policies) != 0 {
+		t.Fatalf("plain server %+v, tls %+v", s, c.Apps.TLS)
+	}
+	if _, ok := c.Apps.HTTP.Servers["zyphron_ask"]; ok {
+		t.Fatal("ask server without HTTPS")
+	}
+}
+
+// The ask check allows exactly the hosts in the routes loaded with it (the
+// plan's hosts and verified custom domains), in Caddy's memory: nothing else
+// gets a certificate, and the list changes with each config load.
+func TestAskAllowsOnlyServedHosts(t *testing.T) {
+	routes := []plan.Route{
+		{Hosts: []string{"shop.zyphron.art", "www.shop.example"}, Upstreams: []plan.Upstream{{Service: "shop-web", Port: 8080, Weight: 1}}},
+		{Hosts: []string{"api.zyphron.art", "shop.zyphron.art"}, Upstreams: []plan.Upstream{{Service: "shop-api", Port: 3000, Weight: 1}}},
+	}
+	c := buildTLS(t, routes, Options{AutoHTTPS: true})
+	ask, ok := c.Apps.HTTP.Servers["zyphron_ask"]
+	if !ok || len(ask.Listen) != 1 || ask.Listen[0] != "127.0.0.1:7801" || ask.AutomaticHTTPS["disable"] != true || len(ask.Routes) != 2 {
+		t.Fatalf("ask server %+v", ask)
+	}
+	b, _ := json.Marshal(ask.Routes[0])
+	want := `"domain":["api.zyphron.art","shop.zyphron.art","www.shop.example"]`
+	if !strings.Contains(string(b), want) || !strings.Contains(string(b), `"path":["/ask"]`) || !strings.Contains(string(b), `"status_code":200`) {
+		t.Fatalf("allow route %s, want %s", b, want)
+	}
+	if b, _ := json.Marshal(ask.Routes[1]); !strings.Contains(string(b), `"status_code":404`) || strings.Contains(string(b), "match") {
+		t.Fatalf("deny route %s", b)
+	}
+	// No routes: everything is refused.
+	c = buildTLS(t, nil, Options{AutoHTTPS: true, AskListen: "0.0.0.0:7801"})
+	if ask := c.Apps.HTTP.Servers["zyphron_ask"]; len(ask.Routes) != 1 || ask.Listen[0] != "0.0.0.0:7801" {
+		t.Fatalf("ask server with no routes %+v", ask)
+	}
+}

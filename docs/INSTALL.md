@@ -81,6 +81,21 @@ record to the server's IP. Zyphron checks pending domains every minute and
 verified ones every six hours. A domain that stops pointing here keeps being
 served for three days, then is unrouted and the owner is emailed.
 
+## HTTPS
+
+Caddy serves every site over HTTPS and redirects plain HTTP. A certificate is
+obtained at a host's first visit, from Let's Encrypt (ZeroSSL if that fails),
+and only for hosts Zyphron serves: a project's names and custom domains once
+verified. Any other name gets no certificate, so nobody can make the server
+request certificates for names of their choosing. Ports 80 and 443 must reach
+Caddy. To get expiry notices, or to use another ACME CA, set in
+`/etc/zyphron/agent.env`:
+
+```sh
+ZYPHRON_ACME_EMAIL=ops@example.com
+# ZYPHRON_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory
+```
+
 ## Email about releases
 
 Every release decision is in the activity feed (`zyphron events --follow`).

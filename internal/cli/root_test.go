@@ -22,3 +22,18 @@ func TestVersionCommandPrintsVersion(t *testing.T) {
 		t.Fatalf("version output %q does not contain zyphron and %q", got, version.Version)
 	}
 }
+
+// The agent passes the ACME CA and contact to Caddy; empty means Caddy's
+// defaults (Let's Encrypt, then ZeroSSL).
+func TestAgentACMEFlags(t *testing.T) {
+	cmd, _, err := NewRoot().Find([]string{"agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"acme-ca", "acme-email"} {
+		f := cmd.Flags().Lookup(name)
+		if f == nil || f.DefValue != "" {
+			t.Fatalf("flag %s: %+v", name, f)
+		}
+	}
+}
