@@ -51,7 +51,7 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	s := &server{store: cfg.Store, log: log, model: cfg.Model, allocMB: cfg.AllocatableMB, notifier: cfg.Notifier, after: cfg.AfterPromotion,
-		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base}}
+		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base}, previewGoneHook: cfg.PreviewGone}
 	mux := http.NewServeMux()
 	if s.model != nil {
 		mux.Handle("POST /v1/projects", s.auth("owner", s.createProject))
@@ -91,19 +91,20 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 }
 
 type server struct {
-	store    Store
-	log      *slog.Logger
-	model    Model
-	allocMB  int
-	notifier Notifier
-	pub      *publisher
-	jobs     JobStore
-	runs     Runner
-	runStore RunStore
-	github   *GitHubConfig
-	states   *setupStates
-	after    func(context.Context) // after a promotion (retention)
-	afterMu  sync.Mutex
+	store           Store
+	log             *slog.Logger
+	model           Model
+	allocMB         int
+	notifier        Notifier
+	pub             *publisher
+	jobs            JobStore
+	runs            Runner
+	runStore        RunStore
+	github          *GitHubConfig
+	previewGoneHook func(ctx context.Context, project, service string)
+	states          *setupStates
+	after           func(context.Context) // after a promotion (retention)
+	afterMu         sync.Mutex
 }
 
 func (s *server) auth(kind string, next http.HandlerFunc) http.Handler {

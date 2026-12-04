@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
@@ -96,5 +100,47 @@ func TestNotifiersFanOut(t *testing.T) {
 	notifiers{noMail, a, b}.Notify([]release.Event{{Kind: release.KindPromoted}})
 	if a.n != 1 || b.n != 1 {
 		t.Fatalf("listeners got %d and %d events", a.n, b.n)
+	}
+}
+
+// A removed preview's images are deleted from the registry.
+func TestFreePreviewImages(t *testing.T) {
+	var mu sync.Mutex
+	var deleted []string
+	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v2/shop/pr7-web/tags/list":
+			_, _ = w.Write([]byte(`{"name":"shop/pr7-web","tags":["p1","p2"]}`))
+		case r.Method == "HEAD" && strings.HasPrefix(r.URL.Path, "/v2/shop/pr7-web/manifests/"):
+			w.Header().Set("Docker-Content-Digest", "sha256:"+strings.TrimPrefix(r.URL.Path, "/v2/shop/pr7-web/manifests/"))
+		case r.Method == "DELETE":
+			deleted = append(deleted, r.URL.Path)
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer reg.Close()
+	freePreviewImages(reg.URL, slog.New(slog.DiscardHandler))(context.Background(), "shop", "pr7-web")
+	slices.Sort(deleted)
+	if want := []string{"/v2/shop/pr7-web/manifests/sha256:p1", "/v2/shop/pr7-web/manifests/sha256:p2"}; !slices.Equal(deleted, want) {
+		t.Fatalf("deleted %v", deleted)
+	}
+	if freePreviewImages("", nil) != nil {
+		t.Fatal("no registry: there is nothing to free")
+	}
+}
+
+// Preview releases go to the feed and GitHub, not to email.
+func TestPreviewEventsNotMailed(t *testing.T) {
+	c := &countNotifier{}
+	noPreviews{c}.Notify([]release.Event{
+		{Service: "shop-web", Kind: release.KindPromoted},
+		{Service: "shop-pr12-web", Kind: release.KindRolledBack},
+	})
+	if c.n != 1 {
+		t.Fatalf("mailed %d events", c.n)
 	}
 }

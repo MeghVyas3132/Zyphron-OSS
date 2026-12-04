@@ -96,8 +96,13 @@ zyphron services link shop/web --repo acme/shop --branch main
 ```
 
 A push to `main` now runs the pipeline (checkout, tests, build, release). A
-pull request from the same repository is built and tested but never released
-to production; pull requests from forks are ignored. `zyphron run shop/web`
+pull request from the same repository is built, tested and deployed as a
+preview at `pr-<n>-<project>.<domain>` (256 MB, linked from a comment on the
+pull request), never to production; closing it removes the preview and its
+images. A project keeps three previews: a fourth removes the oldest.
+Previews get the service's environment, so they reach the same databases and
+APIs unless `zyphron.yaml` overrides them (`preview: env:`) or turns previews
+off (`preview: enabled: false`). Pull requests from forks are ignored. `zyphron run shop/web`
 runs the deploy branch by hand. The app's private key and webhook secret are
 stored encrypted with the master key (`/etc/zyphron/secrets/master.key`).
 

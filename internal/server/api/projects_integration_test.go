@@ -6,10 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
@@ -21,6 +25,7 @@ type env struct {
 	d     *db.DB
 	h     http.Handler
 	rel   Releaser
+	gone  chan string // previews whose images were freed
 	owner string
 	agent string
 }
@@ -39,9 +44,11 @@ func newEnv(t *testing.T, allocatableMB int) *env {
 	}
 	owner, _ := d.CreateToken(ctx, "owner")
 	agent, _ := d.CreateToken(ctx, "agent")
-	h, rel := NewServer(Config{Store: d, Model: d, AllocatableMB: allocatableMB,
-		Base: compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256}})
-	return &env{t: t, d: d, h: h, rel: rel, owner: owner, agent: agent}
+	e := &env{t: t, d: d, owner: owner, agent: agent, gone: make(chan string, 10)}
+	e.h, e.rel = NewServer(Config{Store: d, Model: d, AllocatableMB: allocatableMB,
+		Base:        compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256},
+		PreviewGone: func(_ context.Context, project, service string) { e.gone <- project + "/" + service }})
+	return e
 }
 
 func (e *env) call(method, path, body string, want int) map[string]any {
@@ -230,5 +237,95 @@ func TestPipelineReleaseIsPublished(t *testing.T) {
 	}
 	if _, err := e.rel.CreateRelease(ctx, "demo", "nope", "x", ""); !errors.Is(err, compile.ErrNotFound) {
 		t.Fatalf("unknown service: %v", err)
+	}
+}
+
+func TestPreviewLifecycle(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	ctx := context.Background()
+	prodRel, err := e.rel.CreateRelease(ctx, "demo", "web", "127.0.0.1:5000/demo/web@sha256:prod", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.promote(prodRel)
+	e.call("PUT", "/v1/projects/demo/services/pr1-x", `{"port":8080}`, http.StatusBadRequest) // kept for previews
+
+	pr := func(n int) pipeline.Request {
+		return pipeline.Request{Project: "demo", Service: "web", PR: n, Branch: fmt.Sprintf("pr-%d", n)}
+	}
+	url, err := e.rel.Preview(ctx, pr(1), "127.0.0.1:5000/demo/pr1-web@sha256:1", map[string]string{"MODE": "preview"})
+	if err != nil || url != "https://pr-1-demo.zyphron.test" {
+		t.Fatalf("preview: %q, %v", url, err)
+	}
+	p := e.plan()
+	var pv *plan.Service
+	for i := range p.Services {
+		if p.Services[i].ID() == "demo-pr1-web" {
+			pv = &p.Services[i]
+		}
+	}
+	if pv == nil || pv.Candidate == nil || pv.Candidate.Container.MemoryMB != 256 || pv.Candidate.Container.Env["MODE"] != "preview" ||
+		pv.Strategy != plan.StrategyBlueGreen {
+		t.Fatalf("preview service %+v", pv)
+	}
+	for n := 2; n <= 4; n++ {
+		if _, err := e.rel.Preview(ctx, pr(n), fmt.Sprintf("127.0.0.1:5000/demo/pr%d-web@sha256:%d", n, n), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := map[string]bool{}
+	for _, s := range e.plan().Services {
+		ids[s.ID()] = true
+	}
+	if ids["demo-pr1-web"] || !ids["demo-pr2-web"] || !ids["demo-pr4-web"] || !ids["demo-web"] {
+		t.Fatalf("after a 4th preview: %v", ids)
+	}
+	evs, _ := e.d.EventsAfter(ctx, 0, 100)
+	evicted := false
+	for _, ev := range evs {
+		evicted = evicted || (ev.Kind == "preview.evicted" && ev.Service == "demo-pr1-web")
+	}
+	if !evicted {
+		t.Fatalf("no eviction event in %+v", evs)
+	}
+
+	e.rel.ClosePR(ctx, github.Link{Project: "demo", Service: "web"}, 3)
+	e.rel.ClosePR(ctx, github.Link{Project: "demo", Service: "web"}, 99) // no preview: nothing happens
+	for _, s := range e.plan().Services {
+		if s.ID() == "demo-pr3-web" {
+			t.Fatal("closed pull request's preview still in the plan")
+		}
+	}
+	if s := e.plan().Services[0]; s.ID() != "demo-web" || s.Stable == nil || s.Stable.ReleaseID != prodRel || s.Candidate != nil {
+		t.Fatalf("production changed: %+v", s)
+	}
+}
+
+func TestPRClosedTearsDown(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	ctx := context.Background()
+	if _, err := e.rel.Preview(ctx, pipeline.Request{Project: "demo", Service: "web", PR: 7}, "127.0.0.1:5000/demo/pr7-web@sha256:7", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.plan().Routes) != 1 || e.plan().Routes[0].Hosts[0] != "pr-7-demo.zyphron.test" {
+		t.Fatalf("routes %+v", e.plan().Routes)
+	}
+	e.rel.ClosePR(ctx, github.Link{Project: "demo", Service: "web"}, 7)
+	if p := e.plan(); len(p.Services) != 0 || len(p.Routes) != 0 {
+		t.Fatalf("after close: %+v", p)
+	}
+	select {
+	case got := <-e.gone:
+		if got != "demo/pr7-web" {
+			t.Fatalf("freed %s", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the preview's images were not freed")
+	}
+	evs, _ := e.d.EventsAfter(ctx, 0, 100)
+	if len(evs) == 0 || evs[len(evs)-1].Kind != "preview.closed" || !strings.Contains(evs[len(evs)-1].Message, "#7") {
+		t.Fatalf("feed %+v", evs)
 	}
 }

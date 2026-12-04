@@ -57,9 +57,13 @@ type TestConfig struct {
 
 // PreviewConfig controls pull-request previews.
 type PreviewConfig struct {
-	Enabled  bool `yaml:"enabled"`
-	TTLHours int  `yaml:"ttl_hours"`
+	Enabled  *bool             `yaml:"enabled"` // nil: on
+	TTLHours int               `yaml:"ttl_hours"`
+	Env      map[string]string `yaml:"env"` // overrides the service's env in previews
 }
+
+// On reports whether pull requests get previews (they do unless turned off).
+func (p PreviewConfig) On() bool { return p.Enabled == nil || *p.Enabled }
 
 // LoadConfig reads dir/zyphron.yaml; it returns nil without error when there is none.
 func LoadConfig(dir string) (*Config, error) {

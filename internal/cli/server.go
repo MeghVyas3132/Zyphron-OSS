@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -116,20 +117,24 @@ func newServerCmd() *cobra.Command {
 				return err
 			}
 			var ghCfg *api.GitHubConfig
-			listeners := notifiers{notifier}
+			var hook *github.Webhook
+			listeners := notifiers{noPreviews{notifier}}
 			if gh != nil {
 				reporter := &github.Reporter{Apps: gh, Logs: d, Deployments: d, Feed: d, Log: log}
 				defer reporter.Close()
 				runner.Observer = reporter
 				listeners = append(listeners, reporter)
-				ghCfg = &api.GitHubConfig{PublicURL: publicURL, App: gh, Links: d,
-					Webhook: &github.Webhook{Store: hookStore{DB: d, Settings: gh}, Runs: runner, Log: log}}
+				hook = &github.Webhook{Store: hookStore{DB: d, Settings: gh}, Runs: runner, Log: log}
+				ghCfg = &api.GitHubConfig{PublicURL: publicURL, App: gh, Links: d, Webhook: hook}
 			}
 			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runner, RunStore: d, GitHub: ghCfg, Log: log,
 				Base:          compile.Base{Domain: domain, Network: network, DefaultMemoryMB: defaultMemMB},
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
-				AfterPromotion: retention(registryURL, d, log)})
-			runner.Releaser = releaser
+				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
+			runner.Releaser, runner.Preview = releaser, releaser.Preview
+			if hook != nil {
+				hook.PRs = releaser // a closed pull request's preview is removed
+			}
 			srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 			errc := make(chan error, 1)
 			go func() { errc <- srv.ListenAndServe() }()
@@ -381,5 +386,36 @@ type notifiers []api.Notifier
 func (ns notifiers) Notify(evs []release.Event) {
 	for _, n := range ns {
 		n.Notify(evs)
+	}
+}
+
+// freePreviewImages deletes a removed preview's images (its own repository
+// in the registry); the registry's garbage collector frees the space.
+func freePreviewImages(registryURL string, log *slog.Logger) func(ctx context.Context, project, service string) {
+	if registryURL == "" {
+		return nil
+	}
+	return func(ctx context.Context, project, service string) {
+		if err := registry.Retain(ctx, registry.Client{Base: registryURL}, project+"/"+service, nil); err != nil {
+			log.Error("free preview images", "project", project, "service", service, "err", err)
+		}
+	}
+}
+
+var previewEventRe = regexp.MustCompile(`-pr[0-9]+-`)
+
+// noPreviews keeps preview releases out of email: they are in the feed and
+// on the pull request.
+type noPreviews struct{ n api.Notifier }
+
+func (p noPreviews) Notify(evs []release.Event) {
+	out := make([]release.Event, 0, len(evs))
+	for _, e := range evs {
+		if !previewEventRe.MatchString(e.Service) {
+			out = append(out, e)
+		}
+	}
+	if len(out) > 0 {
+		p.n.Notify(out)
 	}
 }

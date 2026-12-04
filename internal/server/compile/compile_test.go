@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -154,5 +155,89 @@ func TestFitsCountsRunningVersions(t *testing.T) {
 	}
 	if err := Fits(snap, 799, base); err == nil || !strings.Contains(err.Error(), "799") {
 		t.Fatalf("799 MB: %v", err)
+	}
+}
+
+func preview(of Service, pr int, image string) Service {
+	return Service{Name: PreviewName(of.Name, pr), PreviewPR: pr, PreviewOf: of.Name, Port: of.Port, Replicas: 1,
+		Strategy: plan.StrategyBlueGreen, MemoryMB: 256, Candidate: &Release{ID: fmt.Sprintf("rp%d", pr), Image: image}}
+}
+
+func TestPreviewHostOneLabelDeep(t *testing.T) {
+	w := web("r1", "")
+	api := Service{Name: "api", Port: 3000, Stable: &Release{ID: "r1", Image: "api:1"}}
+	p := Compile(Snapshot{Projects: []Project{{Name: "shop", Services: []Service{
+		w, api, preview(w, 12, "web:pr"), preview(api, 12, "api:pr"), preview(w, 7, "web:pr7"),
+	}}}}, base)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	hosts := map[string][]string{}
+	for _, r := range p.Routes {
+		hosts[r.Upstreams[0].Service] = r.Hosts
+	}
+	want := map[string][]string{
+		"shop-web":      {"shop.zyphron.art"},
+		"shop-api":      {"api-shop.zyphron.art"},
+		"shop-pr12-web": {"pr-12-shop.zyphron.art"},
+		"shop-pr12-api": {"pr-12-api-shop.zyphron.art"},
+		"shop-pr7-web":  {"pr-7-shop.zyphron.art"},
+	}
+	if len(hosts) != len(want) {
+		t.Fatalf("routes = %v", hosts)
+	}
+	for svc, h := range want {
+		if !slices.Equal(hosts[svc], h) {
+			t.Fatalf("%s hosts = %v, want %v", svc, hosts[svc], h)
+		}
+		if strings.Count(strings.TrimSuffix(h[0], ".zyphron.art"), ".") != 0 {
+			t.Fatalf("%s is more than one label under the base domain", h[0])
+		}
+	}
+	if got := PreviewHost(Project{Name: "shop", Services: []Service{w, api}}, api, 12, base); got != "pr-12-api-shop.zyphron.art" {
+		t.Fatalf("PreviewHost = %q", got)
+	}
+}
+
+// Previews never change what production serves: same services, same routes.
+func TestPreviewNeverTouchesProduction(t *testing.T) {
+	w := web("r1", "r2")
+	prod := Compile(Snapshot{Projects: []Project{{Name: "shop", Services: []Service{w}}}}, base)
+	// A preview listed first (as if created earlier) still never takes the bare name.
+	withPreviews := Compile(Snapshot{Projects: []Project{{Name: "shop", Services: []Service{preview(w, 3, "web:pr3"), w, preview(w, 4, "web:pr4")}}}}, base)
+	var services []plan.Service
+	var routes []plan.Route
+	for _, s := range withPreviews.Services {
+		if !strings.HasPrefix(s.Name, "pr") {
+			services = append(services, s)
+		}
+	}
+	for _, r := range withPreviews.Routes {
+		if !strings.HasPrefix(r.Upstreams[0].Service, "shop-pr") {
+			routes = append(routes, r)
+		}
+	}
+	if len(services) != 1 || len(routes) != 1 || !slices.Equal(routes[0].Hosts, prod.Routes[0].Hosts) ||
+		services[0].Stable.ReleaseID != "r1" || services[0].Candidate.ReleaseID != "r2" {
+		t.Fatalf("production with previews: %+v %+v, without: %+v", services, routes, prod.Routes)
+	}
+	for _, s := range withPreviews.Services {
+		if strings.HasPrefix(s.Name, "pr") && (s.Strategy != plan.StrategyBlueGreen || s.Candidate.ReleaseCommand != nil) {
+			t.Fatalf("preview %+v", s)
+		}
+	}
+}
+
+func TestPreviewLimitEvictsOldest(t *testing.T) {
+	w := web("r1", "")
+	proj := Project{Name: "shop", Services: []Service{w, preview(w, 1, "a"), preview(w, 2, "b"), preview(w, 3, "c"), preview(w, 4, "d")}}
+	if got := PreviewsToEvict(proj, 3); !slices.Equal(got, []string{"pr1-web"}) {
+		t.Fatalf("evict %v", got)
+	}
+	if got := PreviewsToEvict(proj, 5); len(got) != 0 {
+		t.Fatalf("evict under the limit: %v", got)
+	}
+	if !Reserved("pr12-web") || Reserved("prod") || Reserved("press-x") {
+		t.Fatal("reserved names")
 	}
 }

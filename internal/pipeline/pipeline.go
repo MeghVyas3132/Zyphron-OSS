@@ -14,6 +14,7 @@ import (
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 )
 
 // Steps of a run, in order.
@@ -103,7 +104,8 @@ type Runner struct {
 	PushRepo, PullRepo string
 	// Preview deploys a pull request's image to its preview and returns the
 	// preview's URL. Nil: pull request runs stop after the build.
-	Preview func(ctx context.Context, req Request, image string) (string, error)
+	// env overrides the service's env (zyphron.yaml's preview settings).
+	Preview func(ctx context.Context, req Request, image string, env map[string]string) (string, error)
 	// Observer, if set, hears about the run's progress (status on GitHub).
 	Observer Observer
 
@@ -286,6 +288,11 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 		return failed(StepBuild, err)
 	}
 	repo := req.Project + "/" + req.Service
+	if req.PR != 0 {
+		// A pull request's images have their own repository: production's
+		// retention never touches them, and closing the pull request frees them.
+		repo = req.Project + "/" + compile.PreviewName(req.Service, req.PR)
+	}
 	digest, err := r.Builder.Build(ctx, spec, dir, r.PushRepo+"/"+repo+":"+id, logTo(StepBuild))
 	if err != nil || ctx.Err() != nil {
 		return failed(StepBuild, err)
@@ -300,14 +307,18 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 	image := r.PullRepo + "/" + repo + "@" + digest
 	if req.PR != 0 {
 		// A pull request never releases to production: it goes to its preview.
-		if r.Preview == nil {
-			_, _ = io.WriteString(logTo(StepRelease), "=> pull request: built and tested; previews are not set up, nothing deployed\n")
+		if r.Preview == nil || !spec.Preview.On() {
+			why := "previews are not set up"
+			if !spec.Preview.On() {
+				why = "previews are off in zyphron.yaml"
+			}
+			_, _ = fmt.Fprintf(logTo(StepRelease), "=> pull request: built and tested; %s, nothing deployed\n", why)
 			set(StepRelease, StatusSkipped)
 			_ = r.Store.SetRun(bk, id, StatusPassed)
 			return StatusPassed
 		}
 		set(StepRelease, StatusRunning)
-		url, err := r.Preview(ctx, req, image)
+		url, err := r.Preview(ctx, req, image, spec.Preview.Env)
 		if err != nil {
 			return failed(StepRelease, fmt.Errorf("preview: %w", err))
 		}

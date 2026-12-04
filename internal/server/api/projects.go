@@ -20,6 +20,7 @@ import (
 type Model interface {
 	CreateProject(ctx context.Context, name string) error
 	PutService(ctx context.Context, project string, s compile.Service) error
+	DeleteService(ctx context.Context, project, name string) error
 	CreateRelease(ctx context.Context, project, service, image, strategy string) (string, error)
 	SetAction(ctx context.Context, project, service, action string) (int64, error)
 	Snapshot(ctx context.Context) (compile.Snapshot, error)
@@ -39,6 +40,9 @@ type Config struct {
 	Runs          Runner   // nil: no pipeline API
 	RunStore      RunStore
 	GitHub        *GitHubConfig // nil: no GitHub routes
+	// PreviewGone runs (in the background) after a preview is removed:
+	// deleting its images.
+	PreviewGone func(ctx context.Context, project, service string)
 	// AfterPromotion runs (in the background, one at a time) after a release is
 	// promoted: image retention.
 	AfterPromotion func(ctx context.Context)
@@ -194,6 +198,10 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 // once (so a change must fit in memory); the rest applies with the next deploy.
 func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	project, name := r.PathValue("p"), r.PathValue("s")
+	if compile.Reserved(name) {
+		writeError(w, http.StatusBadRequest, "service names starting with pr<n>- are kept for pull request previews")
+		return
+	}
 	var raw map[string]json.RawMessage
 	if !decode(w, r, &raw) {
 		return

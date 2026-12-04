@@ -91,3 +91,43 @@ func TestGitHubDeployments(t *testing.T) {
 		t.Fatalf("deployment replaced: %d", id)
 	}
 }
+
+func TestPreviewServices(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	if err := d.CreateProject(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutService(ctx, "shop", compile.Service{Name: "web", Port: 8080, Replicas: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutService(ctx, "shop", compile.Service{Name: "pr1-x", Port: 8080, Replicas: 1}); !errors.Is(err, compile.ErrInvalid) {
+		t.Fatalf("a service named like a preview: %v", err)
+	}
+	pv := compile.Service{Name: "pr12-web", PreviewPR: 12, PreviewOf: "web", Port: 8080, Replicas: 1, MemoryMB: 256}
+	if err := d.PutService(ctx, "shop", pv); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := d.Snapshot(ctx)
+	if err != nil || len(snap.Projects[0].Services) != 2 {
+		t.Fatalf("snapshot %+v, %v", snap, err)
+	}
+	if s := snap.Projects[0].Services[1]; s.Name != "pr12-web" || s.PreviewPR != 12 || s.PreviewOf != "web" {
+		t.Fatalf("preview %+v", s)
+	}
+	if s := snap.Projects[0].Services[0]; s.PreviewPR != 0 || s.PreviewOf != "" {
+		t.Fatalf("production %+v", s)
+	}
+	if _, err := d.CreateRelease(ctx, "shop", "pr12-web", "img:1", "blue-green"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeleteService(ctx, "shop", "pr12-web"); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ := d.Snapshot(ctx); len(snap.Projects[0].Services) != 1 {
+		t.Fatalf("after delete %+v", snap.Projects[0].Services)
+	}
+	if err := d.DeleteService(ctx, "shop", "pr12-web"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("delete twice: %v", err)
+	}
+}

@@ -1,0 +1,126 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"strings"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+)
+
+// Feed event kinds of previews.
+const (
+	KindPreviewEvicted = "preview.evicted"
+	KindPreviewClosed  = "preview.closed"
+)
+
+// previewMemoryMB is every preview's memory limit.
+const previewMemoryMB = 256
+
+// Preview deploys a pull request's image as the preview of req's service and
+// returns its URL (pipeline.Runner.Preview). The preview copies the
+// service's port, health path and env (with env's overrides) and never runs
+// the release command; a project keeps compile.PreviewLimit previews, the
+// oldest beyond them is removed.
+func (r Releaser) Preview(ctx context.Context, req pipeline.Request, image string, env map[string]string) (string, error) {
+	s := r.s
+	s.pub.mu.Lock()
+	defer s.pub.mu.Unlock()
+	snap, err := s.model.Snapshot(ctx)
+	if err != nil {
+		return "", err
+	}
+	parent, ok := findService(snap, req.Project, req.Service)
+	if !ok || parent.PreviewPR != 0 {
+		return "", fmt.Errorf("service %s/%s: %w", req.Project, req.Service, compile.ErrNotFound)
+	}
+	if req.PR <= 0 {
+		return "", errors.New("a preview needs a pull request number")
+	}
+	host := compile.PreviewHost(projectOf(snap, req.Project), *parent, req.PR, s.pub.base)
+	if label, _, _ := strings.Cut(host, "."); len(label) > 63 {
+		return "", fmt.Errorf("preview host %s is longer than a DNS label allows; shorten the project or service name", host)
+	}
+	merged := maps.Clone(parent.Env)
+	if merged == nil {
+		merged = map[string]string{}
+	}
+	maps.Copy(merged, env)
+	name := compile.PreviewName(parent.Name, req.PR)
+	pv := compile.Service{Name: name, PreviewPR: req.PR, PreviewOf: parent.Name, Port: parent.Port, Replicas: 1,
+		Strategy: plan.StrategyBlueGreen, Env: merged, MemoryMB: previewMemoryMB, CPUs: parent.CPUs, HealthPath: parent.HealthPath}
+	if err := s.model.PutService(ctx, req.Project, pv); err != nil {
+		return "", err
+	}
+	if snap, err = s.model.Snapshot(ctx); err != nil {
+		return "", err
+	}
+	for _, old := range compile.PreviewsToEvict(projectOf(snap, req.Project), compile.PreviewLimit) {
+		if err := s.model.DeleteService(ctx, req.Project, old); err != nil {
+			return "", err
+		}
+		s.previewGone(ctx, req.Project, old, KindPreviewEvicted,
+			fmt.Sprintf("preview %s removed: a project keeps %d previews and a newer pull request needed room", old, compile.PreviewLimit))
+	}
+	rel, rev, err := s.startRelease(ctx, req.Project, name, image, "", true)
+	if err != nil {
+		return "", err
+	}
+	if err := s.store.Audit(ctx, "pipeline", "preview.deploy",
+		map[string]any{"project": req.Project, "service": name, "release": rel, "image": image, "revision": rev}); err != nil {
+		s.log.Error("audit", "err", err)
+	}
+	return "https://" + host, nil
+}
+
+// ClosePR removes the preview of l's service for pull request pr, if there
+// is one (github.PRCloser).
+func (r Releaser) ClosePR(ctx context.Context, l github.Link, pr int) {
+	s := r.s
+	s.pub.mu.Lock()
+	defer s.pub.mu.Unlock()
+	name := compile.PreviewName(l.Service, pr)
+	err := s.model.DeleteService(ctx, l.Project, name)
+	if errors.Is(err, compile.ErrNotFound) {
+		return
+	}
+	if err == nil {
+		_, err = s.pub.publish(ctx, nil)
+	}
+	if err != nil {
+		s.log.Error("close preview", "project", l.Project, "service", name, "err", err)
+		return
+	}
+	s.previewGone(ctx, l.Project, name, KindPreviewClosed, fmt.Sprintf("preview %s removed: pull request #%d was closed", name, pr))
+}
+
+// previewGone records a removed preview in the feed and frees its images.
+func (s *server) previewGone(ctx context.Context, project, name, kind, msg string) {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	ev := release.Event{ID: "preview-" + hex.EncodeToString(b), Service: project + "-" + name, Kind: kind, Message: msg, At: time.Now().UTC()}
+	if _, err := s.store.RecordEvents(context.WithoutCancel(ctx), []release.Event{ev}); err != nil {
+		s.log.Error("feed", "err", err)
+	}
+	if s.previewGoneHook != nil {
+		go s.previewGoneHook(context.WithoutCancel(ctx), project, name)
+	}
+}
+
+func projectOf(snap compile.Snapshot, name string) compile.Project {
+	for _, p := range snap.Projects {
+		if p.Name == name {
+			return p
+		}
+	}
+	return compile.Project{Name: name}
+}

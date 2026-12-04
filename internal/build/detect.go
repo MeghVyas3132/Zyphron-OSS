@@ -40,6 +40,7 @@ type Spec struct {
 	Port       int    // 0: unknown
 	Tests      [][]string
 	TestImage  string
+	Preview    PreviewConfig // zyphron.yaml's preview settings
 	Warnings   []string
 }
 
@@ -75,6 +76,9 @@ func Detect(dir string) (Spec, error) {
 	}
 	if stack != nil {
 		s.Tests, s.TestImage = stack.spec.Tests, stack.spec.TestImage
+	}
+	if cfg != nil {
+		s.Preview = cfg.Preview
 	}
 	if svc.Build.Context != "" {
 		s.Context = filepath.ToSlash(filepath.Clean(svc.Build.Context))

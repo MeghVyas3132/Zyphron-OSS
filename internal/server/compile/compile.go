@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
@@ -52,6 +53,8 @@ type Service struct {
 	Hosts          []string // custom domains
 	ReleaseCommand []string // runs before the candidate takes traffic
 	RequireTests   bool     // pipelines deploy only with passing tests
+	PreviewPR      int      // a pull request's preview: its number (0: not a preview)
+	PreviewOf      string   // a preview's production service
 	Stable         *Release // last promoted release
 	Candidate      *Release // release in progress
 	Action         string
@@ -91,6 +94,9 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 			if s.Stable == nil && s.Candidate == nil {
 				continue // nothing built yet
 			}
+			if s.PreviewPR != 0 {
+				s.ReleaseCommand = nil // a preview never runs migrations
+			}
 			ps := plan.Service{Project: proj.Name, Name: s.Name, Port: s.Port, Replicas: s.Replicas, HealthPath: s.HealthPath,
 				Strategy: s.Strategy, Action: s.Action, ActionRevision: s.ActionRevision}
 			pol := plan.DefaultReleasePolicy()
@@ -111,11 +117,16 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 			if s.Port == 0 {
 				continue
 			}
-			label := s.Name + "-" + proj.Name
-			if !bareTaken {
-				label, bareTaken = proj.Name, true
+			var hosts []string
+			if s.PreviewPR != 0 {
+				hosts = []string{PreviewHost(proj, Service{Name: s.PreviewOf}, s.PreviewPR, base)}
+			} else {
+				label := s.Name + "-" + proj.Name
+				if !bareTaken {
+					label, bareTaken = proj.Name, true
+				}
+				hosts = append([]string{label + "." + base.Domain}, s.Hosts...)
 			}
-			hosts := append([]string{label + "." + base.Domain}, s.Hosts...)
 			p.Routes = append(p.Routes, plan.Route{Hosts: hosts, HealthPath: s.HealthPath,
 				Upstreams: []plan.Upstream{{Service: ps.ID(), Port: s.Port, Weight: 1}}})
 		}
@@ -183,4 +194,50 @@ func Fits(snap Snapshot, allocatableMB int, base Base) error {
 		return fmt.Errorf("not enough memory: running services would need %d MB of limits, the server can allocate %d MB; lower replicas or a memory limit, or free memory", need, allocatableMB)
 	}
 	return nil
+}
+
+// PreviewLimit is how many previews a project keeps; a newer one evicts the oldest.
+const PreviewLimit = 3
+
+var reservedRe = regexp.MustCompile(`^pr[0-9]+-`)
+
+// Reserved reports whether name is kept for previews (pr<n>-...).
+func Reserved(name string) bool { return reservedRe.MatchString(name) }
+
+// PreviewName is the service name of service's preview for pull request pr.
+func PreviewName(service string, pr int) string { return fmt.Sprintf("pr%d-%s", pr, service) }
+
+// barer is the project's service that has the bare project name: the first
+// routed, deployed production service.
+func barer(proj Project) string {
+	for _, s := range proj.Services {
+		if s.PreviewPR == 0 && s.Port != 0 && (s.Stable != nil || s.Candidate != nil) {
+			return s.Name
+		}
+	}
+	return ""
+}
+
+// PreviewHost is the hostname of of's preview for pull request pr, one label
+// under the base domain: pr-<n>-<project> for the service with the bare
+// project name, pr-<n>-<service>-<project> for the others.
+func PreviewHost(proj Project, of Service, pr int, base Base) string {
+	if b := barer(proj); b == "" || b == of.Name {
+		return fmt.Sprintf("pr-%d-%s.%s", pr, proj.Name, base.Domain)
+	}
+	return fmt.Sprintf("pr-%d-%s-%s.%s", pr, of.Name, proj.Name, base.Domain)
+}
+
+// PreviewsToEvict returns the project's oldest previews beyond limit.
+func PreviewsToEvict(proj Project, limit int) []string {
+	var previews []string
+	for _, s := range proj.Services { // creation order: oldest first
+		if s.PreviewPR != 0 {
+			previews = append(previews, s.Name)
+		}
+	}
+	if len(previews) <= limit {
+		return nil
+	}
+	return previews[:len(previews)-limit]
 }

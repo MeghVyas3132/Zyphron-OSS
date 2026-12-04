@@ -333,14 +333,14 @@ func TestPRRunNeverReleasesToProduction(t *testing.T) {
 
 	var previews []string
 	g = newRig(t, nodeApp)
-	g.r.Preview = func(_ context.Context, req Request, image string) (string, error) {
-		previews = append(previews, fmt.Sprintf("%s/%s#%d %s", req.Project, req.Service, req.PR, image))
+	g.r.Preview = func(_ context.Context, req Request, image string, env map[string]string) (string, error) {
+		previews = append(previews, fmt.Sprintf("%s/%s#%d %s %v", req.Project, req.Service, req.PR, image, env))
 		return "https://pr-12-shop.example.test", nil
 	}
 	id, _ = g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", PR: 12, Branch: "pr-12", Ref: "abc"})
 	st, steps, logs = waitDone(t, g, id)
 	if st != StatusPassed || steps[StepRelease] != StatusPassed || len(g.rel.releases) != 0 ||
-		len(previews) != 1 || previews[0] != "shop/web#12 127.0.0.1:5000/shop/web@sha256:feed" || !strings.Contains(logs, "https://pr-12-shop.example.test") {
+		len(previews) != 1 || previews[0] != "shop/web#12 127.0.0.1:5000/shop/pr12-web@sha256:feed map[]" || !strings.Contains(logs, "https://pr-12-shop.example.test") {
 		t.Fatalf("run %s, steps %v, previews %v, releases %v\n%s", st, steps, previews, g.rel.releases, logs)
 	}
 }
@@ -385,10 +385,50 @@ func TestObserverSeesStepsReleaseAndPreview(t *testing.T) {
 			t.Fatalf("observer lacks %q:\n%s", want, got)
 		}
 	}
-	g.r.Preview = func(context.Context, Request, string) (string, error) { return "https://pr-3.example.test", nil }
+	g.r.Preview = func(context.Context, Request, string, map[string]string) (string, error) {
+		return "https://pr-3.example.test", nil
+	}
 	id, _ = g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", PR: 3, Branch: "pr-3", Ref: "abc"})
 	waitDone(t, g, id)
 	if got := strings.Join(obs.events, "\n"); !strings.Contains(got, id+" preview https://pr-3.example.test pr=3") {
 		t.Fatalf("no preview event:\n%s", got)
 	}
+}
+
+// zyphron.yaml can turn previews off, or override env in them; a pull
+// request's image goes to its own repository.
+func TestPreviewSettingsFromZyphronYAML(t *testing.T) {
+	withYAML := func(preview string) map[string]string {
+		files := map[string]string{"zyphron.yaml": "preview:\n" + preview}
+		for k, v := range nodeApp {
+			files[k] = v
+		}
+		return files
+	}
+	var got []string
+	preview := func(_ context.Context, _ Request, image string, env map[string]string) (string, error) {
+		got = append(got, fmt.Sprintf("%s %v", image, env))
+		return "https://pr-5-shop.example.test", nil
+	}
+	g := newRig(t, withYAML("  env:\n    MODE: preview\n"))
+	g.r.Preview = preview
+	id, _ := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", PR: 5, Branch: "pr-5", Ref: "abc"})
+	if st, _, logs := waitDone(t, g, id); st != StatusPassed || len(got) != 1 || got[0] != "127.0.0.1:5000/shop/pr5-web@sha256:feed map[MODE:preview]" ||
+		!slices.Contains(g.bld.built(), "zyphron-registry:5000/shop/pr5-web:"+id) {
+		t.Fatalf("run %s, previews %v, built %v\n%s", st, got, g.bld.built(), logs)
+	}
+
+	g = newRig(t, withYAML("  enabled: false\n"))
+	g.r.Preview = preview
+	id, _ = g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", PR: 5, Branch: "pr-5", Ref: "abc"})
+	st, steps, logs := waitDone(t, g, id)
+	if st != StatusPassed || steps[StepRelease] != StatusSkipped || len(got) != 1 || !strings.Contains(logs, "previews are off") {
+		t.Fatalf("previews off: run %s, steps %v, previews %v\n%s", st, steps, got, logs)
+	}
+}
+
+func (f *fakeBuilder) built() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.images)
 }
