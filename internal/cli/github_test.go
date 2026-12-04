@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
 
 func TestGitHubSetupCommand(t *testing.T) {
@@ -80,5 +83,18 @@ func TestGitHubSettingsNeedHTTPSAndKey(t *testing.T) {
 	}
 	if gh, err := gitHubSettings("https://zy.example.com/", key, nil, log); err != nil || gh == nil {
 		t.Fatalf("valid settings: %v, %v", gh, err)
+	}
+}
+
+type countNotifier struct{ n int }
+
+func (c *countNotifier) Notify(evs []release.Event) { c.n += len(evs) }
+
+func TestNotifiersFanOut(t *testing.T) {
+	var noMail *notify.Notifier // no mail settings
+	a, b := &countNotifier{}, &countNotifier{}
+	notifiers{noMail, a, b}.Notify([]release.Event{{Kind: release.KindPromoted}})
+	if a.n != 1 || b.n != 1 {
+		t.Fatalf("listeners got %d and %d events", a.n, b.n)
 	}
 }

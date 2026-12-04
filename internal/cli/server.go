@@ -22,6 +22,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/registry"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/secret"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
@@ -115,13 +116,18 @@ func newServerCmd() *cobra.Command {
 				return err
 			}
 			var ghCfg *api.GitHubConfig
+			listeners := notifiers{notifier}
 			if gh != nil {
+				reporter := &github.Reporter{Apps: gh, Logs: d, Deployments: d, Feed: d, Log: log}
+				defer reporter.Close()
+				runner.Observer = reporter
+				listeners = append(listeners, reporter)
 				ghCfg = &api.GitHubConfig{PublicURL: publicURL, App: gh, Links: d,
 					Webhook: &github.Webhook{Store: hookStore{DB: d, Settings: gh}, Runs: runner, Log: log}}
 			}
 			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runner, RunStore: d, GitHub: ghCfg, Log: log,
 				Base:          compile.Base{Domain: domain, Network: network, DefaultMemoryMB: defaultMemMB},
-				AllocatableMB: allocatable(allocMB), Notifier: notifier,
+				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log)})
 			runner.Releaser = releaser
 			srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
@@ -367,4 +373,13 @@ func (h hookStore) LinksForRepo(ctx context.Context, repo string) ([]github.Link
 		out = append(out, github.Link(l))
 	}
 	return out, err
+}
+
+// notifiers passes release events to each listener (email, GitHub).
+type notifiers []api.Notifier
+
+func (ns notifiers) Notify(evs []release.Event) {
+	for _, n := range ns {
+		n.Notify(evs)
+	}
 }

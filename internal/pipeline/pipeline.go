@@ -104,11 +104,19 @@ type Runner struct {
 	// Preview deploys a pull request's image to its preview and returns the
 	// preview's URL. Nil: pull request runs stop after the build.
 	Preview func(ctx context.Context, req Request, image string) (string, error)
-	// AfterRun, if set, is called when a run ends (status reporting to GitHub).
-	AfterRun func(r Run)
+	// Observer, if set, hears about the run's progress (status on GitHub).
+	Observer Observer
 
 	mu      sync.Mutex
 	running map[string]*active
+}
+
+// Observer hears about runs as they go. Its methods must return quickly:
+// reporting never holds up or fails a run.
+type Observer interface {
+	StepChanged(r Run, step, status string)
+	Released(r Run, release string)
+	Previewed(r Run, url string)
 }
 
 type active struct {
@@ -140,13 +148,10 @@ func (r *Runner) Start(ctx context.Context, req Request) (string, error) {
 	go func() {
 		defer close(a.done)
 		defer cancel()
-		st := r.run(rctx, id, req)
+		r.run(rctx, id, req)
 		r.mu.Lock()
 		delete(r.running, id)
 		r.mu.Unlock()
-		if r.AfterRun != nil {
-			r.AfterRun(Run{Request: req, ID: id, Status: st})
-		}
 	}()
 	return id, nil
 }
@@ -192,7 +197,13 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 	// Bookkeeping outlives cancellation: a cancelled run still records why.
 	bk := context.WithoutCancel(ctx)
 	logTo := func(step string) io.Writer { return stepLog{ctx: bk, store: r.Store, id: id, step: step} }
-	set := func(step, status string) { _ = r.Store.SetStep(bk, id, step, status) }
+	cur := Run{Request: req, ID: id, Status: StatusRunning}
+	set := func(step, status string) {
+		_ = r.Store.SetStep(bk, id, step, status)
+		if r.Observer != nil {
+			r.Observer.StepChanged(cur, step, status)
+		}
+	}
 	_ = r.Store.SetRun(bk, id, StatusRunning)
 
 	next := 0
@@ -227,6 +238,7 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 		return failed(StepCheckout, fmt.Errorf("checkout %s: %w", req.Ref, err))
 	}
 	_ = r.Store.SetSHA(bk, id, sha)
+	cur.SHA = sha
 	_, _ = fmt.Fprintf(logTo(StepCheckout), "=> checked out %s at %s\n", req.Ref, sha)
 	spec, err := build.Detect(dir)
 	if err != nil {
@@ -300,6 +312,9 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 			return failed(StepRelease, fmt.Errorf("preview: %w", err))
 		}
 		_, _ = fmt.Fprintf(logTo(StepRelease), "=> preview at %s\n", url)
+		if r.Observer != nil {
+			r.Observer.Previewed(cur, url)
+		}
 		set(StepRelease, StatusPassed)
 		_ = r.Store.SetRun(bk, id, StatusPassed)
 		return StatusPassed
@@ -310,6 +325,9 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 		return failed(StepRelease, err)
 	}
 	_, _ = fmt.Fprintf(logTo(StepRelease), "=> release %s started\n", rel)
+	if r.Observer != nil {
+		r.Observer.Released(cur, rel)
+	}
 	set(StepRelease, StatusPassed)
 	_ = r.Store.SetRun(bk, id, StatusPassed)
 	return StatusPassed

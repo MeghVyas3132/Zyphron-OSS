@@ -71,3 +71,23 @@ func TestFirstDelivery(t *testing.T) {
 		t.Fatal("another delivery seen as a repeat")
 	}
 }
+
+func TestGitHubDeployments(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	if _, _, _, err := d.Deployment(ctx, "r1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown release: %v", err)
+	}
+	if err := d.PutDeployment(ctx, "r1", "acme/shop", 7, 1234); err != nil {
+		t.Fatal(err)
+	}
+	if repo, inst, id, err := d.Deployment(ctx, "r1"); err != nil || repo != "acme/shop" || inst != 7 || id != 1234 {
+		t.Fatalf("deployment %q %d %d %v", repo, inst, id, err)
+	}
+	if err := d.PutDeployment(ctx, "r1", "acme/shop", 7, 99); err != nil { // a retry keeps the first
+		t.Fatal(err)
+	}
+	if _, _, id, _ := d.Deployment(ctx, "r1"); id != 1234 {
+		t.Fatalf("deployment replaced: %d", id)
+	}
+}

@@ -77,3 +77,23 @@ func (d *DB) RepoFor(ctx context.Context, project, service string) (string, stri
 	}
 	return *repo, *branch, nil
 }
+
+// PutDeployment records the GitHub Deployment of a release (the first one
+// recorded stays).
+func (d *DB) PutDeployment(ctx context.Context, release, repo string, installation, id int64) error {
+	_, err := d.pool.Exec(ctx, `insert into github_deployments (release, repo, installation, deployment_id)
+		values ($1, $2, $3, $4) on conflict (release) do nothing`, release, repo, installation, id)
+	return err
+}
+
+// Deployment returns the GitHub Deployment of a release.
+func (d *DB) Deployment(ctx context.Context, release string) (string, int64, int64, error) {
+	var repo string
+	var inst, id int64
+	err := d.pool.QueryRow(ctx, `select repo, installation, deployment_id from github_deployments where release = $1`,
+		release).Scan(&repo, &inst, &id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", 0, 0, fmt.Errorf("github deployment of %s: %w", release, ErrNotFound)
+	}
+	return repo, inst, id, err
+}

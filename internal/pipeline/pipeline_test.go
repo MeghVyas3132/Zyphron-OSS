@@ -344,3 +344,51 @@ func TestPRRunNeverReleasesToProduction(t *testing.T) {
 		t.Fatalf("run %s, steps %v, previews %v, releases %v\n%s", st, steps, previews, g.rel.releases, logs)
 	}
 }
+
+type recordingObserver struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (o *recordingObserver) add(s string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.events = append(o.events, s)
+}
+
+func (o *recordingObserver) StepChanged(r Run, step, status string) {
+	o.add(fmt.Sprintf("%s %s %s sha=%s", r.ID, step, status, r.SHA))
+}
+func (o *recordingObserver) Released(r Run, rel string) {
+	o.add(fmt.Sprintf("%s released %s", r.ID, rel))
+}
+func (o *recordingObserver) Previewed(r Run, url string) {
+	o.add(fmt.Sprintf("%s preview %s pr=%d", r.ID, url, r.PR))
+}
+
+// The observer (GitHub status) hears every step with the commit, the
+// release and the preview.
+func TestObserverSeesStepsReleaseAndPreview(t *testing.T) {
+	g := newRig(t, nodeApp)
+	obs := &recordingObserver{}
+	g.r.Observer = obs
+	id, _ := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "push", Branch: "main", Ref: "main"})
+	waitDone(t, g, id)
+	got := strings.Join(obs.events, "\n")
+	for _, want := range []string{
+		id + " checkout running sha=",
+		id + " test running sha=abc123", id + " test passed sha=abc123",
+		id + " build running sha=abc123", id + " build passed sha=abc123",
+		id + " released r1",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("observer lacks %q:\n%s", want, got)
+		}
+	}
+	g.r.Preview = func(context.Context, Request, string) (string, error) { return "https://pr-3.example.test", nil }
+	id, _ = g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", PR: 3, Branch: "pr-3", Ref: "abc"})
+	waitDone(t, g, id)
+	if got := strings.Join(obs.events, "\n"); !strings.Contains(got, id+" preview https://pr-3.example.test pr=3") {
+		t.Fatalf("no preview event:\n%s", got)
+	}
+}
