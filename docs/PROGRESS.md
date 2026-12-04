@@ -6,7 +6,7 @@ Updated at the end of every work session.
 ## Now
 - Phase 1b plan: [plans/2026-12-04-phase-1b-builds-pipelines.md](plans/2026-12-04-phase-1b-builds-pipelines.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1b Task 8 (GitHub App and webhooks)
+- Current task: Phase 1b Task 9 (GitHub status: Check Runs, Deployments, PR comment)
 
 ## Done
 - 2026-12-04: product locked, design, docs, Apache-2.0 licence, legacy Next.js dashboard removed, CNCF research ([CNCF.md](CNCF.md)), Phase 0 plan.
@@ -122,6 +122,10 @@ Updated at the end of every work session.
     AppArmor profile now allows its user namespace; `install.sh` loads it), and
     removing a container left its anonymous volumes behind (on a host, every
     replaced version of an image with `VOLUME` would have kept one)
+- 2026-12-04, Phase 1b Task 8: GitHub App (manifest flow, credentials sealed),
+  signed webhooks acted on once, push to the deploy branch deploys, pull
+  requests from the same repository build and test (forks are ignored),
+  `zyphron github setup`, `zyphron services link`
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
@@ -192,7 +196,10 @@ Full list with costs in the Phase 1a ledger and commits.
 ## Gates that need the owner
 These are never done automatically:
 - Any change on the production server (Phase 1 staging site file, Phase 2 migration).
-- Creating the GitHub App, moving `zyphron.art` DNS to Cloudflare, creating API tokens.
+- Creating the GitHub App (`zyphron github setup`, then installing it on repositories),
+  moving `zyphron.art` DNS to Cloudflare, creating API tokens.
+- Giving the server a public https URL for GitHub (a DNS name and a proxy route to
+  `127.0.0.1:7800`, then `--public-url`).
 - Creating an email account for notifications (Resend or SMTP), verifying the
   sender domain's DNS records with Resend, and putting the key on the server
   (`ZYPHRON_RESEND_KEY_FILE` or `ZYPHRON_SMTP_URL`, see docs/INSTALL.md).

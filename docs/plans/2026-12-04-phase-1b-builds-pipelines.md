@@ -204,8 +204,8 @@
 - **Linking:** `PUT /v1/projects/{p}/services/{s}/repo {repo, branch}`, and `zyphron services link`.
 - **Fetch:** `GET /repos/{o}/{r}/tarball/{sha}`, with redirects followed (headers dropped across hosts) and streamed into `source.Fetch`.
 
-- [ ] Failing tests: `TestWebhookRejectsBadSignature`, `TestWebhookDeduplicatesDelivery`, `TestPushToDeployBranchStartsRun`, `TestPushToOtherBranchIgnored`, `TestManifestConversionStoresSealedKey`, `TestInstallationTokenCached`, `TestJWTClaims`.
-- [ ] Implement; commit `feat(github): app, webhooks and checkout`.
+- [x] Failing tests: `TestWebhookRejectsBadSignature`, `TestWebhookDeduplicatesDelivery`, `TestPushToDeployBranchStartsRun`, `TestPushToOtherBranchIgnored`, `TestManifestConversionStoresSealedKey`, `TestInstallationTokenCached`, `TestJWTClaims`.
+- [x] Implement; commit `feat(github): app, webhooks and checkout`.
 
 ### Task 9: GitHub status: Check Runs, Deployments, PR comment
 
