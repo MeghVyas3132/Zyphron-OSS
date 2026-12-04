@@ -6,7 +6,7 @@ Updated at the end of every work session.
 ## Now
 - Phase 1b plan: [plans/2026-12-04-phase-1b-builds-pipelines.md](plans/2026-12-04-phase-1b-builds-pipelines.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1b Task 7 (pipelines)
+- Current task: Phase 1b Task 8 (GitHub App and webhooks)
 
 ## Done
 - 2026-12-04: product locked, design, docs, Apache-2.0 licence, legacy Next.js dashboard removed, CNCF research ([CNCF.md](CNCF.md)), Phase 0 plan.
@@ -103,6 +103,25 @@ Updated at the end of every work session.
   - zot image registry on loopback with garbage collection; after each
     promotion the server keeps the newest 5 promoted images per service (never
     fewer than two, so rollback always has the previous one)
+- 2026-12-04, Phase 1b Tasks 3–7:
+  - safe checkout of a commit's tarball (no path, symlink or hard-link escapes;
+    size and file-count caps)
+  - build detection: `zyphron.yaml`, a Dockerfile, or framework rules (Next.js,
+    Nuxt, SvelteKit, Vite, Express, Fastify, NestJS, Bun, Django, Flask,
+    FastAPI, Go) that write a non-root multi-stage Dockerfile; each stack's tests
+  - rootless BuildKit builds (no Docker socket) pushed to zot; a base image
+    without this host's architecture fails before the build
+  - test jobs run by the agent: a copy of the checkout, 1 CPU, 2 GB, lower CPU
+    weight than live apps, no Docker socket, timeout and cancel kill the container
+  - pipelines: checkout → test → build → release, with logs per step; a failing
+    test blocks the deploy, no tests warns (or fails with `require_tests`), a
+    newer push cancels the older run, runs cut off by a server stop are marked
+    interrupted; pull request runs never release to production;
+    `zyphron run`, `zyphron runs`, `zyphron logs --follow`
+  - fixed on the way: rootless BuildKit could not start on Ubuntu 24.04 (an
+    AppArmor profile now allows its user namespace; `install.sh` loads it), and
+    removing a container left its anonymous volumes behind (on a host, every
+    replaced version of an image with `VOLUME` would have kept one)
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.

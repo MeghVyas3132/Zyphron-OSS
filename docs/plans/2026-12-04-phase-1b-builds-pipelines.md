@@ -184,8 +184,8 @@
   - `GET /v1/runs/{id}/logs?after=` (follow).
 - **CLI:** `zyphron runs`, `zyphron logs <run> --follow`, `zyphron run <project>/<service> --ref`.
 
-- [ ] Failing tests: `TestPipelineRunsStepsInOrder` (fakes for source, jobs, builder and releaser), `TestFailingTestBlocksBuildAndDeploy`, `TestNoTestsWarnsAndContinues`, `TestNewPushCancelsSupersededRun`, `TestRestartMarksRunsInterrupted`, `TestCancelledRunNeverReleases`.
-- [ ] Implement; commit `feat(pipeline): checkout, test, build, release`.
+- [x] Failing tests: `TestPipelineRunsStepsInOrder` (fakes for source, jobs, builder and releaser), `TestFailingTestBlocksBuildAndDeploy`, `TestNoTestsWarnsAndContinues`, `TestNewPushCancelsSupersededRun`, `TestRestartMarksRunsInterrupted`, `TestCancelledRunNeverReleases`.
+- [x] Implement; commit `feat(pipeline): checkout, test, build, release`.
 
 ### Task 8: GitHub App and webhooks
 
