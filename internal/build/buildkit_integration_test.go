@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -63,12 +64,33 @@ func startBuildKit(t *testing.T, network string) Builder {
 				return b
 			}
 		}
+		if obs, _ := rt.List(ctx); !runningID(obs, id) {
+			t.Fatalf("buildkitd exited: %v\n%s", err, containerLogs(id))
+		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("buildkitd never answered: %v", err)
+			t.Fatalf("buildkitd never answered: %v\n%s", err, containerLogs(id))
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+func runningID(obs []runtime.Observed, id string) bool {
+	for _, o := range obs {
+		if o.ID == id {
+			return o.Running
+		}
+	}
+	return false
+}
+
+// containerLogs is the container's output, for a failure message.
+func containerLogs(id string) string {
+	out, err := exec.Command("docker", "logs", "--tail", "60", id).CombinedOutput()
+	if err != nil {
+		return fmt.Sprintf("(no logs: %v)", err)
+	}
+	return string(out)
 }
 
 func network(t *testing.T) string {
