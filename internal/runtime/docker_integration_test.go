@@ -125,3 +125,43 @@ func TestDockerAliases(t *testing.T) {
 		}
 	}
 }
+
+// Removing a container must not leave its image's anonymous volumes behind:
+// each replaced version of an app whose image declares VOLUME would
+// otherwise keep a volume, until the disk fills up.
+func TestRemoveDeletesAnonymousVolumes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	rt, err := NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const img = "postgres:17-alpine" // declares VOLUME /var/lib/postgresql/data
+	if err := rt.Pull(ctx, img); err != nil {
+		t.Fatal(err)
+	}
+	id, err := rt.Create(ctx, plan.Container{Service: "vol", Name: "zy-it-anonvol", Image: img}, map[string]string{"art.zyphron.test": "vol"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	insp, err := rt.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vol string
+	for _, m := range insp.Container.Mounts {
+		if m.Type == "volume" {
+			vol = m.Name
+		}
+	}
+	if vol == "" {
+		t.Fatal("the container has no anonymous volume to test with")
+	}
+	if err := rt.Remove(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.cli.VolumeInspect(ctx, vol, client.VolumeInspectOptions{}); err == nil {
+		_, _ = rt.cli.VolumeRemove(context.Background(), vol, client.VolumeRemoveOptions{})
+		t.Fatalf("volume %s was left behind", vol)
+	}
+}

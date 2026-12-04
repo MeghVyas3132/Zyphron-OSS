@@ -164,7 +164,9 @@ func (d *Docker) Stop(ctx context.Context, id string, timeout time.Duration) err
 }
 
 func (d *Docker) Remove(ctx context.Context, id string) error {
-	if _, err := d.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
+	// RemoveVolumes deletes the container's anonymous volumes (an image's VOLUME);
+	// named volumes are never removed this way.
+	if _, err := d.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("remove %s: %w", id, err)
 	}
 	return nil
