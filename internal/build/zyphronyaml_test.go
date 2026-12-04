@@ -126,3 +126,36 @@ func TestDockerfileOutsideCheckoutRefused(t *testing.T) {
 		t.Fatalf("inside: %q, %v", s.Dockerfile, err)
 	}
 }
+
+// Settings zyphron.yaml accepts but builds do not apply yet are named in a
+// warning, never silently dropped (a release_command that never runs would
+// deploy code without its migration).
+func TestUnappliedSettingsWarn(t *testing.T) {
+	dir := tree(t, map[string]string{
+		"Dockerfile": "FROM alpine:3.22\nEXPOSE 80\n",
+		"zyphron.yaml": `services:
+  web:
+    port: 80
+    health: /healthz
+    replicas: 2
+    release_command: [./migrate]
+    env: {A: "1"}
+tests:
+  - {name: a, image: node:24-alpine, run: "true"}
+  - {name: b, image: python:3.13-alpine, run: "true"}
+`})
+	s, err := Detect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := strings.Join(s.Warnings, "\n")
+	for _, key := range []string{"port", "health", "replicas", "release_command", "env", "python:3.13-alpine"} {
+		if !strings.Contains(w, key) {
+			t.Errorf("no warning names %q:\n%s", key, w)
+		}
+	}
+	plain := tree(t, map[string]string{"Dockerfile": "FROM alpine:3.22\n", "zyphron.yaml": "services:\n  web:\n    build: {dockerfile: Dockerfile}\n"})
+	if s, _ := Detect(plain); strings.Contains(strings.Join(s.Warnings, "\n"), "not applied") {
+		t.Errorf("warned with nothing unapplied: %v", s.Warnings)
+	}
+}

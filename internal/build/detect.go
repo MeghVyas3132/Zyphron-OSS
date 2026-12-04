@@ -99,7 +99,40 @@ func Detect(dir string) (Spec, error) {
 	if len(s.Tests) == 0 {
 		s.Warnings = append(s.Warnings, "no tests found: add a test script or a tests section in zyphron.yaml")
 	}
+	if cfg != nil {
+		s.Warnings = append(s.Warnings, unapplied(svc, cfg.Tests)...)
+	}
 	return s, nil
+}
+
+// unapplied names the zyphron.yaml settings that deploys do not apply yet, so
+// nobody relies on one silently (a release_command that never runs).
+func unapplied(svc ServiceConfig, tests []TestConfig) []string {
+	var keys []string
+	for _, k := range []struct {
+		name string
+		set  bool
+	}{
+		{"port", svc.Port != 0}, {"health", svc.Health != ""}, {"replicas", svc.Replicas != 0},
+		{"resources", svc.Resources != (Resources{})}, {"strategy", svc.Strategy != ""},
+		{"canary_steps", len(svc.CanarySteps) > 0}, {"release_command", len(svc.ReleaseCommand) > 0}, {"env", len(svc.Env) > 0},
+	} {
+		if k.set {
+			keys = append(keys, k.name)
+		}
+	}
+	var out []string
+	if len(keys) > 0 {
+		out = append(out, "zyphron.yaml: "+strings.Join(keys, ", ")+" not applied yet: the service keeps the settings "+
+			"made with `zyphron services set` (and its environment)")
+	}
+	for _, t := range tests[min(1, len(tests)):] {
+		if t.Image != "" && t.Image != tests[0].Image {
+			out = append(out, fmt.Sprintf("zyphron.yaml: test %q runs in %s, the first test's image; its own image %s is not applied yet",
+				t.Name, tests[0].Image, t.Image))
+		}
+	}
+	return out
 }
 
 var exposeRe = regexp.MustCompile(`(?mi)^\s*EXPOSE\s+(\d+)`)
