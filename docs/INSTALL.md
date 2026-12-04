@@ -54,6 +54,33 @@ sh install.sh --dry-run     # see every step first
    sudo systemctl enable --now zyphron-server
    ```
 
+## Names and custom domains
+
+Projects answer at `<project>.<domain>`. Set the base domain and the server's
+public IP in `/etc/zyphron/server.env` (read by the server's unit), with a
+wildcard DNS record `*.<domain>` pointing at that IP:
+
+```sh
+ZYPHRON_DOMAIN=zyphron.example
+ZYPHRON_PUBLIC_IP=203.0.113.7
+```
+
+Without a domain of your own, set only the IP: projects then answer at
+`<project>.<ip-with-dashes>.sslip.io`, which resolves with no DNS set up.
+
+A custom domain is routed only once its DNS points at this server:
+
+```sh
+zyphron domains add shop www.shop.example   # prints the record to create
+zyphron domains list shop                   # pending, verified or failing, and why
+zyphron domains remove shop www.shop.example
+```
+
+A subdomain gets a CNAME to `<project>.<domain>`; an apex domain gets an A
+record to the server's IP. Zyphron checks pending domains every minute and
+verified ones every six hours. A domain that stops pointing here keeps being
+served for three days, then is unrouted and the owner is emailed.
+
 ## Email about releases
 
 Every release decision is in the activity feed (`zyphron events --follow`).
@@ -69,7 +96,7 @@ ZYPHRON_RESEND_KEY_FILE=/etc/zyphron/secrets/resend.key
 
 ZYPHRON_MAIL_FROM="Zyphron <ops@example.com>"
 ZYPHRON_MAIL_TO=you@example.com
-# optional: which events email (default: promoted, rolled back, failed, incidents)
+# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted)
 ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
 ```
 

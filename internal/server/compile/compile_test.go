@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -75,7 +76,7 @@ func TestCompileReleaseInProgress(t *testing.T) {
 }
 
 func TestCompileHostnamesOneLabelDeep(t *testing.T) {
-	api := Service{Name: "api", Port: 3000, Stable: &Release{ID: "r1", Image: "api:1"}, Hosts: []string{"api.example.com"}}
+	api := Service{Name: "api", Port: 3000, Stable: &Release{ID: "r1", Image: "api:1"}, Domains: []string{"api.example.com"}}
 	worker := Service{Name: "worker", Stable: &Release{ID: "r1", Image: "w:1"}} // no port: no route
 	notDeployed := Service{Name: "docs", Port: 80}                              // no release yet: no route
 	p := Compile(Snapshot{Projects: []Project{
@@ -239,5 +240,28 @@ func TestPreviewLimitEvictsOldest(t *testing.T) {
 	}
 	if !Reserved("pr12-web") || Reserved("prod") || Reserved("press-x") {
 		t.Fatal("reserved names")
+	}
+}
+
+// Without a base domain, names come from sslip.io and stay one label deep
+// under the server's IP.
+func TestHostQuickStartUsesSSLIP(t *testing.T) {
+	quick := Base{PublicIP: netip.MustParseAddr("203.0.113.7")}
+	if got := quick.Host("shop"); got != "shop.203-0-113-7.sslip.io" {
+		t.Fatalf("v4: %q", got)
+	}
+	if got := (Base{PublicIP: netip.MustParseAddr("2001:db8::7")}).Host("shop"); got != "shop.2001-db8--7.sslip.io" {
+		t.Fatalf("v6: %q", got)
+	}
+	if got := (Base{Domain: "zyphron.art", PublicIP: netip.MustParseAddr("203.0.113.7")}).Host("shop"); got != "shop.zyphron.art" {
+		t.Fatalf("with a domain: %q", got)
+	}
+	proj := Project{Name: "shop", Services: []Service{{Name: "web", Port: 80, Stable: &Release{ID: "r1", Image: "web:1"}}}}
+	p := Compile(Snapshot{Projects: []Project{proj}}, quick)
+	if len(p.Routes) != 1 || p.Routes[0].Hosts[0] != "shop.203-0-113-7.sslip.io" {
+		t.Fatalf("routes %+v", p.Routes)
+	}
+	if got := PreviewHost(proj, proj.Services[0], 7, quick); got != "pr-7-shop.203-0-113-7.sslip.io" {
+		t.Fatalf("preview: %q", got)
 	}
 }

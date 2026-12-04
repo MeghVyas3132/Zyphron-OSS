@@ -8,6 +8,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+EnvironmentFile=-/etc/zyphron/server.env
 ExecStart=/usr/local/bin/zyphron server --db-password-file /etc/zyphron/secrets/postgres-password
 Restart=always
 RestartSec=5

@@ -1,0 +1,110 @@
+package db
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/domains"
+)
+
+// ErrDomainTaken is returned when a host belongs to another project.
+var ErrDomainTaken = errors.New("domain belongs to another project")
+
+// AddDomain adds a custom domain (normalized by the caller) to a project's
+// service; service "" is the project's first routed service (the one with the
+// bare project name). The domain starts pending and is routed once verified.
+func (d *DB) AddDomain(ctx context.Context, project, service, host string) error {
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		var sid int64
+		var port int
+		q := `select s.id, s.port from services s join projects p on p.id = s.project_id
+			where p.name = $1 and s.name = $2`
+		args := []any{project, service}
+		if service == "" {
+			q = `select s.id, s.port from services s join projects p on p.id = s.project_id
+				where p.name = $1 and s.port > 0 and s.preview_pr is null order by s.id limit 1`
+			args = args[:1]
+		}
+		err := tx.QueryRow(ctx, q, args...).Scan(&sid, &port)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("service %s/%s (with a port): %w", project, service, ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		if port == 0 {
+			return fmt.Errorf("%w: service %s/%s has no port, so nothing to route a domain to", compile.ErrInvalid, project, service)
+		}
+		var owner string
+		err = tx.QueryRow(ctx, `select p.name from routes r join services s on s.id = r.service_id
+			join projects p on p.id = s.project_id where r.host = $1`, host).Scan(&owner)
+		switch {
+		case err == nil && owner == project:
+			return fmt.Errorf("domain %s: %w", host, ErrExists)
+		case err == nil:
+			return fmt.Errorf("%s: %w %s", host, ErrDomainTaken, owner)
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		_, err = tx.Exec(ctx, `insert into routes (service_id, host) values ($1, $2)`, sid, host)
+		if pgCode(err) == "23505" { // added concurrently
+			return fmt.Errorf("%s: %w", host, ErrDomainTaken)
+		}
+		return err
+	})
+}
+
+const domainColumns = `r.host, p.name, s.name, r.status, r.why, p.cloudflare_proxied, r.checked_at, r.failing_since
+	from routes r join services s on s.id = r.service_id join projects p on p.id = s.project_id`
+
+// ListDomains returns a project's custom domains by host.
+func (d *DB) ListDomains(ctx context.Context, project string) ([]domains.Domain, error) {
+	return d.queryDomains(ctx, `select `+domainColumns+` where p.name = $1 order by r.host`, project)
+}
+
+// Domains returns every custom domain, for the poller.
+func (d *DB) Domains(ctx context.Context) ([]domains.Domain, error) {
+	return d.queryDomains(ctx, `select `+domainColumns+` order by r.host`)
+}
+
+func (d *DB) queryDomains(ctx context.Context, q string, args ...any) ([]domains.Domain, error) {
+	rows, err := d.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domains.Domain, error) {
+		var x domains.Domain
+		var checked, failing *time.Time
+		err := row.Scan(&x.Host, &x.Project, &x.Service, &x.Status, &x.Why, &x.Proxied, &checked, &failing)
+		if checked != nil {
+			x.CheckedAt = checked.UTC()
+		}
+		if failing != nil {
+			x.FailingSince = failing.UTC()
+		}
+		return x, err
+	})
+}
+
+// SetDomainStatus records a check. failing_since is set when a domain starts
+// failing and kept while it keeps failing.
+func (d *DB) SetDomainStatus(ctx context.Context, host, status, why string, at time.Time) error {
+	return d.execOne(ctx, `update routes set status = $2, why = $3, checked_at = $4,
+		failing_since = case when $2 = 'failing' then coalesce(failing_since, $4) else null end
+		where host = $1`, host, status, why, at)
+}
+
+// RemoveDomain removes one of a project's custom domains.
+func (d *DB) RemoveDomain(ctx context.Context, project, host string) error {
+	err := d.execOne(ctx, `delete from routes r using services s, projects p
+		where s.id = r.service_id and p.id = s.project_id and p.name = $1 and r.host = $2`, project, host)
+	if err != nil {
+		return fmt.Errorf("domain %s of %s: %w", host, project, err)
+	}
+	return nil
+}

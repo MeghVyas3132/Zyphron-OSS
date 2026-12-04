@@ -61,6 +61,12 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		mux.Handle("POST /v1/projects/{p}/services/{s}/{action}", s.auth("owner", s.action))
 		mux.Handle("GET /v1/projects/{p}/services/{s}/releases", s.auth("owner", s.listReleases))
 		mux.Handle("GET /v1/events", s.auth("owner", s.listEvents))
+		if cfg.Domains != nil {
+			s.domains = cfg.Domains
+			mux.Handle("POST /v1/projects/{p}/domains", s.auth("owner", s.addDomain))
+			mux.Handle("GET /v1/projects/{p}/domains", s.auth("owner", s.listDomains))
+			mux.Handle("DELETE /v1/projects/{p}/domains/{host}", s.auth("owner", s.removeDomain))
+		}
 	}
 	if cfg.Jobs != nil {
 		s.jobs = cfg.Jobs
@@ -102,6 +108,7 @@ type server struct {
 	runStore        RunStore
 	github          *GitHubConfig
 	previewGoneHook func(ctx context.Context, project, service string)
+	domains         DomainStore
 	states          *setupStates
 	after           func(context.Context) // after a promotion (retention)
 	afterMu         sync.Mutex

@@ -133,7 +133,7 @@ func TestServiceAndProjectCommands(t *testing.T) {
 	}
 	ok := rc.server(t, http.StatusOK, `{"revision":3}`)
 	if _, err := run(t, "services", "set", "demo/web", "--port", "8080", "--replicas", "2", "--memory", "512",
-		"--health-path", "/healthz", "--host", "www.example.com", "--env", "A=1", "--release-command", "bin/migrate up",
+		"--health-path", "/healthz", "--env", "A=1", "--release-command", "bin/migrate up",
 		"--server", ok.URL, "--token", "t"); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestServiceAndProjectCommands(t *testing.T) {
 		t.Fatalf("project request %q", rc.reqs[0])
 	}
 	for _, s := range []string{`PUT /v1/projects/demo/services/web `, `"port":8080`, `"replicas":2`, `"memory_mb":512`,
-		`"health_path":"/healthz"`, `"hosts":["www.example.com"]`, `"env":{"A":"1"}`, `"release_command":["bin/migrate","up"]`} {
+		`"health_path":"/healthz"`, `"env":{"A":"1"}`, `"release_command":["bin/migrate","up"]`} {
 		if !strings.Contains(rc.reqs[1], s) {
 			t.Fatalf("service request lacks %s: %q", s, rc.reqs[1])
 		}
@@ -156,5 +156,38 @@ func TestServicesSetSendsOnlyGivenFlags(t *testing.T) {
 	}
 	if want := `PUT /v1/projects/demo/services/web Bearer t {"replicas":2}`; len(rc.reqs) != 1 || rc.reqs[0] != want {
 		t.Fatalf("requests = %q (a flag not given would reset that setting)", rc.reqs)
+	}
+}
+
+func TestDomainsCommands(t *testing.T) {
+	var rc recorder
+	added := rc.server(t, http.StatusCreated, `{"host":"shop.example.com","status":"pending","why":"waiting for DNS",`+
+		`"record":{"type":"CNAME","name":"shop.example.com","value":"shop.zyphron.art"}}`)
+	out, err := run(t, "domains", "add", "shop/web", "Shop.Example.com", "--server", added.URL, "--token", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc.reqs[0] != `POST /v1/projects/shop/domains Bearer t {"host":"Shop.Example.com","service":"web"}` ||
+		!strings.Contains(out, "CNAME") || !strings.Contains(out, "shop.zyphron.art") || !strings.Contains(out, "pending") {
+		t.Fatalf("request %q, output:\n%s", rc.reqs[0], out)
+	}
+	if _, err := run(t, "domains", "add", "shop", "a.example.com", "--server", added.URL, "--token", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if rc.reqs[1] != `POST /v1/projects/shop/domains Bearer t {"host":"a.example.com"}` {
+		t.Fatalf("project-level add %q", rc.reqs[1])
+	}
+	listed := rc.server(t, http.StatusOK, `[{"host":"shop.example.com","project":"shop","service":"web","status":"verified",`+
+		`"why":"CNAME to shop.zyphron.art","record":{"type":"CNAME","name":"shop.example.com","value":"shop.zyphron.art"}}]`)
+	out, err = run(t, "domains", "list", "shop", "--server", listed.URL, "--token", "t")
+	if err != nil || !strings.Contains(out, "shop.example.com") || !strings.Contains(out, "verified") {
+		t.Fatalf("list: %v\n%s", err, out)
+	}
+	gone := rc.server(t, http.StatusNoContent, ``)
+	if _, err := run(t, "domains", "remove", "shop", "shop.example.com", "--server", gone.URL, "--token", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if last := rc.reqs[len(rc.reqs)-1]; last != `DELETE /v1/projects/shop/domains/shop.example.com Bearer t ` {
+		t.Fatalf("remove %q", last)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,8 +47,9 @@ func newEnv(t *testing.T, allocatableMB int) *env {
 	owner, _ := d.CreateToken(ctx, "owner")
 	agent, _ := d.CreateToken(ctx, "agent")
 	e := &env{t: t, d: d, owner: owner, agent: agent, gone: make(chan string, 10)}
-	e.h, e.rel = NewServer(Config{Store: d, Model: d, AllocatableMB: allocatableMB,
-		Base:        compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256},
+	e.h, e.rel = NewServer(Config{Store: d, Model: d, Domains: d, AllocatableMB: allocatableMB,
+		Base: compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256,
+			PublicIP: netip.MustParseAddr("203.0.113.7")},
 		PreviewGone: func(_ context.Context, project, service string) { e.gone <- project + "/" + service }})
 	return e
 }
@@ -361,4 +364,56 @@ func TestPRClosedDuringItsRun(t *testing.T) {
 	if p := e.plan(); len(p.Services) != 0 {
 		t.Fatalf("preview deployed after close: %+v", p.Services)
 	}
+}
+
+func TestDomainAPI(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	ctx := context.Background()
+	got := e.call("POST", "/v1/projects/demo/domains", `{"host":"Shop.Example.COM."}`, http.StatusCreated)
+	rec, _ := got["record"].(map[string]any)
+	if got["host"] != "shop.example.com" || got["status"] != "pending" || rec["type"] != "CNAME" || rec["value"] != "demo.zyphron.test" {
+		t.Fatalf("add: %v", got)
+	}
+	got = e.call("POST", "/v1/projects/demo/domains", `{"host":"example.org","service":"web"}`, http.StatusCreated)
+	if rec, _ := got["record"].(map[string]any); rec["type"] != "A" || rec["value"] != "203.0.113.7" {
+		t.Fatalf("apex record: %v", got)
+	}
+	// Names under the base domain are Zyphron's own; IPs and wildcards are not domains.
+	for _, bad := range []string{"x.zyphron.test", "203.0.113.7", "*.example.com", "localhost"} {
+		e.call("POST", "/v1/projects/demo/domains", `{"host":"`+bad+`"}`, http.StatusBadRequest)
+	}
+	e.call("POST", "/v1/projects/demo/domains", `{"host":"shop.example.com"}`, http.StatusConflict)
+	e.call("POST", "/v1/projects/nope/domains", `{"host":"a.example.com"}`, http.StatusNotFound)
+	// The old unverified hosts setting is gone, with a pointer.
+	if rec := do(t, e.h, "PUT", "/v1/projects/demo/services/web", e.owner, `{"hosts":["x.example.com"]}`); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "domains add") {
+		t.Fatalf("hosts: %d %s", rec.Code, rec.Body)
+	}
+	rr := do(t, e.h, "GET", "/v1/projects/demo/domains", e.owner, "")
+	var list []map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil || len(list) != 2 {
+		t.Fatalf("list: %s", rr.Body)
+	}
+	// A verified domain is routed; removing it unroutes it at once.
+	prod, _ := e.rel.CreateRelease(ctx, "demo", "web", "web:1", "")
+	e.promote(prod)
+	if err := e.d.SetDomainStatus(ctx, "shop.example.com", "verified", "ok", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.rel.Republish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.plan().Routes; len(r) != 1 || !slices.Contains(r[0].Hosts, "shop.example.com") {
+		t.Fatalf("verified domain not routed: %+v", r)
+	}
+	e.call("DELETE", "/v1/projects/demo/domains/example.org", "", http.StatusNoContent)
+	if r := e.plan().Routes; len(r) != 1 || !slices.Contains(r[0].Hosts, "shop.example.com") || slices.Contains(r[0].Hosts, "example.org") {
+		t.Fatalf("routes %+v", r)
+	}
+	e.call("DELETE", "/v1/projects/demo/domains/shop.example.com", "", http.StatusNoContent)
+	if r := e.plan().Routes; len(r) != 1 || slices.Contains(r[0].Hosts, "shop.example.com") {
+		t.Fatalf("routes after remove %+v", r)
+	}
+	e.call("DELETE", "/v1/projects/demo/domains/shop.example.com", "", http.StatusNotFound)
 }

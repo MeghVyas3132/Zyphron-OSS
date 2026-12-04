@@ -94,22 +94,9 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 		if pgCode(err) == "23514" {
 			return fmt.Errorf("%w: service %q: name must be a lowercase DNS label of at most 24 characters, not starting with pr<n>- (kept for previews); port 0-65535; replicas 1-20; memory and cpus not negative", compile.ErrInvalid, s.Name)
 		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "delete from routes where service_id = $1", id); err != nil {
-			return err
-		}
-		for _, h := range s.Hosts {
-			_, err := tx.Exec(ctx, "insert into routes (service_id, host) values ($1, $2)", id, strings.ToLower(h))
-			if pgCode(err) == "23505" {
-				return fmt.Errorf("host %s already belongs to another service: %w", h, ErrExists)
-			}
-			if err != nil {
-				return err
-			}
-		}
-		return nil
+		// Custom domains are added and verified on their own (AddDomain); setting
+		// a service keeps them.
+		return err
 	})
 }
 
@@ -212,7 +199,8 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 		select p.name, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
 			s.env_sealed is not null, s.memory_mb, s.cpus,
 			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of,
-			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id), '{}'),
+			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id
+				and r.status in ('verified', 'failing')), '{}'),
 			st.id, st.image, c.id, c.image, c.strategy
 		from projects p
 		left join services s on s.project_id = p.id
@@ -257,7 +245,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			s.PreviewPR, s.PreviewOf = *previewPR, *previewOf
 		}
 		if len(hosts) > 0 {
-			s.Hosts = hosts
+			s.Domains = hosts
 		}
 		if policy != nil {
 			s.Policy = &plan.ReleasePolicy{}

@@ -101,3 +101,24 @@ func TestInitWritesMasterKeyOnce(t *testing.T) {
 		t.Fatal("master key replaced")
 	}
 }
+
+// --public-ip alone is the quick start: names under sslip.io resolve with no
+// DNS set up. With a base domain, the IP is what custom domains must point at.
+func TestBaseFromFlags(t *testing.T) {
+	b, err := baseFrom("localhost", false, "203.0.113.7")
+	if err != nil || b.Host("shop") != "shop.203-0-113-7.sslip.io" {
+		t.Fatalf("quick start: %q, %v", b.Host("shop"), err)
+	}
+	b, err = baseFrom("zyphron.art", true, "203.0.113.7")
+	if err != nil || b.Host("shop") != "shop.zyphron.art" || b.PublicIP.String() != "203.0.113.7" {
+		t.Fatalf("base domain: %+v, %v", b, err)
+	}
+	if b, err = baseFrom("localhost", false, ""); err != nil || b.Host("shop") != "shop.localhost" {
+		t.Fatalf("local default: %q, %v", b.Host("shop"), err)
+	}
+	for _, bad := range []string{"nope", "0.0.0.0", "zyphron.art"} {
+		if _, err := baseFrom("zyphron.art", true, bad); err == nil {
+			t.Fatalf("--public-ip %q accepted", bad)
+		}
+	}
+}

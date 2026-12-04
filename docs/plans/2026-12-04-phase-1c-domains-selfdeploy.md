@@ -95,6 +95,8 @@ The roadmap put "dashboard" in 1c. The dashboard's look is an owner gate (it is 
 
 ### Task 1: Instant blue-green rollback inside the hold
 
+> **Dropped (ruling in the ledger):** the machine's own rollback during the watch and `abort` already switch back instantly; only a manual `rollback` after promotion, inside the hold, starts new containers, and making that instant would make two releases share one version's containers. Kept as the Phase 1a decision.
+
 The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the previous version's containers are still running and ready, switches traffic back at once: one Caddy update, with no new containers.
 
 **Files:**
@@ -149,7 +151,7 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - CLI: `zyphron domains add <project>[/<service>] <host>`, `domains list <project>`, `domains remove <project> <host>`.
   - Feed kinds: `domain.verified`, `domain.failing`, `domain.unrouted`. `domain.unrouted` is emailed.
 
-- [ ] **Step 1:** Write the failing tests:
+- [x] **Step 1:** Write the failing tests:
   - `TestHostQuickStartUsesSSLIP`: `Host({SSLIP: true, PublicIP: 203.0.113.7}, "shop")` returns `shop.203-0-113-7.sslip.io`.
   - `TestVerifyARecord`, `TestVerifyCNAME`, `TestVerifyCloudflareOnlyWhenProxied`, `TestVerifyWrongIPSaysWhich`: the reason names the IPs found and the IPs wanted.
   - `TestPollerUnroutesAfterGrace`: a fake clock; failing for 71 h stays routed, failing for 72 h is unrouted and the plan is published.
@@ -157,10 +159,10 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - `TestCompileRoutesVerifiedDomainsOnly`.
   - Integration `TestDomainTakenByOtherProject`.
   - API `TestAddDomainRefusesBaseSubdomains`: hosts under the base domain are refused, because they are Zyphron's own.
-- [ ] **Step 2:** Run `go test ./internal/server/... ./internal/cli`. Expected: FAIL (undefined).
-- [ ] **Step 3:** Implement. Names are lowercased and IDNA-normalised (`golang.org/x/net/idna` Lookup profile). Hosts that are IPs, single labels or wildcards are refused.
-- [ ] **Step 4:** Run `go test -race ./...` and `go vet -tags integration ./...`. Expected: PASS (the DB tests run in CI).
-- [ ] **Step 5:** Commit `feat(domains): base domain, sslip.io quick start and verified custom domains`.
+- [x] **Step 2:** Run `go test ./internal/server/... ./internal/cli`. Expected: FAIL (undefined).
+- [x] **Step 3:** Implement. Names are lowercased and IDNA-normalised (`golang.org/x/net/idna` Lookup profile). Hosts that are IPs, single labels or wildcards are refused.
+- [x] **Step 4:** Run `go test -race ./...` and `go vet -tags integration ./...`. Expected: PASS (the DB tests run in CI).
+- [x] **Step 5:** Commit `feat(domains): base domain, sslip.io quick start and verified custom domains`.
 
 ### Task 3: HTTPS through Caddy (HTTP-01/TLS-ALPN, on-demand TLS with `ask`)
 

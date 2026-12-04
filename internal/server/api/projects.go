@@ -40,6 +40,7 @@ type Config struct {
 	Runs          Runner   // nil: no pipeline API
 	RunStore      RunStore
 	GitHub        *GitHubConfig // nil: no GitHub routes
+	Domains       DomainStore   // nil: no custom domain API (needs Model)
 	// PreviewGone runs (in the background) after a preview is removed:
 	// deleting its images.
 	PreviewGone func(ctx context.Context, project, service string)
@@ -220,8 +221,12 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 		cfg.Stable, cfg.Candidate, cfg.Action, cfg.ActionRevision = nil, nil, "", 0
 	}
 	fields := map[string]any{"port": &cfg.Port, "replicas": &cfg.Replicas, "strategy": &cfg.Strategy, "policy": &cfg.Policy,
-		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath, "hosts": &cfg.Hosts,
+		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath,
 		"release_command": &cfg.ReleaseCommand, "require_tests": &cfg.RequireTests}
+	if _, ok := raw["hosts"]; ok {
+		writeError(w, http.StatusBadRequest, "custom domains are verified before they are routed: use `zyphron domains add "+project+" <host>`")
+		return
+	}
 	for k, v := range raw {
 		dst, ok := fields[k]
 		if !ok {
@@ -489,4 +494,13 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 		evs = []compile.StoredEvent{}
 	}
 	writeJSON(w, http.StatusOK, evs)
+}
+
+// Republish recompiles the plan from the model, for changes made outside the
+// API (a custom domain verified or unrouted by its DNS checks).
+func (r Releaser) Republish(ctx context.Context) error {
+	r.s.pub.mu.Lock()
+	defer r.s.pub.mu.Unlock()
+	_, err := r.s.pub.publish(ctx, nil)
+	return err
 }

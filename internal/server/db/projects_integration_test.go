@@ -46,7 +46,7 @@ func TestProjectsCRUDAndEventsIdempotent(t *testing.T) {
 	pol.StepHold = plan.Duration(time.Minute)
 	cfg := compile.Service{Name: "web", Port: 8080, Replicas: 2, Strategy: plan.StrategyCanary, Policy: &pol,
 		Env: map[string]string{"A": "1"}, MemoryMB: 512, CPUs: 0.5, HealthPath: "/healthz",
-		Hosts: []string{"www.example.com"}, ReleaseCommand: []string{"migrate"}}
+		ReleaseCommand: []string{"migrate"}}
 	if err := d.PutService(ctx, "demo", cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestProjectsCRUDAndEventsIdempotent(t *testing.T) {
 	got := service(t, d, "demo", "web")
 	if got.Port != 8080 || got.Replicas != 2 || got.Strategy != plan.StrategyCanary || got.Policy.StepHold != pol.StepHold ||
 		got.Env["A"] != "1" || got.MemoryMB != 512 || got.CPUs != 0.5 || got.HealthPath != "/healthz" ||
-		got.Hosts[0] != "www.example.com" || got.ReleaseCommand[0] != "migrate" || got.Stable != nil || got.Candidate != nil {
+		got.ReleaseCommand[0] != "migrate" || got.Stable != nil || got.Candidate != nil {
 		t.Fatalf("service round trip: %+v", got)
 	}
 

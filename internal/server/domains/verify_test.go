@@ -1,0 +1,111 @@
+package domains
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"strings"
+	"testing"
+)
+
+type fakeDNS struct {
+	hosts  map[string][]string
+	cnames map[string]string
+}
+
+func (f fakeDNS) LookupHost(_ context.Context, h string) ([]string, error) {
+	if a, ok := f.hosts[h]; ok {
+		return a, nil
+	}
+	return nil, errors.New("no such host")
+}
+
+func (f fakeDNS) LookupCNAME(_ context.Context, h string) (string, error) {
+	if c, ok := f.cnames[h]; ok {
+		return c, nil
+	}
+	return h + ".", nil // Go returns the name itself when there is no CNAME
+}
+
+func verifier(d fakeDNS) Verifier {
+	return Verifier{Resolver: d, PublicIPs: []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("2001:db8::7")},
+		Base: "zyphron.art", Cloudflare: func(a netip.Addr) bool { return netip.MustParsePrefix("104.16.0.0/13").Contains(a) }}
+}
+
+func TestVerifyARecord(t *testing.T) {
+	v := verifier(fakeDNS{hosts: map[string][]string{"shop.example.com": {"203.0.113.7", "2001:db8::7"}}})
+	if ok, why := v.Check(context.Background(), "shop.example.com", "shop", false); !ok {
+		t.Fatalf("not verified: %s", why)
+	}
+}
+
+func TestVerifyCNAME(t *testing.T) {
+	v := verifier(fakeDNS{cnames: map[string]string{"www.example.com": "Shop.Zyphron.Art."},
+		hosts: map[string][]string{"www.example.com": {"203.0.113.7"}}})
+	if ok, why := v.Check(context.Background(), "www.example.com", "shop", false); !ok {
+		t.Fatalf("not verified: %s", why)
+	}
+	// A CNAME to another project's name is not this project's domain.
+	if ok, _ := v.Check(context.Background(), "www.example.com", "blog", false); ok {
+		t.Fatal("verified for the wrong project")
+	}
+}
+
+func TestVerifyCloudflareOnlyWhenProxied(t *testing.T) {
+	v := verifier(fakeDNS{hosts: map[string][]string{"shop.example.com": {"104.16.1.1"}}})
+	ok, why := v.Check(context.Background(), "shop.example.com", "shop", false)
+	if ok || !strings.Contains(why, "Cloudflare") {
+		t.Fatalf("unproxied Cloudflare answer: %v %q", ok, why)
+	}
+	if ok, why := v.Check(context.Background(), "shop.example.com", "shop", true); !ok {
+		t.Fatalf("proxied: %s", why)
+	}
+}
+
+func TestVerifyWrongIPSaysWhich(t *testing.T) {
+	v := verifier(fakeDNS{hosts: map[string][]string{"shop.example.com": {"198.51.100.9", "203.0.113.7"}}})
+	ok, why := v.Check(context.Background(), "shop.example.com", "shop", false)
+	if ok || !strings.Contains(why, "198.51.100.9") || !strings.Contains(why, "203.0.113.7") {
+		t.Fatalf("got %v %q, want the stray and wanted addresses named", ok, why)
+	}
+	v = verifier(fakeDNS{})
+	if ok, why := v.Check(context.Background(), "gone.example.com", "shop", false); ok || !strings.Contains(why, "no address") {
+		t.Fatalf("no records: %v %q", ok, why)
+	}
+}
+
+func TestDomainRecordForApex(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.7")
+	cases := []struct{ host, typ, value string }{
+		{"example.com", "A", "203.0.113.7"},
+		{"example.co.uk", "A", "203.0.113.7"},
+		{"shop.example.com", "CNAME", "shop.zyphron.art"},
+		{"a.b.example.co.uk", "CNAME", "shop.zyphron.art"},
+	}
+	for _, c := range cases {
+		r := RecordFor(c.host, "shop", "zyphron.art", ip)
+		if r.Type != c.typ || r.Value != c.value || r.Name != c.host {
+			t.Errorf("%s: %+v, want %s %s", c.host, r, c.typ, c.value)
+		}
+	}
+	if r := RecordFor("example.com", "shop", "zyphron.art", netip.MustParseAddr("2001:db8::7")); r.Type != "AAAA" {
+		t.Errorf("IPv6 apex: %+v", r)
+	}
+}
+
+func TestNormalize(t *testing.T) {
+	good := map[string]string{"Shop.Example.COM": "shop.example.com", "bücher.example": "xn--bcher-kva.example",
+		"shop.example.com.": "shop.example.com"}
+	for in, want := range good {
+		if got, err := Normalize(in, "zyphron.art"); err != nil || got != want {
+			t.Errorf("Normalize(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "localhost", "203.0.113.7", "[2001:db8::1]", "*.example.com", "a..b.com",
+		"zyphron.art", "shop.zyphron.art", "x.shop.zyphron.art", "-bad.example.com", "has space.com",
+		strings.Repeat("a", 64) + ".com"} {
+		if got, err := Normalize(bad, "zyphron.art"); err == nil {
+			t.Errorf("Normalize(%q) = %q, want an error", bad, got)
+		}
+	}
+}

@@ -43,7 +43,7 @@ server's memory); the other settings apply with the next deploy.`,
 		port, replicas, memory int
 		cpus                   float64
 		strategy, health, cmdl string
-		hosts, env             []string
+		env                    []string
 	)
 	f := set.Flags()
 	f.IntVar(&port, "port", 0, "container port to route to (0: a worker, no route)")
@@ -52,7 +52,6 @@ server's memory); the other settings apply with the next deploy.`,
 	f.IntVar(&memory, "memory", 0, "memory limit in MB (default: the server's)")
 	f.Float64Var(&cpus, "cpus", 0, "CPU limit")
 	f.StringVar(&health, "health-path", "", "HTTP path that answers 2xx when healthy")
-	f.StringSliceVar(&hosts, "host", nil, "custom domain (repeatable)")
 	f.StringArrayVar(&env, "env", nil, "KEY=VALUE (repeatable)")
 	f.StringVar(&cmdl, "release-command", "", "command run once before each release takes traffic, e.g. migrations")
 	set.RunE = func(cmd *cobra.Command, args []string) error {
@@ -68,7 +67,6 @@ server's memory); the other settings apply with the next deploy.`,
 		}{
 			{"port", "port", port}, {"replicas", "replicas", replicas}, {"strategy", "strategy", strategy},
 			{"memory", "memory_mb", memory}, {"cpus", "cpus", cpus}, {"health-path", "health_path", health},
-			{"host", "hosts", hosts},
 		} {
 			if cmd.Flags().Changed(f.flag) {
 				body[f.key] = f.value

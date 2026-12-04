@@ -205,3 +205,12 @@ func TestDeliveryRetriesAndRecordsFailure(t *testing.T) {
 		t.Fatalf("failure event = %+v", f)
 	}
 }
+
+// A custom domain that stops being served is worth an email; its verification
+// and first failure are feed-only.
+func TestDomainUnroutedEmailsByDefault(t *testing.T) {
+	n := &Notifier{}
+	if !n.Emails("domain.unrouted") || n.Emails("domain.verified") || n.Emails("domain.failing") {
+		t.Fatal("default kinds: domain.unrouted should email, verified and failing should not")
+	}
+}

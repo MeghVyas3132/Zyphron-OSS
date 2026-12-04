@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
@@ -23,9 +25,21 @@ var (
 
 // Base is install-wide configuration.
 type Base struct {
-	Domain          string // base domain, e.g. zyphron.art
-	Network         string // network every app container joins
-	DefaultMemoryMB int    // memory limit for services that set none
+	Domain          string     // base domain, e.g. zyphron.art; "" uses sslip.io names under PublicIP
+	PublicIP        netip.Addr // the server's public address (quick start without a domain)
+	Network         string     // network every app container joins
+	DefaultMemoryMB int        // memory limit for services that set none
+}
+
+// Host is label one level under the base domain, or, without one, under the
+// server's IP on sslip.io (shop.203-0-113-7.sslip.io), which resolves without
+// any DNS set up.
+func (b Base) Host(label string) string {
+	if b.Domain != "" || !b.PublicIP.IsValid() {
+		return label + "." + b.Domain
+	}
+	ip := b.PublicIP.Unmap().String()
+	return label + "." + strings.NewReplacer(".", "-", ":", "-").Replace(ip) + ".sslip.io"
 }
 
 // Snapshot is the model at one moment.
@@ -50,7 +64,7 @@ type Service struct {
 	MemoryMB       int
 	CPUs           float64
 	HealthPath     string
-	Hosts          []string // custom domains
+	Domains        []string // custom domains that are routed (verified, or failing in their grace)
 	ReleaseCommand []string // runs before the candidate takes traffic
 	RequireTests   bool     // pipelines deploy only with passing tests
 	PreviewPR      int      // a pull request's preview: its number (0: not a preview)
@@ -125,7 +139,7 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 				if !bareTaken {
 					label, bareTaken = proj.Name, true
 				}
-				hosts = append([]string{label + "." + base.Domain}, s.Hosts...)
+				hosts = append([]string{base.Host(label)}, s.Domains...)
 			}
 			p.Routes = append(p.Routes, plan.Route{Hosts: hosts, HealthPath: s.HealthPath,
 				Upstreams: []plan.Upstream{{Service: ps.ID(), Port: s.Port, Weight: 1}}})
@@ -223,9 +237,9 @@ func barer(proj Project) string {
 // project name, pr-<n>-<service>-<project> for the others.
 func PreviewHost(proj Project, of Service, pr int, base Base) string {
 	if b := barer(proj); b == "" || b == of.Name {
-		return fmt.Sprintf("pr-%d-%s.%s", pr, proj.Name, base.Domain)
+		return base.Host(fmt.Sprintf("pr-%d-%s", pr, proj.Name))
 	}
-	return fmt.Sprintf("pr-%d-%s-%s.%s", pr, of.Name, proj.Name, base.Domain)
+	return base.Host(fmt.Sprintf("pr-%d-%s-%s", pr, of.Name, proj.Name))
 }
 
 // PreviewsToEvict returns the project's oldest previews beyond limit.

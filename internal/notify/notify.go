@@ -19,7 +19,7 @@ import (
 const KindEmailFailed = "notify.email_failed"
 
 // DefaultKinds are the events that email (spec §7.11); "x.*" matches a prefix.
-var DefaultKinds = []string{release.KindPromoted, release.KindRolledBack, release.KindFailed, "incident.*"}
+var DefaultKinds = []string{release.KindPromoted, release.KindRolledBack, release.KindFailed, "incident.*", "domain.unrouted"}
 
 // Message is one email.
 type Message struct {
