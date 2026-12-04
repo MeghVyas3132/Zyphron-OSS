@@ -254,7 +254,7 @@ func TestPreviewLifecycle(t *testing.T) {
 	pr := func(n int) pipeline.Request {
 		return pipeline.Request{Project: "demo", Service: "web", PR: n, Branch: fmt.Sprintf("pr-%d", n)}
 	}
-	url, err := e.rel.Preview(ctx, pr(1), "127.0.0.1:5000/demo/pr1-web@sha256:1", map[string]string{"MODE": "preview"})
+	url, _, err := e.rel.Preview(ctx, pr(1), "127.0.0.1:5000/demo/pr1-web@sha256:1", map[string]string{"MODE": "preview"})
 	if err != nil || url != "https://pr-1-demo.zyphron.test" {
 		t.Fatalf("preview: %q, %v", url, err)
 	}
@@ -270,7 +270,7 @@ func TestPreviewLifecycle(t *testing.T) {
 		t.Fatalf("preview service %+v", pv)
 	}
 	for n := 2; n <= 4; n++ {
-		if _, err := e.rel.Preview(ctx, pr(n), fmt.Sprintf("127.0.0.1:5000/demo/pr%d-web@sha256:%d", n, n), nil); err != nil {
+		if _, _, err := e.rel.Preview(ctx, pr(n), fmt.Sprintf("127.0.0.1:5000/demo/pr%d-web@sha256:%d", n, n), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -306,7 +306,7 @@ func TestPRClosedTearsDown(t *testing.T) {
 	e := newEnv(t, 0)
 	e.setup()
 	ctx := context.Background()
-	if _, err := e.rel.Preview(ctx, pipeline.Request{Project: "demo", Service: "web", PR: 7}, "127.0.0.1:5000/demo/pr7-web@sha256:7", nil); err != nil {
+	if _, _, err := e.rel.Preview(ctx, pipeline.Request{Project: "demo", Service: "web", PR: 7}, "127.0.0.1:5000/demo/pr7-web@sha256:7", nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.plan().Routes) != 1 || e.plan().Routes[0].Hosts[0] != "pr-7-demo.zyphron.test" {
@@ -353,7 +353,7 @@ func TestPRClosedDuringItsRun(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the pull request's images were not freed")
 	}
-	if _, err := e.rel.Preview(runCtx, pipeline.Request{Project: "demo", Service: "web", PR: 3}, "127.0.0.1:5000/demo/pr3-web@sha256:3", nil); err == nil {
+	if _, _, err := e.rel.Preview(runCtx, pipeline.Request{Project: "demo", Service: "web", PR: 3}, "127.0.0.1:5000/demo/pr3-web@sha256:3", nil); err == nil {
 		t.Fatal("a cancelled run deployed a preview")
 	}
 	if p := e.plan(); len(p.Services) != 0 {

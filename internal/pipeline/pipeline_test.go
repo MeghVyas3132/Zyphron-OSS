@@ -334,9 +334,9 @@ func TestPRRunNeverReleasesToProduction(t *testing.T) {
 
 	var previews []string
 	g = newRig(t, nodeApp)
-	g.r.Preview = func(_ context.Context, req Request, image string, env map[string]string) (string, error) {
+	g.r.Preview = func(_ context.Context, req Request, image string, env map[string]string) (string, string, error) {
 		previews = append(previews, fmt.Sprintf("%s/%s#%d %s %v", req.Project, req.Service, req.PR, image, env))
-		return "https://pr-12-shop.example.test", nil
+		return "https://pr-12-shop.example.test", "rp1", nil
 	}
 	id, _ = g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", PR: 12, Branch: "pr-12", Ref: "abc"})
 	st, steps, logs = waitDone(t, g, id)
@@ -363,8 +363,8 @@ func (o *recordingObserver) StepChanged(r Run, step, status string) {
 func (o *recordingObserver) Released(r Run, rel string) {
 	o.add(fmt.Sprintf("%s released %s", r.ID, rel))
 }
-func (o *recordingObserver) Previewed(r Run, url string) {
-	o.add(fmt.Sprintf("%s preview %s pr=%d", r.ID, url, r.PR))
+func (o *recordingObserver) Previewed(r Run, rel, url string) {
+	o.add(fmt.Sprintf("%s preview %s %s pr=%d", r.ID, rel, url, r.PR))
 }
 
 // The observer (GitHub status) hears every step with the commit, the
@@ -386,12 +386,12 @@ func TestObserverSeesStepsReleaseAndPreview(t *testing.T) {
 			t.Fatalf("observer lacks %q:\n%s", want, got)
 		}
 	}
-	g.r.Preview = func(context.Context, Request, string, map[string]string) (string, error) {
-		return "https://pr-3.example.test", nil
+	g.r.Preview = func(context.Context, Request, string, map[string]string) (string, string, error) {
+		return "https://pr-3.example.test", "rp1", nil
 	}
 	id, _ = g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", PR: 3, Branch: "pr-3", Ref: "abc"})
 	waitDone(t, g, id)
-	if got := strings.Join(obs.events, "\n"); !strings.Contains(got, id+" preview https://pr-3.example.test pr=3") {
+	if got := strings.Join(obs.events, "\n"); !strings.Contains(got, id+" preview rp1 https://pr-3.example.test pr=3") {
 		t.Fatalf("no preview event:\n%s", got)
 	}
 }
@@ -407,9 +407,9 @@ func TestPreviewSettingsFromZyphronYAML(t *testing.T) {
 		return files
 	}
 	var got []string
-	preview := func(_ context.Context, _ Request, image string, env map[string]string) (string, error) {
+	preview := func(_ context.Context, _ Request, image string, env map[string]string) (string, string, error) {
 		got = append(got, fmt.Sprintf("%s %v", image, env))
-		return "https://pr-5-shop.example.test", nil
+		return "https://pr-5-shop.example.test", "rp1", nil
 	}
 	g := newRig(t, withYAML("  env:\n    MODE: preview\n"))
 	g.r.Preview = preview

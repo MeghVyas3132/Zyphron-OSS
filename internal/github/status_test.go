@@ -193,9 +193,9 @@ func TestPreviewCommentEditedNotDuplicated(t *testing.T) {
 	r, _ := newReporter(t, gh, fakeLogs{})
 	pr := ghRun
 	pr.PR, pr.Branch = 12, "pr-12"
-	r.Previewed(pr, "https://pr-12-shop.example.test")
+	r.Previewed(pr, "rp1", "https://pr-12-shop.example.test")
 	pr.SHA = strings.Repeat("4", 40)
-	r.Previewed(pr, "https://pr-12-shop.example.test")
+	r.Previewed(pr, "rp2", "https://pr-12-shop.example.test")
 	r.Close()
 	var posts, patches int
 	for i, c := range strings.Split(gh.log(), "\n") {
@@ -257,5 +257,29 @@ func TestInterruptedRunFailsItsChecks(t *testing.T) {
 	out, _ := test["output"].(map[string]any)
 	if test["name"] != "zyphron/test" || test["conclusion"] != "failure" || !strings.Contains(fmt.Sprint(out["summary"]), "restarted") {
 		t.Fatalf("interrupted check %v", test)
+	}
+}
+
+// A preview is a Deployment in progress until its release is ready: an app
+// that crashes on boot shows as a failed preview, not a green one.
+func TestPreviewDeploymentFollowsItsRelease(t *testing.T) {
+	gh := &fakeGH{}
+	r, _ := newReporter(t, gh, fakeLogs{})
+	pr := ghRun
+	pr.PR, pr.Branch = 12, "pr-12"
+	r.Previewed(pr, "rp1", "https://pr-12-shop.example.test")
+	r.Notify([]release.Event{{Release: "rp1", Kind: release.KindFailed, Message: "replica 1 exited (code 1)"}})
+	r.Close()
+	var states []any
+	for i, c := range strings.Split(gh.log(), "\n") {
+		if strings.HasSuffix(c, "/statuses") {
+			states = append(states, gh.bodies[i]["state"])
+			if gh.bodies[i]["environment_url"] != nil && gh.bodies[i]["environment_url"] != "https://pr-12-shop.example.test" {
+				t.Fatalf("status %v", gh.bodies[i])
+			}
+		}
+	}
+	if len(states) != 2 || states[0] != "in_progress" || states[1] != "failure" {
+		t.Fatalf("preview deployment states %v\n%s", states, gh.log())
 	}
 }

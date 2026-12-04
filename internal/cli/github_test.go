@@ -157,8 +157,8 @@ type stepRecorder struct{ got []string }
 func (s *stepRecorder) StepChanged(r pipeline.Run, step, status string) {
 	s.got = append(s.got, fmt.Sprintf("%s %s %s %s", r.ID, r.Repo, step, status))
 }
-func (s *stepRecorder) Released(pipeline.Run, string)  {}
-func (s *stepRecorder) Previewed(pipeline.Run, string) {}
+func (s *stepRecorder) Released(pipeline.Run, string)          {}
+func (s *stepRecorder) Previewed(pipeline.Run, string, string) {}
 
 // At start, the server tells GitHub about runs the last stop cut off: the
 // interrupted step and the steps after it, not the ones that had finished.

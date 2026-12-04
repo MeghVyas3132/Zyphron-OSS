@@ -103,9 +103,9 @@ type Runner struct {
 	// PushRepo is the registry as BuildKit reaches it, PullRepo as the agent does.
 	PushRepo, PullRepo string
 	// Preview deploys a pull request's image to its preview and returns the
-	// preview's URL. Nil: pull request runs stop after the build.
-	// env overrides the service's env (zyphron.yaml's preview settings).
-	Preview func(ctx context.Context, req Request, image string, env map[string]string) (string, error)
+	// preview's URL and the release it started. Nil: pull request runs stop
+	// after the build. env is zyphron.yaml's preview settings.
+	Preview func(ctx context.Context, req Request, image string, env map[string]string) (url, release string, err error)
 	// Observer, if set, hears about the run's progress (status on GitHub).
 	Observer Observer
 	// Concurrency is how many runs go at once (0: one). The rest wait queued:
@@ -122,7 +122,7 @@ type Runner struct {
 type Observer interface {
 	StepChanged(r Run, step, status string)
 	Released(r Run, release string)
-	Previewed(r Run, url string)
+	Previewed(r Run, release, url string)
 }
 
 type active struct {
@@ -350,13 +350,13 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 			return StatusPassed
 		}
 		set(StepRelease, StatusRunning)
-		url, err := r.Preview(ctx, req, image, spec.Preview.Env)
+		url, rel, err := r.Preview(ctx, req, image, spec.Preview.Env)
 		if err != nil {
 			return failed(StepRelease, fmt.Errorf("preview: %w", err))
 		}
 		_, _ = fmt.Fprintf(logTo(StepRelease), "=> preview at %s\n", url)
 		if r.Observer != nil {
-			r.Observer.Previewed(cur, url)
+			r.Observer.Previewed(cur, rel, url)
 		}
 		set(StepRelease, StatusPassed)
 		_ = r.Store.SetRun(bk, id, StatusPassed)

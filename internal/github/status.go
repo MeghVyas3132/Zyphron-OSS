@@ -349,16 +349,25 @@ func (r *Reporter) Notify(evs []release.Event) {
 	}
 }
 
-// Previewed records the pull request's preview as a Deployment and keeps
-// one comment on the pull request pointing at it (pipeline.Observer).
-func (r *Reporter) Previewed(run pipeline.Run, url string) {
+// Previewed records the pull request's preview release as a Deployment in
+// progress (Notify moves it to its outcome, as for production) and keeps one
+// comment on the pull request pointing at it (pipeline.Observer).
+func (r *Reporter) Previewed(run pipeline.Run, rel, url string) {
 	if !onGitHub(run) || run.PR == 0 {
 		return
 	}
 	r.enqueue(task{what: fmt.Sprintf("the preview of pull request #%d", run.PR), service: run.Project + "-" + run.Service,
 		do: func(ctx context.Context) error {
-			if _, err := r.deploy(ctx, run, fmt.Sprintf("pr-%d", run.PR), false, "success", url); err != nil {
-				return err
+			if _, _, id, err := r.Deployments.Deployment(ctx, rel); err != nil || id == 0 {
+				id, err := r.deploy(ctx, run, fmt.Sprintf("pr-%d", run.PR), false, "in_progress", url)
+				if id != 0 {
+					if perr := r.Deployments.PutDeployment(ctx, rel, run.Repo, run.Installation, id); perr != nil {
+						return perr
+					}
+				}
+				if err != nil {
+					return err
+				}
 			}
 			return r.upsertComment(ctx, run, url)
 		}})

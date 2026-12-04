@@ -31,28 +31,28 @@ const previewMemoryMB = 256
 // service's port, health path and env (with env's overrides) and never runs
 // the release command; a project keeps compile.PreviewLimit previews, the
 // oldest beyond them is removed.
-func (r Releaser) Preview(ctx context.Context, req pipeline.Request, image string, env map[string]string) (string, error) {
+func (r Releaser) Preview(ctx context.Context, req pipeline.Request, image string, env map[string]string) (url, release string, err error) {
 	s := r.s
 	s.pub.mu.Lock()
 	defer s.pub.mu.Unlock()
 	// A run cancelled meanwhile (its pull request closed) deploys nothing.
 	if err := ctx.Err(); err != nil {
-		return "", fmt.Errorf("run cancelled: %w", err)
+		return "", "", fmt.Errorf("run cancelled: %w", err)
 	}
 	snap, err := s.model.Snapshot(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	parent, ok := findService(snap, req.Project, req.Service)
 	if !ok || parent.PreviewPR != 0 {
-		return "", fmt.Errorf("service %s/%s: %w", req.Project, req.Service, compile.ErrNotFound)
+		return "", "", fmt.Errorf("service %s/%s: %w", req.Project, req.Service, compile.ErrNotFound)
 	}
 	if req.PR <= 0 {
-		return "", errors.New("a preview needs a pull request number")
+		return "", "", errors.New("a preview needs a pull request number")
 	}
 	host := compile.PreviewHost(projectOf(snap, req.Project), *parent, req.PR, s.pub.base)
 	if label, _, _ := strings.Cut(host, "."); len(label) > 63 {
-		return "", fmt.Errorf("preview host %s is longer than a DNS label allows; shorten the project or service name", host)
+		return "", "", fmt.Errorf("preview host %s is longer than a DNS label allows; shorten the project or service name", host)
 	}
 	merged := maps.Clone(parent.Env)
 	if merged == nil {
@@ -63,27 +63,27 @@ func (r Releaser) Preview(ctx context.Context, req pipeline.Request, image strin
 	pv := compile.Service{Name: name, PreviewPR: req.PR, PreviewOf: parent.Name, Port: parent.Port, Replicas: 1,
 		Strategy: plan.StrategyBlueGreen, Env: merged, MemoryMB: previewMemoryMB, CPUs: parent.CPUs, HealthPath: parent.HealthPath}
 	if err := s.model.PutService(ctx, req.Project, pv); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if snap, err = s.model.Snapshot(ctx); err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, old := range compile.PreviewsToEvict(projectOf(snap, req.Project), compile.PreviewLimit) {
 		if err := s.model.DeleteService(ctx, req.Project, old); err != nil {
-			return "", err
+			return "", "", err
 		}
 		s.previewGone(ctx, req.Project, old, KindPreviewEvicted,
 			fmt.Sprintf("preview %s removed: a project keeps %d previews and a newer pull request needed room", old, compile.PreviewLimit))
 	}
 	rel, rev, err := s.startRelease(ctx, req.Project, name, image, "", true)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := s.store.Audit(ctx, "pipeline", "preview.deploy",
 		map[string]any{"project": req.Project, "service": name, "release": rel, "image": image, "revision": rev}); err != nil {
 		s.log.Error("audit", "err", err)
 	}
-	return "https://" + host, nil
+	return "https://" + host, rel, nil
 }
 
 // ClosePR removes the preview of l's service for pull request pr, if there
