@@ -39,6 +39,13 @@ func New(store Store, log *slog.Logger) http.Handler { return NewWith(Config{Sto
 
 // NewWith returns the API handler.
 func NewWith(cfg Config) http.Handler {
+	h, _ := NewServer(cfg)
+	return h
+}
+
+// NewServer returns the API handler and a Releaser for pipelines (usable
+// when cfg.Model is set).
+func NewServer(cfg Config) (http.Handler, Releaser) {
 	log := cfg.Log
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -62,6 +69,14 @@ func NewWith(cfg Config) http.Handler {
 		mux.Handle("POST /v1/agent/jobs/{id}/result", s.auth("agent", s.jobResult))
 		mux.Handle("POST /v1/jobs/{id}/cancel", s.auth("owner", s.cancelJob))
 	}
+	if cfg.Runs != nil && cfg.RunStore != nil {
+		s.runs, s.runStore = cfg.Runs, cfg.RunStore
+		mux.Handle("POST /v1/projects/{p}/services/{s}/runs", s.auth("owner", s.startRun))
+		mux.Handle("GET /v1/runs", s.auth("owner", s.listRuns))
+		mux.Handle("GET /v1/runs/{id}", s.auth("owner", s.getRun))
+		mux.Handle("GET /v1/runs/{id}/logs", s.auth("owner", s.runLogs))
+		mux.Handle("POST /v1/runs/{id}/cancel", s.auth("owner", s.cancelRun))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
@@ -69,7 +84,7 @@ func NewWith(cfg Config) http.Handler {
 	mux.Handle("POST /v1/agent/status", s.auth("agent", s.postStatus))
 	mux.Handle("POST /v1/agent/events", s.auth("agent", s.postEvents))
 	mux.Handle("PUT /v1/plan", s.auth("owner", s.putPlan))
-	return mux
+	return mux, Releaser{s: s}
 }
 
 type server struct {
@@ -80,6 +95,8 @@ type server struct {
 	notifier Notifier
 	pub      *publisher
 	jobs     JobStore
+	runs     Runner
+	runStore RunStore
 	after    func(context.Context) // after a promotion (retention)
 	afterMu  sync.Mutex
 }

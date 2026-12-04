@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ type env struct {
 	t     *testing.T
 	d     *db.DB
 	h     http.Handler
+	rel   Releaser
 	owner string
 	agent string
 }
@@ -37,9 +39,9 @@ func newEnv(t *testing.T, allocatableMB int) *env {
 	}
 	owner, _ := d.CreateToken(ctx, "owner")
 	agent, _ := d.CreateToken(ctx, "agent")
-	h := NewWith(Config{Store: d, Model: d, AllocatableMB: allocatableMB,
+	h, rel := NewServer(Config{Store: d, Model: d, AllocatableMB: allocatableMB,
 		Base: compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256}})
-	return &env{t: t, d: d, h: h, owner: owner, agent: agent}
+	return &env{t: t, d: d, h: h, rel: rel, owner: owner, agent: agent}
 }
 
 func (e *env) call(method, path, body string, want int) map[string]any {
@@ -203,5 +205,30 @@ func TestServiceChangeKeepsUnsetFieldsAndIsAdmitted(t *testing.T) {
 	}
 	if s := web(); s.Replicas != 2 {
 		t.Fatalf("refused change applied: replicas %d", s.Replicas)
+	}
+}
+
+// A pipeline's release goes through the same checks as a deploy and is
+// published to the agent; a newer one replaces a release in progress.
+func TestPipelineReleaseIsPublished(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	ctx := context.Background()
+	first, err := e.rel.CreateRelease(ctx, "demo", "web", "127.0.0.1:5000/demo/web@sha256:aa", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := e.plan().Services[0].Candidate; c == nil || c.ReleaseID != first || c.Container.Image != "127.0.0.1:5000/demo/web@sha256:aa" {
+		t.Fatalf("plan candidate %+v", c)
+	}
+	second, err := e.rel.CreateRelease(ctx, "demo", "web", "127.0.0.1:5000/demo/web@sha256:bb", "")
+	if err != nil || second == first {
+		t.Fatalf("second release %q, %v", second, err)
+	}
+	if c := e.plan().Services[0].Candidate; c.ReleaseID != second {
+		t.Fatalf("candidate %s, want the newer %s", c.ReleaseID, second)
+	}
+	if _, err := e.rel.CreateRelease(ctx, "demo", "nope", "x", ""); !errors.Is(err, compile.ErrNotFound) {
+		t.Fatalf("unknown service: %v", err)
 	}
 }

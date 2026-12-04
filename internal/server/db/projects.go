@@ -73,13 +73,15 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		var id int64
 		err := tx.QueryRow(ctx, `
-			insert into services (project_id, name, port, replicas, strategy, policy, env, memory_mb, cpus, health_path, release_command)
-			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11 from projects p where p.name = $1
+			insert into services (project_id, name, port, replicas, strategy, policy, env, memory_mb, cpus, health_path, release_command, require_tests)
+			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 from projects p where p.name = $1
 			on conflict (project_id, name) do update set port = excluded.port, replicas = excluded.replicas,
 				strategy = excluded.strategy, policy = excluded.policy, env = excluded.env, memory_mb = excluded.memory_mb,
-				cpus = excluded.cpus, health_path = excluded.health_path, release_command = excluded.release_command
+				cpus = excluded.cpus, health_path = excluded.health_path, release_command = excluded.release_command,
+				require_tests = excluded.require_tests
 			returning id`,
-			project, s.Name, s.Port, max(s.Replicas, 1), s.Strategy, policy, envJSON, s.MemoryMB, s.CPUs, s.HealthPath, cmd).Scan(&id)
+			project, s.Name, s.Port, max(s.Replicas, 1), s.Strategy, policy, envJSON, s.MemoryMB, s.CPUs, s.HealthPath, cmd,
+			s.RequireTests).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("project %s: %w", project, ErrNotFound)
 		}
@@ -202,7 +204,7 @@ func finishRelease(ctx context.Context, tx pgx.Tx, id, status string, summary []
 func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	rows, err := d.pool.Query(ctx, `
 		select p.name, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, s.env, s.memory_mb, s.cpus,
-			s.health_path, s.release_command, s.action, s.action_revision,
+			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests,
 			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id), '{}'),
 			st.id, st.image, c.id, c.image, c.strategy
 		from projects p
@@ -225,11 +227,12 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			cpus                                                   *float64
 			policy, env, cmd                                       []byte
 			actionRev                                              *int64
+			requireTests                                           *bool
 			hosts                                                  []string
 			stableID, stableImage, candID, candImage, candStrategy *string
 		)
 		if err := rows.Scan(&proj, &sid, &name, &port, &replicas, &strategy, &policy, &env, &memory, &cpus,
-			&health, &cmd, &action, &actionRev, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
+			&health, &cmd, &action, &actionRev, &requireTests, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
 			return snap, err
 		}
 		if n := len(snap.Projects); n == 0 || snap.Projects[n-1].Name != proj {
@@ -239,7 +242,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			continue // a project with no services
 		}
 		s := compile.Service{Name: *name, Port: *port, Replicas: *replicas, Strategy: *strategy, MemoryMB: *memory,
-			CPUs: *cpus, HealthPath: *health, Action: *action, ActionRevision: *actionRev}
+			CPUs: *cpus, HealthPath: *health, Action: *action, ActionRevision: *actionRev, RequireTests: *requireTests}
 		if len(hosts) > 0 {
 			s.Hosts = hosts
 		}

@@ -1,0 +1,112 @@
+//go:build integration
+
+package db
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+)
+
+var pipelineSteps = []string{"checkout", "test", "build", "release"}
+
+func TestRunsRecordStepsAndLogs(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	id, err := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main", Branch: "main"}, pipelineSteps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(d.SetRunStatus(ctx, id, "running"))
+	must(d.SetRunSHA(ctx, id, "abc123"))
+	must(d.SetStepStatus(ctx, id, "checkout", "running"))
+	must(d.AppendRunLog(ctx, id, "checkout", []byte("=> checked out\n")))
+	must(d.SetStepStatus(ctx, id, "checkout", "passed"))
+	must(d.AppendRunLog(ctx, id, "test", []byte("ok\n")))
+	r, err := d.GetRun(ctx, id)
+	must(err)
+	if r.SHA != "abc123" || r.Status != "running" || len(r.Steps) != 4 || r.Steps[0].Name != "checkout" ||
+		r.Steps[0].Status != "passed" || r.Steps[0].StartedAt == nil || r.Steps[0].FinishedAt == nil || r.Steps[3].Status != "queued" {
+		t.Fatalf("run %+v", r)
+	}
+	logs, err := d.RunLogs(ctx, id, 0)
+	if err != nil || len(logs) != 2 || logs[0].Step != "checkout" || string(logs[1].Data) != "ok\n" {
+		t.Fatalf("logs %+v, %v", logs, err)
+	}
+	if more, _ := d.RunLogs(ctx, id, logs[0].Seq); len(more) != 1 {
+		t.Fatalf("logs after the first: %+v", more)
+	}
+	must(d.SetRunStatus(ctx, id, "passed"))
+	if r, _ := d.GetRun(ctx, id); r.FinishedAt == nil {
+		t.Fatal("a finished run has no finish time")
+	}
+	other, _ := d.CreateRun(ctx, Run{Project: "blog", Service: "web", Trigger: "manual", Ref: "main"}, pipelineSteps)
+	runs, err := d.Runs(ctx, "shop", 10)
+	if err != nil || len(runs) != 1 || runs[0].ID != id {
+		t.Fatalf("shop's runs %+v, %v", runs, err)
+	}
+	if all, _ := d.Runs(ctx, "", 10); len(all) != 2 || all[0].ID != other {
+		t.Fatalf("all runs, newest first: %+v", all)
+	}
+	if _, err := d.GetRun(ctx, "pnope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown run: %v", err)
+	}
+}
+
+func TestRestartMarksRunsInterrupted(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	id, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
+	_ = d.SetRunStatus(ctx, id, "running")
+	_ = d.SetStepStatus(ctx, id, "checkout", "passed")
+	_ = d.SetStepStatus(ctx, id, "test", "running")
+	done, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
+	_ = d.SetRunStatus(ctx, done, "passed")
+
+	n, err := d.InterruptRuns(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("interrupted %d, %v", n, err)
+	}
+	r, _ := d.GetRun(ctx, id)
+	want := map[string]string{"checkout": "passed", "test": "interrupted", "build": "skipped", "release": "skipped"}
+	for _, s := range r.Steps {
+		if s.Status != want[s.Name] {
+			t.Fatalf("step %s is %s, want %s", s.Name, s.Status, want[s.Name])
+		}
+	}
+	if r.Status != "interrupted" || r.FinishedAt == nil {
+		t.Fatalf("run %+v", r)
+	}
+	if r, _ := d.GetRun(ctx, done); r.Status != "passed" {
+		t.Fatalf("a finished run became %s", r.Status)
+	}
+}
+
+func TestRequireTests(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	if err := d.CreateProject(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutService(ctx, "shop", compile.Service{Name: "web", Port: 8080, Replicas: 1, RequireTests: true}); err != nil {
+		t.Fatal(err)
+	}
+	if req, err := d.RequireTests(ctx, "shop", "web"); err != nil || !req {
+		t.Fatalf("require_tests %v, %v", req, err)
+	}
+	snap, _ := d.Snapshot(ctx)
+	if !snap.Projects[0].Services[0].RequireTests {
+		t.Fatal("snapshot lost require_tests")
+	}
+	if _, err := d.RequireTests(ctx, "shop", "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown service: %v", err)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,7 +17,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/registry"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/secret"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
@@ -67,6 +70,7 @@ func newServerCmd() *cobra.Command {
 	var allocMB, defaultMemMB int
 	var registryURL string
 	var mail mailSettings
+	var pipe pipelineSettings
 	open := func(ctx context.Context) (*db.DB, error) {
 		u, err := dbURL(rawDB, dbPasswordFile)
 		if err != nil {
@@ -100,10 +104,16 @@ func newServerCmd() *cobra.Command {
 			} else {
 				log.Info("no mail settings: release events go to the activity feed only")
 			}
-			srv := &http.Server{Addr: listen, Handler: api.NewWith(api.Config{Store: d, Model: d, Jobs: d, Log: log,
+			runner, err := pipe.runner(ctx, d, log)
+			if err != nil {
+				return err
+			}
+			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runner, RunStore: d, Log: log,
 				Base:          compile.Base{Domain: domain, Network: network, DefaultMemoryMB: defaultMemMB},
 				AllocatableMB: allocatable(allocMB), Notifier: notifier,
-				AfterPromotion: retention(registryURL, d, log)}), ReadHeaderTimeout: 10 * time.Second}
+				AfterPromotion: retention(registryURL, d, log)})
+			runner.Releaser = releaser
+			srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 			errc := make(chan error, 1)
 			go func() { errc <- srv.ListenAndServe() }()
 			log.Info("zyphron server listening", "addr", listen)
@@ -136,6 +146,11 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&mail.to, "mail-to", os.Getenv("ZYPHRON_MAIL_TO"), "comma-separated recipients (or ZYPHRON_MAIL_TO)")
 	cmd.Flags().StringVar(&mail.events, "mail-events", os.Getenv("ZYPHRON_MAIL_EVENTS"), "comma-separated event kinds that email; x.* matches a prefix (default: promoted, rolled back, failed, incidents)")
 	cmd.Flags().StringVar(&registryURL, "registry", "http://127.0.0.1:5000", "the image registry builds push to; old images are deleted after each promotion (empty: no retention)")
+	cmd.Flags().StringVar(&pipe.buildkit, "buildkit", "unix:///run/zyphron/buildkit/buildkitd.sock", "BuildKit daemon that builds images")
+	cmd.Flags().StringVar(&pipe.sources, "sources", "/var/lib/zyphron/sources", "where checkouts live during a run (the agent's --job-sources)")
+	cmd.Flags().StringVar(&pipe.localRepos, "local-repos", "", "allow manual runs from git repositories under this directory")
+	cmd.Flags().StringVar(&pipe.pushRegistry, "push-registry", "zyphron-registry:5000", "the registry as BuildKit reaches it")
+	cmd.Flags().StringVar(&pipe.pullRegistry, "pull-registry", "127.0.0.1:5000", "the registry as the agent's Docker reaches it")
 	cmd.Flags().IntVar(&allocMB, "allocatable-mb", -1, "memory limits the server may hand out in all; -1: host memory minus 2 GiB, 0: no admission check")
 
 	var agentTokenFile, masterKeyFile string
@@ -275,4 +290,31 @@ func notifierFrom(m mailSettings) (*notify.Notifier, error) {
 		return nil, errors.New("email needs --mail-from and --mail-to")
 	}
 	return n, nil
+}
+
+type pipelineSettings struct {
+	buildkit, sources, localRepos, pushRegistry, pullRegistry string
+}
+
+// runner prepares the pipeline runner: runs left active by a previous server
+// process are marked interrupted and their checkouts removed.
+func (p pipelineSettings) runner(ctx context.Context, d *db.DB, log *slog.Logger) (*pipeline.Runner, error) {
+	n, err := d.InterruptRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		log.Warn("runs interrupted by the last server stop", "runs", n)
+	}
+	if err := os.MkdirAll(p.sources, 0o755); err != nil { //nolint:gosec // the agent reads checkouts from here
+		return nil, err
+	}
+	if entries, err := os.ReadDir(p.sources); err == nil {
+		for _, e := range entries {
+			_ = os.RemoveAll(filepath.Join(p.sources, e.Name()))
+		}
+	}
+	return &pipeline.Runner{Store: pipeline.DBStore{DB: d}, Source: pipeline.LocalSource{Root: p.localRepos},
+		Jobs: pipeline.AgentJobs{DB: d}, Builder: build.Builder{Addr: p.buildkit}, SourceRoot: p.sources,
+		PushRepo: p.pushRegistry, PullRepo: p.pullRegistry}, nil
 }

@@ -36,6 +36,8 @@ type Config struct {
 	AllocatableMB int // memory the server may hand out to app containers; 0 disables admission
 	Notifier      Notifier
 	Jobs          JobStore // nil: no job API
+	Runs          Runner   // nil: no pipeline API
+	RunStore      RunStore
 	// AfterPromotion runs (in the background, one at a time) after a release is
 	// promoted: image retention.
 	AfterPromotion func(ctx context.Context)
@@ -210,7 +212,7 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := map[string]any{"port": &cfg.Port, "replicas": &cfg.Replicas, "strategy": &cfg.Strategy, "policy": &cfg.Policy,
 		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath, "hosts": &cfg.Hosts,
-		"release_command": &cfg.ReleaseCommand}
+		"release_command": &cfg.ReleaseCommand, "require_tests": &cfg.RequireTests}
 	for k, v := range raw {
 		dst, ok := fields[k]
 		if !ok {
@@ -278,48 +280,94 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 }
 
 // release starts a release of image; it holds pub.mu.
-func (s *server) release(w http.ResponseWriter, r *http.Request, project, name, image, strategy string, replace bool, action string) {
-	snap, err := s.model.Snapshot(r.Context())
+// errInProgress: a release is in progress and the caller did not ask to replace it.
+type errInProgress struct{ id string }
+
+func (e errInProgress) Error() string {
+	return fmt.Sprintf("release %s is in progress; wait for it, abort it, or deploy with replace", e.id)
+}
+
+// errNoRoom: the release does not fit in the memory the server may hand out.
+type errNoRoom struct{ err error }
+
+func (e errNoRoom) Error() string { return e.err.Error() }
+
+// startRelease makes image the service's candidate and publishes the plan.
+// The caller holds s.pub.mu.
+func (s *server) startRelease(ctx context.Context, project, name, image, strategy string, replace bool) (string, int64, error) {
+	snap, err := s.model.Snapshot(ctx)
 	if err != nil {
-		s.fail(w, "snapshot", err)
-		return
+		return "", 0, err
 	}
 	svc, ok := findService(snap, project, name)
 	if !ok {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("service %s/%s not found", project, name))
-		return
+		return "", 0, fmt.Errorf("service %s/%s: %w", project, name, compile.ErrNotFound)
 	}
 	if svc.Candidate != nil && !replace {
-		writeJSON(w, http.StatusConflict, map[string]string{"release": svc.Candidate.ID,
-			"error": fmt.Sprintf("release %s is in progress; wait for it, abort it, or deploy with replace", svc.Candidate.ID)})
-		return
+		return "", 0, errInProgress{svc.Candidate.ID}
 	}
 	if s.allocMB > 0 {
 		if err := compile.Admit(snap, project, *svc, s.allocMB, s.pub.base); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error())
-			return
+			return "", 0, errNoRoom{err}
 		}
 	}
-	if err := s.pub.check(r.Context(), func(snap *compile.Snapshot) {
+	if err := s.pub.check(ctx, func(snap *compile.Snapshot) {
 		if cur, ok := findService(*snap, project, name); ok {
 			cur.Candidate, cur.Action = &compile.Release{ID: "rcheck", Image: image, Strategy: strategy}, ""
 		}
 	}); err != nil {
-		s.fail(w, "check release", err)
-		return
+		return "", 0, err
 	}
-	id, err := s.model.CreateRelease(r.Context(), project, name, image, strategy)
+	id, err := s.model.CreateRelease(ctx, project, name, image, strategy)
 	if err != nil {
-		s.fail(w, "create release", err)
-		return
+		return "", 0, err
 	}
-	rev, err := s.pub.publish(r.Context(), nil)
+	rev, err := s.pub.publish(ctx, nil)
 	if err != nil {
-		s.fail(w, "publish", err)
+		return id, 0, err
+	}
+	return id, rev, nil
+}
+
+func (s *server) release(w http.ResponseWriter, r *http.Request, project, name, image, strategy string, replace bool, action string) {
+	id, rev, err := s.startRelease(r.Context(), project, name, image, strategy, replace)
+	var busy errInProgress
+	var full errNoRoom
+	switch {
+	case errors.As(err, &busy):
+		writeJSON(w, http.StatusConflict, map[string]string{"release": busy.id, "error": busy.Error()})
+		return
+	case errors.As(err, &full):
+		writeError(w, http.StatusUnprocessableEntity, full.Error())
+		return
+	case errors.Is(err, compile.ErrNotFound):
+		writeError(w, http.StatusNotFound, fmt.Sprintf("service %s/%s not found", project, name))
+		return
+	case err != nil:
+		s.fail(w, "release", err)
 		return
 	}
 	s.audit(r, action, map[string]any{"project": project, "service": name, "release": id, "image": image, "revision": rev})
 	writeJSON(w, http.StatusCreated, map[string]any{"release": id, "revision": rev})
+}
+
+// Releaser starts releases outside an HTTP request (pipelines), with the
+// same checks as a deploy; a release in progress is replaced.
+type Releaser struct{ s *server }
+
+// CreateRelease releases image to project/service and publishes the plan.
+func (r Releaser) CreateRelease(ctx context.Context, project, service, image, strategy string) (string, error) {
+	r.s.pub.mu.Lock()
+	defer r.s.pub.mu.Unlock()
+	id, rev, err := r.s.startRelease(ctx, project, service, image, strategy, true)
+	if err != nil {
+		return "", err
+	}
+	if err := r.s.store.Audit(ctx, "pipeline", "release.deploy",
+		map[string]any{"project": project, "service": service, "release": id, "image": image, "revision": rev}); err != nil {
+		r.s.log.Error("audit", "err", err)
+	}
+	return id, nil
 }
 
 func (s *server) deploy(w http.ResponseWriter, r *http.Request) {

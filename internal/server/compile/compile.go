@@ -51,6 +51,7 @@ type Service struct {
 	HealthPath     string
 	Hosts          []string // custom domains
 	ReleaseCommand []string // runs before the candidate takes traffic
+	RequireTests   bool     // pipelines deploy only with passing tests
 	Stable         *Release // last promoted release
 	Candidate      *Release // release in progress
 	Action         string

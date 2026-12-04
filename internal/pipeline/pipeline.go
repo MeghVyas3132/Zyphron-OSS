@@ -1,0 +1,292 @@
+// Package pipeline runs a service's CI/CD: checkout, test, build, release
+// (spec §7.5). The server runs one Runner; tests run as agent jobs.
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+// Steps of a run, in order.
+const (
+	StepCheckout = "checkout"
+	StepTest     = "test"
+	StepBuild    = "build"
+	StepRelease  = "release"
+)
+
+// Steps lists the steps in the order they run.
+var Steps = []string{StepCheckout, StepTest, StepBuild, StepRelease}
+
+// Statuses of runs and steps.
+const (
+	StatusQueued      = "queued"
+	StatusRunning     = "running"
+	StatusPassed      = "passed"
+	StatusFailed      = "failed"
+	StatusSkipped     = "skipped"
+	StatusCancelled   = "cancelled"
+	StatusInterrupted = "interrupted" // the server stopped during the run
+)
+
+// Request asks for a run of one service at a ref.
+type Request struct {
+	Project string `json:"project"`
+	Service string `json:"service"`
+	Trigger string `json:"trigger"`          // push, pr, manual
+	Ref     string `json:"ref"`              // what to check out
+	Branch  string `json:"branch,omitempty"` // a newer run on the same branch cancels this one
+	PR      int    `json:"pr,omitempty"`
+	Repo    string `json:"repo,omitempty"` // where the source comes from (the Source decides)
+}
+
+// Run is a pipeline run as stored.
+type Run struct {
+	Request
+	ID     string `json:"id"`
+	SHA    string `json:"sha,omitempty"`
+	Status string `json:"status"`
+}
+
+// Store keeps runs, their steps and logs.
+type Store interface {
+	CreateRun(ctx context.Context, r Run) (string, error) // status queued, every step queued
+	SetRun(ctx context.Context, id, status string) error
+	SetSHA(ctx context.Context, id, sha string) error
+	SetStep(ctx context.Context, id, step, status string) error
+	AppendLog(ctx context.Context, id, step string, b []byte) error
+	RequireTests(ctx context.Context, project, service string) (bool, error)
+}
+
+// Source checks out a request's code into dir and returns the commit.
+type Source interface {
+	Fetch(ctx context.Context, req Request, dir string) (sha string, err error)
+}
+
+// Jobs runs a job on the agent and returns how it ended, streaming its output.
+type Jobs interface {
+	Run(ctx context.Context, j plan.Job, logs io.Writer) (plan.JobResult, error)
+}
+
+// Builder builds and pushes images (build.Builder satisfies it).
+type Builder interface {
+	CheckArch(ctx context.Context, spec build.Spec) error
+	Build(ctx context.Context, spec build.Spec, srcDir, image string, logs io.Writer) (string, error)
+}
+
+// Releaser starts a release of an image (db.DB satisfies it).
+type Releaser interface {
+	CreateRelease(ctx context.Context, project, service, image, strategy string) (string, error)
+}
+
+// Runner runs pipelines, each in its own goroutine.
+type Runner struct {
+	Store    Store
+	Source   Source
+	Jobs     Jobs
+	Builder  Builder
+	Releaser Releaser
+	// SourceRoot holds checkouts while a run lasts; the agent's --job-sources.
+	SourceRoot string
+	// PushRepo is the registry as BuildKit reaches it, PullRepo as the agent does.
+	PushRepo, PullRepo string
+	// AfterRun, if set, is called when a run ends (status reporting to GitHub).
+	AfterRun func(r Run)
+
+	mu      sync.Mutex
+	running map[string]*active
+}
+
+type active struct {
+	req    Request
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// Start records a run and begins it. A run still going on the same project,
+// service and branch is cancelled: the newer commit wins.
+func (r *Runner) Start(ctx context.Context, req Request) (string, error) {
+	id, err := r.Store.CreateRun(ctx, Run{Request: req})
+	if err != nil {
+		return "", err
+	}
+	rctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	a := &active{req: req, cancel: cancel, done: make(chan struct{})}
+	r.mu.Lock()
+	if r.running == nil {
+		r.running = map[string]*active{}
+	}
+	for _, o := range r.running {
+		if req.Branch != "" && o.req.Project == req.Project && o.req.Service == req.Service && o.req.Branch == req.Branch {
+			o.cancel()
+		}
+	}
+	r.running[id] = a
+	r.mu.Unlock()
+	go func() {
+		defer close(a.done)
+		defer cancel()
+		st := r.run(rctx, id, req)
+		r.mu.Lock()
+		delete(r.running, id)
+		r.mu.Unlock()
+		if r.AfterRun != nil {
+			r.AfterRun(Run{Request: req, ID: id, Status: st})
+		}
+	}()
+	return id, nil
+}
+
+// Cancel stops run id; false if it is not running here.
+func (r *Runner) Cancel(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.running[id]
+	if ok {
+		a.cancel()
+	}
+	return ok
+}
+
+// Wait returns when run id has ended (at once if it is not running).
+func (r *Runner) Wait(id string) {
+	r.mu.Lock()
+	a, ok := r.running[id]
+	r.mu.Unlock()
+	if ok {
+		<-a.done
+	}
+}
+
+// stepLog writes a step's output to the store.
+type stepLog struct {
+	ctx   context.Context
+	store Store
+	id    string
+	step  string
+}
+
+func (l stepLog) Write(p []byte) (int, error) {
+	if err := l.store.AppendLog(l.ctx, l.id, l.step, p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// run executes the steps and returns the run's final status.
+func (r *Runner) run(ctx context.Context, id string, req Request) string {
+	// Bookkeeping outlives cancellation: a cancelled run still records why.
+	bk := context.WithoutCancel(ctx)
+	logTo := func(step string) io.Writer { return stepLog{ctx: bk, store: r.Store, id: id, step: step} }
+	set := func(step, status string) { _ = r.Store.SetStep(bk, id, step, status) }
+	_ = r.Store.SetRun(bk, id, StatusRunning)
+
+	next := 0
+	end := func(step, status string, err error) string {
+		if err != nil {
+			_, _ = fmt.Fprintf(logTo(step), "=> %s\n", err)
+		}
+		set(step, status)
+		for _, s := range Steps[next+1:] {
+			set(s, StatusSkipped)
+		}
+		_ = r.Store.SetRun(bk, id, status)
+		return status
+	}
+	// failed names a step's outcome: cancelled if ctx ended, else failed.
+	failed := func(step string, err error) string {
+		if ctx.Err() != nil {
+			return end(step, StatusCancelled, errors.New("cancelled"))
+		}
+		return end(step, StatusFailed, err)
+	}
+
+	// checkout
+	set(StepCheckout, StatusRunning)
+	dir := filepath.Join(r.SourceRoot, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // the agent copies it as root; nothing secret
+		return failed(StepCheckout, err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	sha, err := r.Source.Fetch(ctx, req, dir)
+	if err != nil {
+		return failed(StepCheckout, fmt.Errorf("checkout %s: %w", req.Ref, err))
+	}
+	_ = r.Store.SetSHA(bk, id, sha)
+	_, _ = fmt.Fprintf(logTo(StepCheckout), "=> checked out %s at %s\n", req.Ref, sha)
+	spec, err := build.Detect(dir)
+	if err != nil {
+		return failed(StepCheckout, err)
+	}
+	for _, w := range spec.Warnings {
+		_, _ = fmt.Fprintf(logTo(StepCheckout), "warning: %s\n", w)
+	}
+	set(StepCheckout, StatusPassed)
+
+	// test
+	next = 1
+	if len(spec.Tests) == 0 {
+		required, err := r.Store.RequireTests(bk, req.Project, req.Service)
+		if err != nil {
+			return failed(StepTest, err)
+		}
+		if required {
+			return failed(StepTest, errors.New("no tests found, and this service requires passing tests"))
+		}
+		_, _ = io.WriteString(logTo(StepTest), "warning: no tests found; deploying without them\n")
+		set(StepTest, StatusSkipped)
+	} else {
+		set(StepTest, StatusRunning)
+		for _, cmd := range spec.Tests {
+			res, err := r.Jobs.Run(ctx, plan.Job{Image: spec.TestImage, Cmd: cmd, SourceDir: dir, Workdir: "/src",
+				Env: map[string]string{"CI": "true"}}, logTo(StepTest))
+			if err == nil && res.Error != "" {
+				err = errors.New(res.Error)
+			}
+			if err == nil && res.ExitCode != 0 {
+				err = fmt.Errorf("%s exited with %d", strings.Join(cmd, " "), res.ExitCode)
+			}
+			if err != nil || ctx.Err() != nil {
+				return failed(StepTest, err)
+			}
+		}
+		set(StepTest, StatusPassed)
+	}
+
+	// build
+	next = 2
+	set(StepBuild, StatusRunning)
+	if err := r.Builder.CheckArch(ctx, spec); err != nil {
+		return failed(StepBuild, err)
+	}
+	repo := req.Project + "/" + req.Service
+	digest, err := r.Builder.Build(ctx, spec, dir, r.PushRepo+"/"+repo+":"+id, logTo(StepBuild))
+	if err != nil || ctx.Err() != nil {
+		return failed(StepBuild, err)
+	}
+	set(StepBuild, StatusPassed)
+
+	// release: never once the run is cancelled.
+	next = 3
+	if ctx.Err() != nil {
+		return failed(StepRelease, nil)
+	}
+	set(StepRelease, StatusRunning)
+	rel, err := r.Releaser.CreateRelease(ctx, req.Project, req.Service, r.PullRepo+"/"+repo+"@"+digest, "")
+	if err != nil {
+		return failed(StepRelease, err)
+	}
+	_, _ = fmt.Fprintf(logTo(StepRelease), "=> release %s started\n", rel)
+	set(StepRelease, StatusPassed)
+	_ = r.Store.SetRun(bk, id, StatusPassed)
+	return StatusPassed
+}
