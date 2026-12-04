@@ -262,6 +262,7 @@ func TestNoTestsWarnsAndContinues(t *testing.T) {
 
 func TestNewPushCancelsSupersededRun(t *testing.T) {
 	g := newRig(t, nodeApp)
+	g.r.Concurrency = 3 // this test is about superseding, not the queue
 	g.jobs.block, g.jobs.began = true, make(chan struct{}, 1)
 	old, _ := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "push", Branch: "main", Ref: "a"})
 	<-g.jobs.began
@@ -431,4 +432,45 @@ func (f *fakeBuilder) built() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.images)
+}
+
+// One run at a time by default (BuildKit and the agent's job slot are shared):
+// the next waits queued, and a queued run superseded by a newer push ends
+// cancelled without running anything.
+func TestOneRunAtATime(t *testing.T) {
+	g := newRig(t, nodeApp)
+	g.jobs.block, g.jobs.began = true, make(chan struct{}, 4)
+	first, _ := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "push", Branch: "main", Ref: "a"})
+	<-g.jobs.began
+	second, _ := g.r.Start(context.Background(), Request{Project: "shop", Service: "api", Trigger: "push", Branch: "main", Ref: "a"})
+	queuedOld, _ := g.r.Start(context.Background(), Request{Project: "blog", Service: "web", Trigger: "push", Branch: "main", Ref: "a"})
+	queuedNew, _ := g.r.Start(context.Background(), Request{Project: "blog", Service: "web", Trigger: "push", Branch: "main", Ref: "b"})
+	time.Sleep(200 * time.Millisecond)
+	g.jobs.mu.Lock()
+	ran := len(g.jobs.ran)
+	g.jobs.mu.Unlock()
+	if ran != 1 {
+		t.Fatalf("%d test jobs started while a run was going, want 1", ran)
+	}
+	if st, _, _ := g.store.status(second); st != StatusQueued {
+		t.Fatalf("second run is %s, want queued", st)
+	}
+	if st, steps, _ := waitDone(t, g, queuedOld); st != StatusCancelled || steps[StepCheckout] != StatusCancelled ||
+		steps[StepRelease] != StatusSkipped {
+		t.Fatalf("superseded queued run: %s %v", st, steps)
+	}
+	g.jobs.mu.Lock()
+	g.jobs.block = false
+	g.jobs.mu.Unlock()
+	g.r.Cancel(first)
+	for _, id := range []string{second, queuedNew} {
+		if st, _, logs := waitDone(t, g, id); st != StatusPassed {
+			t.Fatalf("run %s: %s\n%s", id, st, logs)
+		}
+	}
+	g.jobs.mu.Lock()
+	defer g.jobs.mu.Unlock()
+	if len(g.jobs.ran) != 3 {
+		t.Fatalf("%d test jobs, want 3 (the superseded queued run runs none)", len(g.jobs.ran))
+	}
 }

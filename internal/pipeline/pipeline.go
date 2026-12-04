@@ -108,9 +108,13 @@ type Runner struct {
 	Preview func(ctx context.Context, req Request, image string, env map[string]string) (string, error)
 	// Observer, if set, hears about the run's progress (status on GitHub).
 	Observer Observer
+	// Concurrency is how many runs go at once (0: one). The rest wait queued:
+	// builds share one BuildKit daemon and tests the agent's job slot.
+	Concurrency int
 
 	mu      sync.Mutex
 	running map[string]*active
+	slots   chan struct{}
 }
 
 // Observer hears about runs as they go. Its methods must return quickly:
@@ -139,6 +143,7 @@ func (r *Runner) Start(ctx context.Context, req Request) (string, error) {
 	r.mu.Lock()
 	if r.running == nil {
 		r.running = map[string]*active{}
+		r.slots = make(chan struct{}, max(r.Concurrency, 1))
 	}
 	for _, o := range r.running {
 		if req.Branch != "" && o.req.Project == req.Project && o.req.Service == req.Service && o.req.Branch == req.Branch {
@@ -205,6 +210,18 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 		if r.Observer != nil {
 			r.Observer.StepChanged(cur, step, status)
 		}
+	}
+	// Wait for a slot; a run superseded or cancelled meanwhile runs nothing.
+	select {
+	case r.slots <- struct{}{}:
+		defer func() { <-r.slots }()
+	case <-ctx.Done():
+		set(StepCheckout, StatusCancelled)
+		for _, s := range Steps[1:] {
+			set(s, StatusSkipped)
+		}
+		_ = r.Store.SetRun(bk, id, StatusCancelled)
+		return StatusCancelled
 	}
 	_ = r.Store.SetRun(bk, id, StatusRunning)
 
