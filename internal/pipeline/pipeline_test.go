@@ -320,3 +320,27 @@ func (errSource) Fetch(context.Context, Request, string) (string, error) {
 }
 
 var _ = time.Second
+
+// A pull request's run builds and tests but never releases to production:
+// it goes to its preview (when previews are set up).
+func TestPRRunNeverReleasesToProduction(t *testing.T) {
+	g := newRig(t, nodeApp)
+	id, _ := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", PR: 12, Branch: "pr-12", Ref: "abc"})
+	st, steps, logs := waitDone(t, g, id)
+	if st != StatusPassed || steps[StepBuild] != StatusPassed || steps[StepRelease] != StatusSkipped || len(g.rel.releases) != 0 {
+		t.Fatalf("run %s, steps %v, releases %v\n%s", st, steps, g.rel.releases, logs)
+	}
+
+	var previews []string
+	g = newRig(t, nodeApp)
+	g.r.Preview = func(_ context.Context, req Request, image string) (string, error) {
+		previews = append(previews, fmt.Sprintf("%s/%s#%d %s", req.Project, req.Service, req.PR, image))
+		return "https://pr-12-shop.example.test", nil
+	}
+	id, _ = g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", PR: 12, Branch: "pr-12", Ref: "abc"})
+	st, steps, logs = waitDone(t, g, id)
+	if st != StatusPassed || steps[StepRelease] != StatusPassed || len(g.rel.releases) != 0 ||
+		len(previews) != 1 || previews[0] != "shop/web#12 127.0.0.1:5000/shop/web@sha256:feed" || !strings.Contains(logs, "https://pr-12-shop.example.test") {
+		t.Fatalf("run %s, steps %v, previews %v, releases %v\n%s", st, steps, previews, g.rel.releases, logs)
+	}
+}

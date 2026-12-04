@@ -47,6 +47,8 @@ type Request struct {
 	Branch  string `json:"branch,omitempty"` // a newer run on the same branch cancels this one
 	PR      int    `json:"pr,omitempty"`
 	Repo    string `json:"repo,omitempty"` // where the source comes from (the Source decides)
+	// Installation is the GitHub App installation that can read Repo.
+	Installation int64 `json:"installation,omitempty"`
 }
 
 // Run is a pipeline run as stored.
@@ -99,6 +101,9 @@ type Runner struct {
 	SourceRoot string
 	// PushRepo is the registry as BuildKit reaches it, PullRepo as the agent does.
 	PushRepo, PullRepo string
+	// Preview deploys a pull request's image to its preview and returns the
+	// preview's URL. Nil: pull request runs stop after the build.
+	Preview func(ctx context.Context, req Request, image string) (string, error)
 	// AfterRun, if set, is called when a run ends (status reporting to GitHub).
 	AfterRun func(r Run)
 
@@ -280,8 +285,27 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 	if ctx.Err() != nil {
 		return failed(StepRelease, nil)
 	}
+	image := r.PullRepo + "/" + repo + "@" + digest
+	if req.PR != 0 {
+		// A pull request never releases to production: it goes to its preview.
+		if r.Preview == nil {
+			_, _ = io.WriteString(logTo(StepRelease), "=> pull request: built and tested; previews are not set up, nothing deployed\n")
+			set(StepRelease, StatusSkipped)
+			_ = r.Store.SetRun(bk, id, StatusPassed)
+			return StatusPassed
+		}
+		set(StepRelease, StatusRunning)
+		url, err := r.Preview(ctx, req, image)
+		if err != nil {
+			return failed(StepRelease, fmt.Errorf("preview: %w", err))
+		}
+		_, _ = fmt.Fprintf(logTo(StepRelease), "=> preview at %s\n", url)
+		set(StepRelease, StatusPassed)
+		_ = r.Store.SetRun(bk, id, StatusPassed)
+		return StatusPassed
+	}
 	set(StepRelease, StatusRunning)
-	rel, err := r.Releaser.CreateRelease(ctx, req.Project, req.Service, r.PullRepo+"/"+repo+"@"+digest, "")
+	rel, err := r.Releaser.CreateRelease(ctx, req.Project, req.Service, image, "")
 	if err != nil {
 		return failed(StepRelease, err)
 	}
