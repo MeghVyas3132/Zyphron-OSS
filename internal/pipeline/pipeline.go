@@ -174,6 +174,21 @@ func (r *Runner) Cancel(id string) bool {
 	return ok
 }
 
+// CancelPR stops the runs (queued or going) of pull request pr on a
+// project's service, which was closed, and returns how many there were.
+func (r *Runner) CancelPR(project, service string, pr int) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, a := range r.running {
+		if pr > 0 && a.req.PR == pr && a.req.Project == project && a.req.Service == service {
+			a.cancel()
+			n++
+		}
+	}
+	return n
+}
+
 // Wait returns when run id has ended (at once if it is not running).
 func (r *Runner) Wait(id string) {
 	r.mu.Lock()

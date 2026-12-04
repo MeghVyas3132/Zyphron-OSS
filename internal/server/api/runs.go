@@ -13,6 +13,8 @@ import (
 type Runner interface {
 	Start(ctx context.Context, req pipeline.Request) (string, error)
 	Cancel(id string) bool
+	// CancelPR stops the runs of a pull request (it was closed) and returns how many.
+	CancelPR(project, service string, pr int) int
 }
 
 // RunStore reads runs (db.DB satisfies it).

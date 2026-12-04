@@ -329,3 +329,34 @@ func TestPRClosedTearsDown(t *testing.T) {
 		t.Fatalf("feed %+v", evs)
 	}
 }
+
+// A pull request closed while its run builds: the run is cancelled, a late
+// Preview call with that run's (cancelled) context deploys nothing, and the
+// pull request's images are freed even though no preview service existed.
+func TestPRClosedDuringItsRun(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	ctx := context.Background()
+	runs := &fakeRuns{}
+	e.rel.s.runs = runs
+	runCtx, cancel := context.WithCancel(ctx)
+	runs.onCancelPR = cancel
+	e.rel.ClosePR(ctx, github.Link{Project: "demo", Service: "web"}, 3)
+	if runs.cancelledPR != "demo/web#3" {
+		t.Fatalf("cancelled %q", runs.cancelledPR)
+	}
+	select {
+	case got := <-e.gone:
+		if got != "demo/pr3-web" {
+			t.Fatalf("freed %s", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pull request's images were not freed")
+	}
+	if _, err := e.rel.Preview(runCtx, pipeline.Request{Project: "demo", Service: "web", PR: 3}, "127.0.0.1:5000/demo/pr3-web@sha256:3", nil); err == nil {
+		t.Fatal("a cancelled run deployed a preview")
+	}
+	if p := e.plan(); len(p.Services) != 0 {
+		t.Fatalf("preview deployed after close: %+v", p.Services)
+	}
+}

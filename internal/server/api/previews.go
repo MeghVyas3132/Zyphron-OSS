@@ -35,6 +35,10 @@ func (r Releaser) Preview(ctx context.Context, req pipeline.Request, image strin
 	s := r.s
 	s.pub.mu.Lock()
 	defer s.pub.mu.Unlock()
+	// A run cancelled meanwhile (its pull request closed) deploys nothing.
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("run cancelled: %w", err)
+	}
 	snap, err := s.model.Snapshot(ctx)
 	if err != nil {
 		return "", err
@@ -86,11 +90,21 @@ func (r Releaser) Preview(ctx context.Context, req pipeline.Request, image strin
 // is one (github.PRCloser).
 func (r Releaser) ClosePR(ctx context.Context, l github.Link, pr int) {
 	s := r.s
+	// Stop its runs first: a run past its build would otherwise deploy a
+	// preview of a closed pull request (Preview refuses a cancelled run).
+	if s.runs != nil {
+		s.runs.CancelPR(l.Project, l.Service, pr)
+	}
 	s.pub.mu.Lock()
 	defer s.pub.mu.Unlock()
 	name := compile.PreviewName(l.Service, pr)
 	err := s.model.DeleteService(ctx, l.Project, name)
 	if errors.Is(err, compile.ErrNotFound) {
+		// No preview (previews off, or it never started), but its runs may
+		// have pushed images.
+		if s.previewGoneHook != nil {
+			go s.previewGoneHook(context.WithoutCancel(ctx), l.Project, name)
+		}
 		return
 	}
 	if err == nil {

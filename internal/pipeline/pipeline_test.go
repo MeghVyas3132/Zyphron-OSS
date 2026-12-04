@@ -474,3 +474,30 @@ func TestOneRunAtATime(t *testing.T) {
 		t.Fatalf("%d test jobs, want 3 (the superseded queued run runs none)", len(g.jobs.ran))
 	}
 }
+
+// Closing a pull request stops its runs (queued or going): a run must not
+// deploy a preview of a closed pull request.
+func TestCancelPRStopsThatPRsRuns(t *testing.T) {
+	g := newRig(t, nodeApp)
+	g.r.Concurrency = 3
+	g.jobs.block, g.jobs.began = true, make(chan struct{}, 3)
+	pr7, _ := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", Branch: "pr-7", PR: 7, Ref: "a"})
+	pr8, _ := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "pr", Branch: "pr-8", PR: 8, Ref: "a"})
+	other, _ := g.r.Start(context.Background(), Request{Project: "blog", Service: "web", Trigger: "pr", Branch: "pr-7", PR: 7, Ref: "a"})
+	for range 3 {
+		<-g.jobs.began
+	}
+	if n := g.r.CancelPR("shop", "web", 7); n != 1 {
+		t.Fatalf("cancelled %d runs, want 1", n)
+	}
+	if st, _, _ := waitDone(t, g, pr7); st != StatusCancelled {
+		t.Fatalf("PR 7's run is %s", st)
+	}
+	for _, id := range []string{pr8, other} {
+		if st, _, _ := g.store.status(id); st != StatusRunning {
+			t.Fatalf("run %s of another pull request is %s", id, st)
+		}
+		g.r.Cancel(id)
+		g.r.Wait(id)
+	}
+}

@@ -18,6 +18,17 @@ type fakeRuns struct {
 	runs     map[string]db.Run
 	logs     []db.RunLogChunk
 	services map[string]bool
+
+	cancelledPR string
+	onCancelPR  func()
+}
+
+func (f *fakeRuns) CancelPR(project, service string, pr int) int {
+	f.cancelledPR = fmt.Sprintf("%s/%s#%d", project, service, pr)
+	if f.onCancelPR != nil {
+		f.onCancelPR()
+	}
+	return 1
 }
 
 func (f *fakeRuns) Start(_ context.Context, req pipeline.Request) (string, error) {
