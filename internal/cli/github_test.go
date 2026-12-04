@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,9 @@ import (
 	"testing"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
 )
 
 func TestGitHubSetupCommand(t *testing.T) {
@@ -142,5 +145,40 @@ func TestPreviewEventsNotMailed(t *testing.T) {
 	})
 	if c.n != 1 {
 		t.Fatalf("mailed %d events", c.n)
+	}
+}
+
+type runGetter map[string]db.Run
+
+func (g runGetter) GetRun(_ context.Context, id string) (db.Run, error) { return g[id], nil }
+
+type stepRecorder struct{ got []string }
+
+func (s *stepRecorder) StepChanged(r pipeline.Run, step, status string) {
+	s.got = append(s.got, fmt.Sprintf("%s %s %s %s", r.ID, r.Repo, step, status))
+}
+func (s *stepRecorder) Released(pipeline.Run, string)  {}
+func (s *stepRecorder) Previewed(pipeline.Run, string) {}
+
+// At start, the server tells GitHub about runs the last stop cut off: the
+// interrupted step and the steps after it, not the ones that had finished.
+func TestReportInterruptedRuns(t *testing.T) {
+	steps := func(st ...string) []db.Step {
+		var out []db.Step
+		for i, name := range pipeline.Steps {
+			out = append(out, db.Step{Name: name, Status: st[i]})
+		}
+		return out
+	}
+	runs := runGetter{
+		"p1": {ID: "p1", Project: "shop", Service: "web", Repo: "acme/shop", SHA: "abc", Steps: steps("passed", "passed", "interrupted", "skipped")},
+		"p2": {ID: "p2", Project: "shop", Service: "web", Repo: "/srv/git/shop", SHA: "abc", Steps: steps("passed", "interrupted", "skipped", "skipped")},
+	}
+	rec := &stepRecorder{}
+	reportInterrupted(context.Background(), runs, rec, []string{"p1", "p2"})
+	want := []string{"p1 acme/shop build interrupted", "p1 acme/shop release skipped",
+		"p2 /srv/git/shop test interrupted", "p2 /srv/git/shop build skipped", "p2 /srv/git/shop release skipped"}
+	if !slices.Equal(rec.got, want) {
+		t.Fatalf("reported %q, want %q", rec.got, want)
 	}
 }

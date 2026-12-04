@@ -112,7 +112,7 @@ func newServerCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			runner, err := pipe.runner(ctx, d, gh, log)
+			runner, interrupted, err := pipe.runner(ctx, d, gh, log)
 			if err != nil {
 				return err
 			}
@@ -123,6 +123,7 @@ func newServerCmd() *cobra.Command {
 				reporter := &github.Reporter{Apps: gh, Logs: d, Deployments: d, Feed: d, Log: log}
 				defer reporter.Close()
 				runner.Observer = reporter
+				reportInterrupted(ctx, d, reporter, interrupted)
 				listeners = append(listeners, reporter)
 				hook = &github.Webhook{Store: hookStore{DB: d, Settings: gh}, Runs: runner, Log: log}
 				ghCfg = &api.GitHubConfig{PublicURL: publicURL, App: gh, Links: d, Webhook: hook}
@@ -322,16 +323,16 @@ type pipelineSettings struct {
 
 // runner prepares the pipeline runner: runs left active by a previous server
 // process are marked interrupted and their checkouts removed.
-func (p pipelineSettings) runner(ctx context.Context, d *db.DB, gh *github.Settings, log *slog.Logger) (*pipeline.Runner, error) {
-	n, err := d.InterruptRuns(ctx)
+func (p pipelineSettings) runner(ctx context.Context, d *db.DB, gh *github.Settings, log *slog.Logger) (*pipeline.Runner, []string, error) {
+	interrupted, err := d.InterruptRuns(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if n > 0 {
-		log.Warn("runs interrupted by the last server stop", "runs", n)
+	if len(interrupted) > 0 {
+		log.Warn("runs interrupted by the last server stop", "runs", interrupted)
 	}
 	if err := os.MkdirAll(p.sources, 0o755); err != nil { //nolint:gosec // the agent reads checkouts from here
-		return nil, err
+		return nil, nil, err
 	}
 	if entries, err := os.ReadDir(p.sources); err == nil {
 		for _, e := range entries {
@@ -344,7 +345,7 @@ func (p pipelineSettings) runner(ctx context.Context, d *db.DB, gh *github.Setti
 	}
 	return &pipeline.Runner{Store: pipeline.DBStore{DB: d}, Source: src,
 		Jobs: pipeline.AgentJobs{DB: d}, Builder: build.Builder{Addr: p.buildkit}, SourceRoot: p.sources,
-		PushRepo: p.pushRegistry, PullRepo: p.pullRegistry}, nil
+		PushRepo: p.pushRegistry, PullRepo: p.pullRegistry}, interrupted, nil
 }
 
 // gitHubSettings turns GitHub on when the server has a public URL and a
@@ -417,5 +418,27 @@ func (p noPreviews) Notify(evs []release.Event) {
 	}
 	if len(out) > 0 {
 		p.n.Notify(out)
+	}
+}
+
+// reportInterrupted tells the observer (GitHub) about runs a server stop cut
+// off: the interrupted step and the ones after it.
+func reportInterrupted(ctx context.Context, runs interface {
+	GetRun(ctx context.Context, id string) (db.Run, error)
+}, obs pipeline.Observer, ids []string) {
+	for _, id := range ids {
+		r, err := runs.GetRun(ctx, id)
+		if err != nil {
+			continue
+		}
+		run := pipeline.Run{ID: r.ID, SHA: r.SHA, Status: r.Status, Request: pipeline.Request{Project: r.Project,
+			Service: r.Service, Trigger: r.Trigger, Ref: r.Ref, Branch: r.Branch, PR: r.PR, Repo: r.Repo}}
+		cut := false
+		for _, st := range r.Steps {
+			cut = cut || st.Status == pipeline.StatusInterrupted
+			if cut {
+				obs.StepChanged(run, st.Name, st.Status)
+			}
+		}
 	}
 }

@@ -226,7 +226,9 @@ func conclusion(status string) string {
 		return "failure"
 	case pipeline.StatusSkipped:
 		return "skipped"
-	default: // cancelled, interrupted
+	case pipeline.StatusInterrupted:
+		return "failure"
+	default: // cancelled
 		return "cancelled"
 	}
 }
@@ -236,6 +238,10 @@ func conclusion(status string) string {
 func (r *Reporter) output(ctx context.Context, run pipeline.Run, step, status string) map[string]string {
 	title := fmt.Sprintf("%s %s", strings.ToUpper(step[:1])+step[1:], status)
 	summary := fmt.Sprintf("Run `%s` of %s/%s. Full output: `zyphron logs %s`", run.ID, run.Project, run.Service, run.ID)
+	if status == pipeline.StatusInterrupted {
+		summary = "The Zyphron server restarted during this step, so the run stopped. Push again, or run `zyphron run " +
+			run.Project + "/" + run.Service + " --ref " + run.SHA + "`.\n\n" + summary
+	}
 	if status == pipeline.StatusFailed && r.Logs != nil {
 		if tail := r.tail(ctx, run.ID, step, 50); tail != "" {
 			summary = fmt.Sprintf("The %s step failed. Last lines of its output:\n\n```\n%s\n```\n\n%s", step, tail, summary)

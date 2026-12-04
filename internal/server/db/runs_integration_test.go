@@ -71,9 +71,9 @@ func TestRestartMarksRunsInterrupted(t *testing.T) {
 	done, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
 	_ = d.SetRunStatus(ctx, done, "passed")
 
-	n, err := d.InterruptRuns(ctx)
-	if err != nil || n != 1 {
-		t.Fatalf("interrupted %d, %v", n, err)
+	ids, err := d.InterruptRuns(ctx)
+	if err != nil || len(ids) != 1 || ids[0] != id {
+		t.Fatalf("interrupted %v, %v", ids, err)
 	}
 	r, _ := d.GetRun(ctx, id)
 	want := map[string]string{"checkout": "passed", "test": "interrupted", "build": "skipped", "release": "skipped"}

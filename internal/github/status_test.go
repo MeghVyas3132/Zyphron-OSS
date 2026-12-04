@@ -241,3 +241,21 @@ func TestStatusFailureDoesNotFailRun(t *testing.T) {
 		t.Fatalf("feed %+v", feed.evs)
 	}
 }
+
+// A run cut off by a server restart fails its open check with the reason
+// (its check ids died with the old process: a completed check replaces it).
+func TestInterruptedRunFailsItsChecks(t *testing.T) {
+	gh := &fakeGH{}
+	r, _ := newReporter(t, gh, fakeLogs{})
+	r.StepChanged(ghRun, pipeline.StepTest, pipeline.StatusInterrupted)
+	r.StepChanged(ghRun, pipeline.StepBuild, pipeline.StatusSkipped)
+	r.Close()
+	if got := gh.log(); got != "POST /repos/acme/shop/check-runs\nPOST /repos/acme/shop/check-runs" {
+		t.Fatalf("calls\n%s", got)
+	}
+	test := gh.bodies[0]
+	out, _ := test["output"].(map[string]any)
+	if test["name"] != "zyphron/test" || test["conclusion"] != "failure" || !strings.Contains(fmt.Sprint(out["summary"]), "restarted") {
+		t.Fatalf("interrupted check %v", test)
+	}
+}

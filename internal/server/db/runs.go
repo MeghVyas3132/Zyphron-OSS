@@ -177,8 +177,8 @@ func (d *DB) RunLogs(ctx context.Context, id string, after int64) ([]RunLogChunk
 // InterruptRuns marks the runs left active by a server that stopped as
 // interrupted: the running step interrupted, the steps after it skipped. It
 // is called at server start, before any new run.
-func (d *DB) InterruptRuns(ctx context.Context) (int64, error) {
-	var n int64
+func (d *DB) InterruptRuns(ctx context.Context) ([]string, error) {
+	var ids []string
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `update steps set
 			status = case when status = 'running' then 'interrupted' else 'skipped' end,
@@ -186,9 +186,13 @@ func (d *DB) InterruptRuns(ctx context.Context) (int64, error) {
 			where status in (`+activeStatuses+`) and run_id in (select id from runs where status in (`+activeStatuses+`))`); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `update runs set status = 'interrupted', finished_at = now() where status in (`+activeStatuses+`)`)
-		n = tag.RowsAffected()
+		rows, err := tx.Query(ctx, `update runs set status = 'interrupted', finished_at = now() where status in (`+activeStatuses+`)
+			returning id`)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
 		return err
 	})
-	return n, err
+	return ids, err
 }
