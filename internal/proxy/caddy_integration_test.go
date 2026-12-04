@@ -126,6 +126,12 @@ func TestCaddyWeightedSplit(t *testing.T) {
 	if got := share(t, url, "split.test", "b", 200); got != 1 {
 		t.Fatalf("0/100 split: share of b = %.3f, want 1", got)
 	}
+	// A host with no route is a 404, not Caddy's empty 200.
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	req.Host = "nobody.test"
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown host: %v %v", err, resp)
+	}
 	// A config Caddy rejects leaves the running config in place.
 	if err := ApplyWithRetry(ctx, c, []byte(`{"apps":{"http":{"servers":{"x":{"listen":["not a port"]}}}}}`), 1); err == nil {
 		t.Fatal("caddy accepted an invalid config")

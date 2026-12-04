@@ -81,6 +81,12 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 		})
 	}
 
+	// Hosts with no route get 404 rather than Caddy's empty 200, which a probe
+	// or a person would take for a live site.
+	caddyRoutes = append(caddyRoutes, map[string]any{
+		"handle": []any{map[string]any{"handler": "static_response", "status_code": 404, "body": "No site is served at this address.\n"}},
+	})
+
 	listen := []string{":" + strconv.Itoa(orDefault(o.HTTPPort, 80))}
 	server := map[string]any{"listen": listen, "routes": caddyRoutes}
 	if o.AutoHTTPS {

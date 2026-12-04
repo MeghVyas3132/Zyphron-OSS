@@ -503,7 +503,7 @@ func TestE2EPipelines(t *testing.T) {
 			return false
 		})
 
-		// Closing the pull request removes the preview (a 200 would be the app).
+		// Closing the pull request removes the preview: its host is a 404.
 		body, _ := json.Marshal(pr("closed"))
 		m := hmac.New(sha256.New, secret)
 		m.Write(body)
@@ -514,7 +514,15 @@ func TestE2EPipelines(t *testing.T) {
 		if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusOK {
 			t.Fatalf("close webhook: %v %v", err, resp)
 		}
-		waitFor(t, time.Minute, "the preview gone", func() bool { return !strings.HasPrefix(get(previewHost), "200 ") })
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(250 * time.Millisecond) {
+			got := get(previewHost)
+			if strings.HasPrefix(got, "404 ") {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the preview still answers a minute after the pull request closed: %q", got)
+			}
+		}
 		waitFor(t, 30*time.Second, "the preview's containers gone", func() bool {
 			obs, _ := rt.List(ctx)
 			for _, o := range obs {

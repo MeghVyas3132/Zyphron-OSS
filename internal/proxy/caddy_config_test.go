@@ -209,3 +209,38 @@ func TestProbeServerOnlyWhenListening(t *testing.T) {
 		t.Fatal("probe server without ProbeListen")
 	}
 }
+
+// A host Zyphron does not serve gets 404, not Caddy's empty 200 (which looks
+// like a live site to a probe or a person).
+func TestUnknownHostGets404(t *testing.T) {
+	cfg, err := BuildConfig(basicRoutes(), dockerDNS, Options{HTTPPort: 80})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Apps struct {
+			HTTP struct {
+				Servers map[string]struct {
+					Routes []struct {
+						Match  []any            `json:"match"`
+						Handle []map[string]any `json:"handle"`
+					} `json:"routes"`
+				} `json:"servers"`
+			} `json:"http"`
+		} `json:"apps"`
+	}
+	if err := json.Unmarshal(cfg, &c); err != nil {
+		t.Fatal(err)
+	}
+	routes := c.Apps.HTTP.Servers["zyphron"].Routes
+	last := routes[len(routes)-1]
+	if len(last.Match) != 0 || len(last.Handle) != 1 || last.Handle[0]["handler"] != "static_response" ||
+		last.Handle[0]["status_code"] != float64(404) {
+		t.Fatalf("last route %+v, want a catch-all 404", last)
+	}
+	// Also with no routes at all (a fresh install).
+	cfg, _ = BuildConfig(nil, dockerDNS, Options{HTTPPort: 80})
+	if !strings.Contains(string(cfg), `"status_code":404`) {
+		t.Fatalf("empty config has no 404: %s", cfg)
+	}
+}
