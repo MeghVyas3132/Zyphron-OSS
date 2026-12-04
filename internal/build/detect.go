@@ -1,0 +1,403 @@
+// Package build decides how to build a repository (Detect) and builds it.
+package build
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Spec kinds.
+const (
+	KindDockerfile = "dockerfile" // the repository's own Dockerfile
+	KindGenerated  = "generated"  // a Dockerfile written by a framework rule
+	KindRailpack   = "railpack"   // nothing matched: the Railpack frontend decides
+)
+
+// Pinned base images of generated Dockerfiles and test steps.
+const (
+	nodeImage   = "node:24.11-alpine3.22"
+	bunImage    = "oven/bun:1.3-alpine"
+	pythonImage = "python:3.13-slim-bookworm"
+	nginxImage  = "nginx:1.29-alpine"
+	alpineImage = "alpine:3.22"
+	goDefault   = "1.27"
+)
+
+// Spec is how to build and test one service.
+type Spec struct {
+	Kind       string
+	Framework  string // for generated specs: nextjs, nuxt, sveltekit, static, express, fastify, nestjs, bun, node, django, flask, fastapi, go
+	Dockerfile []byte
+	Context    string // build context, relative to the repository root
+	Port       int    // 0: unknown
+	Tests      [][]string
+	TestImage  string
+	Warnings   []string
+}
+
+// Detect decides how to build the repository in dir: zyphron.yaml's build
+// section, then a Dockerfile, then the framework rules, then Railpack.
+func Detect(dir string) (Spec, error) {
+	cfg, err := LoadConfig(dir)
+	if err != nil {
+		return Spec{}, err
+	}
+	var svc ServiceConfig
+	if cfg != nil {
+		svc, _ = cfg.service()
+	}
+	stack, err := detectStack(dir)
+	if err != nil {
+		return Spec{}, err
+	}
+	var s Spec
+	switch df := svc.Build.Dockerfile; {
+	case df != "":
+		s, err = dockerfileSpec(dir, df)
+	case exists(dir, "Dockerfile"):
+		s, err = dockerfileSpec(dir, "Dockerfile")
+	case stack != nil:
+		s = stack.spec
+	default:
+		s = Spec{Kind: KindRailpack, Context: ".",
+			Warnings: []string{"no Dockerfile and no known framework: Railpack decides how to build; set the port in zyphron.yaml"}}
+	}
+	if err != nil {
+		return Spec{}, err
+	}
+	if stack != nil {
+		s.Tests, s.TestImage = stack.spec.Tests, stack.spec.TestImage
+	}
+	if svc.Build.Context != "" {
+		s.Context = filepath.ToSlash(filepath.Clean(svc.Build.Context))
+	}
+	if svc.Port != 0 {
+		s.Port = svc.Port
+	}
+	if cfg != nil && len(cfg.Tests) > 0 {
+		s.Tests, s.TestImage = nil, cfg.Tests[0].Image
+		for _, t := range cfg.Tests {
+			s.Tests = append(s.Tests, []string{"sh", "-c", t.Run})
+		}
+		if s.TestImage == "" && stack != nil {
+			s.TestImage = stack.spec.TestImage
+		}
+	}
+	if len(s.Tests) == 0 {
+		s.Warnings = append(s.Warnings, "no tests found: add a test script or a tests section in zyphron.yaml")
+	}
+	return s, nil
+}
+
+var exposeRe = regexp.MustCompile(`(?mi)^\s*EXPOSE\s+(\d+)`)
+
+func dockerfileSpec(dir, name string) (Spec, error) {
+	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+	if err != nil {
+		return Spec{}, fmt.Errorf("dockerfile %s: %w", name, err)
+	}
+	s := Spec{Kind: KindDockerfile, Dockerfile: b, Context: "."}
+	if m := exposeRe.FindSubmatch(b); m != nil {
+		s.Port, _ = strconv.Atoi(string(m[1]))
+	}
+	return s, nil
+}
+
+type stack struct{ spec Spec }
+
+// detectStack applies the framework rules; nil when none matches.
+func detectStack(dir string) (*stack, error) {
+	switch {
+	case exists(dir, "package.json"):
+		return detectNode(dir)
+	case exists(dir, "go.mod"):
+		return detectGo(dir)
+	case exists(dir, "requirements.txt") || exists(dir, "pyproject.toml"):
+		return detectPython(dir)
+	}
+	return nil, nil
+}
+
+func exists(dir, name string) bool {
+	_, err := os.Stat(filepath.Join(dir, name))
+	return err == nil
+}
+
+func generatedSpec(framework string, port int, dockerfile string) Spec {
+	return Spec{Kind: KindGenerated, Framework: framework, Port: port, Context: ".", Dockerfile: []byte(dockerfile)}
+}
+
+// quote renders an exec-form command: ["a", "b"].
+func quote(args ...string) string {
+	q := make([]string, len(args))
+	for i, a := range args {
+		q[i] = strconv.Quote(a)
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
+// ---- JavaScript ----
+
+type packageJSON struct {
+	Main            string            `json:"main"`
+	Scripts         map[string]string `json:"scripts"`
+	Dependencies    map[string]string `json:"dependencies"`
+	DevDependencies map[string]string `json:"devDependencies"`
+}
+
+type pm struct{ name, install, run string }
+
+func packageManager(dir string) pm {
+	switch {
+	case exists(dir, "bun.lock") || exists(dir, "bun.lockb"):
+		return pm{"bun", "bun install --frozen-lockfile", "bun run"}
+	case exists(dir, "pnpm-lock.yaml"):
+		return pm{"pnpm", "corepack enable && pnpm install --frozen-lockfile", "pnpm run"}
+	case exists(dir, "yarn.lock"):
+		install := "corepack enable && yarn install --frozen-lockfile"
+		if exists(dir, ".yarnrc.yml") {
+			install = "corepack enable && yarn install --immutable"
+		}
+		return pm{"yarn", install, "yarn run"}
+	case exists(dir, "package-lock.json"):
+		return pm{"npm", "npm ci", "npm run"}
+	}
+	return pm{"npm", "npm install", "npm run"}
+}
+
+const npmPlaceholderTest = `echo "Error: no test specified" && exit 1`
+
+func detectNode(dir string) (*stack, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return nil, err
+	}
+	var pkg packageJSON
+	if err := json.Unmarshal(b, &pkg); err != nil {
+		return nil, fmt.Errorf("package.json: %w", err)
+	}
+	has := func(dep string) bool {
+		_, a := pkg.Dependencies[dep]
+		_, b := pkg.DevDependencies[dep]
+		return a || b
+	}
+	m := packageManager(dir)
+	base, user := nodeImage, "node"
+	if m.name == "bun" {
+		base, user = bunImage, "bun"
+	}
+	script := func(name string) bool { _, ok := pkg.Scripts[name]; return ok }
+	startScript := quote(append(strings.Fields(m.run), "start")...)
+	entry := pkg.Main
+	if entry == "" {
+		entry = "index.js"
+	}
+	var framework, cmd string
+	port := 3000
+	switch {
+	case has("next"):
+		framework, cmd = "nextjs", quote("node_modules/.bin/next", "start", "-p", "3000")
+	case has("nuxt"):
+		framework, cmd = "nuxt", quote("node", ".output/server/index.mjs")
+	case has("@sveltejs/kit"):
+		framework, cmd = "sveltekit", quote("node", "build")
+	case has("@nestjs/core"):
+		framework, cmd = "nestjs", quote("node", "dist/main")
+	case has("fastify"), has("express"):
+		framework = "express"
+		if has("fastify") {
+			framework = "fastify"
+		}
+		cmd = quote("node", entry)
+		if script("start") {
+			cmd = startScript
+		}
+	case has("vite") && !script("start"):
+		framework, port = "static", 80
+	case m.name == "bun":
+		framework, cmd = "bun", quote("bun", entry)
+		if script("start") {
+			cmd = startScript
+		}
+	case script("start"):
+		framework, cmd = "node", startScript
+	default:
+		return nil, nil
+	}
+	var df strings.Builder
+	fmt.Fprintf(&df, "# Generated by Zyphron (%s, %s).\nFROM %s AS build\nWORKDIR /app\nCOPY . .\nRUN %s\n", framework, m.name, base, m.install)
+	if script("build") {
+		fmt.Fprintf(&df, "RUN %s build\n", m.run)
+	}
+	if framework == "static" {
+		fmt.Fprintf(&df, "\nFROM %s\nCOPY --from=build /app/dist /usr/share/nginx/html\nEXPOSE 80\n", nginxImage)
+	} else {
+		fmt.Fprintf(&df, "\nFROM %s\nWORKDIR /app\nENV NODE_ENV=production PORT=%d HOST=0.0.0.0\n", base, port)
+		if m.name == "pnpm" || m.name == "yarn" {
+			df.WriteString("RUN corepack enable\n")
+		}
+		fmt.Fprintf(&df, "COPY --from=build --chown=%s:%s /app /app\nUSER %s\nEXPOSE %d\nCMD %s\n", user, user, user, port, cmd)
+	}
+	s := generatedSpec(framework, port, df.String())
+	if t := pkg.Scripts["test"]; t != "" && t != npmPlaceholderTest {
+		s.Tests = [][]string{{"sh", "-c", m.install + " && " + m.run + " test"}}
+		s.TestImage = base
+	}
+	return &stack{s}, nil
+}
+
+// ---- Python ----
+
+func detectPython(dir string) (*stack, error) {
+	var deps string
+	for _, f := range []string{"requirements.txt", "pyproject.toml"} {
+		b, err := os.ReadFile(filepath.Join(dir, f))
+		if err == nil {
+			deps += strings.ToLower(string(b))
+		}
+	}
+	install := "pip install --no-cache-dir -r requirements.txt"
+	if !exists(dir, "requirements.txt") {
+		install = "pip install --no-cache-dir ."
+	}
+	var framework string
+	var cmd []string
+	switch {
+	case strings.Contains(deps, "django") && exists(dir, "manage.py"):
+		mod, err := djangoProject(dir)
+		if err != nil {
+			return nil, err
+		}
+		framework, cmd = "django", []string{"gunicorn", "-b", "0.0.0.0:8000", mod + ".wsgi:application"}
+	case strings.Contains(deps, "fastapi"):
+		framework, cmd = "fastapi", []string{"uvicorn", pyApp(dir, "FastAPI(") + ":app", "--host", "0.0.0.0", "--port", "8000"}
+	case strings.Contains(deps, "flask"):
+		framework, cmd = "flask", []string{"gunicorn", "-b", "0.0.0.0:8000", pyApp(dir, "Flask(") + ":app"}
+	default:
+		return nil, nil
+	}
+	server := "gunicorn"
+	if framework == "fastapi" {
+		server = "uvicorn"
+	}
+	df := fmt.Sprintf(`# Generated by Zyphron (%s).
+FROM %[2]s AS build
+WORKDIR /app
+RUN python -m venv /venv
+ENV PATH=/venv/bin:$PATH
+COPY . .
+RUN %s
+RUN pip install --no-cache-dir %s
+
+FROM %[2]s
+WORKDIR /app
+ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+COPY --from=build /venv /venv
+COPY . .
+USER nobody
+EXPOSE 8000
+CMD %[5]s
+`, framework, pythonImage, install, server, quote(cmd...))
+	s := generatedSpec(framework, 8000, df)
+	if pythonTests(dir) {
+		s.Tests = [][]string{{"sh", "-c", install + " && pip install --no-cache-dir pytest && pytest"}}
+		s.TestImage = pythonImage
+	}
+	return &stack{s}, nil
+}
+
+// djangoProject finds the package holding wsgi.py.
+func djangoProject(dir string) (string, error) {
+	matches, _ := filepath.Glob(filepath.Join(dir, "*", "wsgi.py"))
+	if len(matches) == 0 {
+		return "", errors.New("django: no <project>/wsgi.py next to manage.py")
+	}
+	sort.Strings(matches)
+	return filepath.Base(filepath.Dir(matches[0])), nil
+}
+
+// pyApp finds the module that creates the app (app.py, main.py, wsgi.py, ...).
+func pyApp(dir, marker string) string {
+	for _, f := range []string{"app.py", "main.py", "wsgi.py", "server.py", "application.py"} {
+		if b, err := os.ReadFile(filepath.Join(dir, f)); err == nil && strings.Contains(string(b), marker) {
+			return strings.TrimSuffix(f, ".py")
+		}
+	}
+	return "app"
+}
+
+func pythonTests(dir string) bool {
+	if fi, err := os.Stat(filepath.Join(dir, "tests")); err == nil && fi.IsDir() {
+		return true
+	}
+	m, _ := filepath.Glob(filepath.Join(dir, "test_*.py"))
+	return len(m) > 0
+}
+
+// ---- Go ----
+
+var goVersionRe = regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`)
+
+func detectGo(dir string) (*stack, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return nil, err
+	}
+	version := goDefault
+	if m := goVersionRe.FindSubmatch(b); m != nil {
+		version = string(m[1])
+	}
+	image := "golang:" + version + "-alpine"
+	pkg := "."
+	if !exists(dir, "main.go") {
+		cmds, _ := filepath.Glob(filepath.Join(dir, "cmd", "*", "main.go"))
+		if len(cmds) == 0 {
+			return nil, nil // a library: nothing to run
+		}
+		sort.Strings(cmds)
+		pkg = "./cmd/" + filepath.Base(filepath.Dir(cmds[0]))
+	}
+	df := fmt.Sprintf(`# Generated by Zyphron (go).
+FROM %s AS build
+WORKDIR /src
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -o /out/app %s
+
+FROM %s
+COPY --from=build /out/app /app
+ENV PORT=8080
+USER 65532
+EXPOSE 8080
+CMD ["/app"]
+`, image, pkg, alpineImage)
+	s := generatedSpec("go", 8080, df)
+	if goTests(dir) {
+		s.Tests, s.TestImage = [][]string{{"go", "test", "./..."}}, image
+	}
+	return &stack{s}, nil
+}
+
+func goTests(dir string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || found {
+			return filepath.SkipAll
+		}
+		if d.IsDir() && (d.Name() == "vendor" || d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".") && p != dir) {
+			return filepath.SkipDir
+		}
+		if strings.HasSuffix(d.Name(), "_test.go") {
+			found = true
+		}
+		return nil
+	})
+	return found
+}

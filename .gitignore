@@ -30,6 +30,7 @@ Thumbs.db
 # Build outputs
 dist/
 build/
+!internal/build/
 
 # Coverage
 coverage/

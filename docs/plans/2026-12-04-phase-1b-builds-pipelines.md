@@ -99,8 +99,8 @@
 - It refuses absolute paths, `..`, links pointing outside `dir`, and devices or FIFOs.
 - `LocalGit(ctx, repoPath, ref, dir)` exists for tests and self-hosted repos without GitHub (it runs `git archive`).
 
-- [ ] Failing tests: `TestFetchStripsTopDirectory`, `TestFetchRefusesTraversal`, `TestFetchRefusesEscapingSymlink`, `TestFetchStopsAtSizeLimit`, `TestFetchRefusesDevices`.
-- [ ] Implement; commit `feat(source): safe checkout of a commit's tarball`.
+- [x] Failing tests: `TestFetchStripsTopDirectory`, `TestFetchRefusesTraversal`, `TestFetchRefusesEscapingSymlink`, `TestFetchStopsAtSizeLimit`, `TestFetchRefusesDevices`.
+- [x] Implement; commit `feat(source): safe checkout of a commit's tarball`.
 
 ### Task 4: Build detection and `zyphron.yaml`
 
@@ -121,8 +121,8 @@
   - unknown keys are an error with the line number.
 - Compose import is deferred to Phase 2 (adoption needs it there); ledger it.
 
-- [ ] Failing tests: one `TestDetect<Stack>` per stack over the testdata trees; also `TestZyphronYamlOverridesDetection`, `TestZyphronYamlUnknownKeyNamesLine`, `TestNoTestsWarns`.
-- [ ] Implement; commit `feat(build): detect how to build a repo`.
+- [x] Failing tests: one `TestDetect<Stack>` per stack over the testdata trees; also `TestZyphronYamlOverridesDetection`, `TestZyphronYamlUnknownKeyNamesLine`, `TestNoTestsWarns`.
+- [x] Implement; commit `feat(build): detect how to build a repo`.
 
 ### Task 5: BuildKit builder
 
