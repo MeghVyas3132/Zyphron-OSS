@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +23,7 @@ type fakeStore struct {
 	events map[string]release.Event
 	status plan.Status
 	audits []string
+	dbDown bool
 }
 
 func newFake() *fakeStore {
@@ -57,6 +59,9 @@ func (f *fakeStore) RecordEvents(_ context.Context, evs []release.Event) ([]rele
 	return fresh, nil
 }
 func (f *fakeStore) LatestRevision(context.Context) (int64, error) {
+	if f.dbDown {
+		return 0, errors.New("dial tcp 127.0.0.1:5433: connect: connection refused")
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if n := len(f.plans); n > 0 {
@@ -280,5 +285,20 @@ func TestPromotionRunsAfterPromotionHook(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if len(ran) != 0 {
 		t.Fatalf("hook ran %d extra times", len(ran))
+	}
+}
+
+// /healthz pings the database: a server that cannot reach Postgres is not
+// healthy (the self-deploy keeper relies on it).
+func TestHealthzPingsTheDatabase(t *testing.T) {
+	f := newFake()
+	rec := do(t, New(f, nil), "GET", "/healthz", "", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"db":"ok"`) {
+		t.Fatalf("up: %d %s", rec.Code, rec.Body)
+	}
+	f.dbDown = true
+	rec = do(t, New(f, nil), "GET", "/healthz", "", "")
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "connection refused") {
+		t.Fatalf("db down: %d %s", rec.Code, rec.Body)
 	}
 }

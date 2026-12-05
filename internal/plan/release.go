@@ -44,6 +44,10 @@ type Service struct {
 	// applies it once per ActionRevision.
 	Action         string `json:"action,omitempty"`
 	ActionRevision int64  `json:"action_revision,omitempty"`
+	// SelfDeploy marks Zyphron's own server (project zyphron, service server):
+	// the agent checks a new version's health and its own long-poll through it
+	// before keeping it, and switches back otherwise.
+	SelfDeploy bool `json:"self_deploy,omitempty"`
 }
 
 // ID is the service's identity in the plan and in routes: "<project>-<name>".

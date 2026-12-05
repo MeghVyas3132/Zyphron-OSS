@@ -35,6 +35,7 @@ func newAgentCmd() *cobra.Command {
 	var acme proxy.ACME
 	var dnsSettingsPath, dnsSecretPath string
 	var ballastFloor int
+	var internalListen string
 	var diskPaths []string
 	cmd := &cobra.Command{
 		Use:   "agent",
@@ -73,7 +74,7 @@ func newAgentCmd() *cobra.Command {
 					Client:       proxy.Client{Admin: caddyAdmin},
 					UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
 					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
-						AutoHTTPS: autoHTTPS, ACME: acme, Wildcard: wildcard, CloudflareRanges: cloudflareRanges(), AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
+						AutoHTTPS: autoHTTPS, ACME: acme, Wildcard: wildcard, CloudflareRanges: cloudflareRanges(), InternalListen: internalListen, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
 				}
 				cfg.AccessLog = accessLog
 				if caddyProbe != "" && caddyProbeListen != "" {
@@ -117,6 +118,7 @@ func newAgentCmd() *cobra.Command {
 	defFloor, _ := strconv.Atoi(os.Getenv("ZYPHRON_BALLAST_FLOOR_PERCENT"))
 	f.IntVar(&ballastFloor, "ballast-floor-percent", defFloor, "keep host memory use at least this percent of total with a ballast that yields to real use (0: off); for hosts that reclaim idle machines (or ZYPHRON_BALLAST_FLOOR_PERCENT)")
 	f.StringSliceVar(&diskPaths, "watch-disk", []string{"/var/lib/docker", "/var/lib/zyphron"}, "filesystems to warn about when under 10 % free")
+	f.StringVar(&internalListen, "caddy-internal-listen", os.Getenv("ZYPHRON_CADDY_INTERNAL_LISTEN"), "with the server in a container (self-deploy): where Caddy serves the server's route for the agent, e.g. :7800, published on 127.0.0.1:7800 (or ZYPHRON_CADDY_INTERNAL_LISTEN)")
 	f.StringVar(&acme.CA, "acme-ca", os.Getenv("ZYPHRON_ACME_CA"), "ACME directory URL certificates come from (default: Let's Encrypt, then ZeroSSL) (or ZYPHRON_ACME_CA)")
 	f.StringVar(&acme.Email, "acme-email", os.Getenv("ZYPHRON_ACME_EMAIL"), "contact for the ACME account: certificate expiry notices (or ZYPHRON_ACME_EMAIL)")
 	return cmd

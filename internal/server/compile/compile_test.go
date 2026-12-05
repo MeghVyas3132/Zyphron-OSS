@@ -330,3 +330,65 @@ func TestMaxMemoryDefault(t *testing.T) {
 		t.Fatalf("its own: %d", got)
 	}
 }
+
+// Zyphron's own server releases blue-green only: the agent keeps the previous
+// version warm and switches back if the new one cannot serve.
+func TestServerProjectAlwaysBlueGreen(t *testing.T) {
+	for _, bad := range []Service{
+		{Name: "server", Port: 7800, Strategy: plan.StrategyCanary},
+		{Name: "server", Port: 7800, Strategy: plan.StrategyRolling},
+		{Name: "server", Port: 7800, ReleaseCommand: []string{"migrate"}},
+		{Name: "server", Port: 7800, Replicas: 2},
+	} {
+		if err := CheckService(SelfProject, bad); err == nil || !strings.Contains(err.Error(), "zyphron/server") {
+			t.Fatalf("%+v accepted: %v", bad, err)
+		}
+	}
+	if err := CheckService(SelfProject, Service{Name: "server", Port: 7800, Strategy: plan.StrategyBlueGreen}); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckService("shop", Service{Name: "server", Port: 80, Strategy: plan.StrategyCanary}); err != nil {
+		t.Fatalf("another project's server: %v", err)
+	}
+	srv := Service{Name: "server", Port: 7800, HealthPath: "/healthz", Stable: &Release{ID: "r1", Image: "zyphron:1"}}
+	p := Compile(Snapshot{Projects: []Project{{Name: SelfProject, Services: []Service{srv}}}}, base)
+	if len(p.Services) != 1 || !p.Services[0].SelfDeploy || p.Services[0].EffectiveStrategy() != plan.StrategyBlueGreen {
+		t.Fatalf("service %+v", p.Services)
+	}
+	if hosts := p.Routes[0].Hosts; !slices.Contains(hosts, "zyphron.art") || !slices.Contains(hosts, "zyphron.zyphron.art") {
+		t.Fatalf("hosts %v", hosts)
+	}
+}
+
+// In a container the server reaches Postgres, the registry and BuildKit on
+// their own networks and sockets, and listens for Caddy on the app network.
+func TestServerProjectRunsInContainerMode(t *testing.T) {
+	srv := Service{Name: "server", Port: 7800, Stable: &Release{ID: "r1", Image: "zyphron:1"}}
+	p := Compile(Snapshot{Projects: []Project{{Name: SelfProject, Services: []Service{srv}}}}, base)
+	c := p.Services[0].Stable.Container
+	args := strings.Join(c.Command, " ")
+	for _, want := range []string{"--listen 0.0.0.0:7800", "zyphron-postgres:5432", "--db-password-file /etc/zyphron/secrets/postgres-password",
+		"--registry http://zyphron-registry:5000"} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("command %q lacks %q", args, want)
+		}
+	}
+	if !slices.Equal(c.Networks, []string{"zyphron", "zyphron-db", "zyphron-build"}) {
+		t.Fatalf("networks %v", c.Networks)
+	}
+	mounts := map[string]bool{}
+	for _, m := range c.Volumes {
+		mounts[m.Source+":"+m.Target+":"+fmt.Sprint(m.ReadOnly)] = true
+	}
+	for _, want := range []string{"/etc/zyphron:/etc/zyphron:true", "/var/lib/zyphron/sources:/var/lib/zyphron/sources:false",
+		"/run/zyphron/buildkit:/run/zyphron/buildkit:false"} {
+		if !mounts[want] {
+			t.Fatalf("mounts %v lack %s", mounts, want)
+		}
+	}
+	// Another project's service named server is an ordinary app.
+	other := Compile(Snapshot{Projects: []Project{{Name: "shop", Services: []Service{srv}}}}, base)
+	if oc := other.Services[0].Stable.Container; len(oc.Volumes) != 0 || len(oc.Command) != 0 {
+		t.Fatalf("an app got the server's container: %+v", oc)
+	}
+}

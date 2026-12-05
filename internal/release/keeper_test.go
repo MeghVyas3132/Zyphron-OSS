@@ -1,0 +1,89 @@
+package release
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+)
+
+type polls struct{ ok bool }
+
+func (p *polls) since(time.Time) bool { return p.ok }
+
+// selfDeployed is Zyphron's own server with r1 serving and r2 to release.
+func selfDeployed(t *testing.T, pr *fakeProber, pl *polls) (*harness, plan.Service) {
+	t.Helper()
+	h := newHarness(t)
+	h.m.Probe = pr
+	h.m.Keeper = &Keeper{Timeout: time.Minute, PolledSince: pl.since}
+	s := plan.Service{Project: "zyphron", Name: "server", Port: 7800, HealthPath: "/healthz", SelfDeploy: true,
+		Strategy: plan.StrategyBlueGreen, Stable: ver("r1", "zyphron:1"), Release: policy()}
+	eq(t, h.step(s), map[string]int{"r1": 100})
+	h.met.set("r1", healthy(1000))
+	s.Candidate = ver("r2", "zyphron:2")
+	return h, s
+}
+
+func TestKeeperRevertsWhenNewServerCannotReachDB(t *testing.T) {
+	pr := &fakeProber{status: map[string]int{"r2": 503}}
+	h, s := selfDeployed(t, pr, &polls{ok: true})
+	for i := 0; i < 5; i++ {
+		eq(t, h.step(s), map[string]int{"r1": 100}) // never switched
+	}
+	h.clock.Advance(61 * time.Second)
+	eq(t, h.until(s, KindFailed), map[string]int{"r1": 100})
+	if ev := h.event(KindFailed); !strings.Contains(ev.Message, "503") || !strings.Contains(ev.Message, "/healthz") {
+		t.Fatalf("failure %q", ev.Message)
+	}
+	if h.running("r1") != 1 || h.running("r2") != 0 || h.exists("r2") != 1 {
+		t.Fatalf("r1 running %d, r2 running %d exists %d", h.running("r1"), h.running("r2"), h.exists("r2"))
+	}
+}
+
+func TestKeeperKeepsOldUntilChecksPass(t *testing.T) {
+	// Ready (not 5xx) but /healthz is not 200: no switch, then a failure.
+	pr := &fakeProber{status: map[string]int{"r2": 404}}
+	h, s := selfDeployed(t, pr, &polls{ok: true})
+	for i := 0; i < 5; i++ {
+		eq(t, h.step(s), map[string]int{"r1": 100})
+	}
+	if h.has(KindStep) {
+		t.Fatalf("switched before the checks passed: %v", h.kinds())
+	}
+	pr.status["r2"] = 200
+	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
+	if h.running("r1") != 1 {
+		t.Fatal("previous server not kept warm")
+	}
+}
+
+func TestKeeperRevertsWhenTheAgentCannotPollThroughIt(t *testing.T) {
+	pl := &polls{}
+	h, s := selfDeployed(t, &fakeProber{}, pl)
+	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
+	h.clock.Advance(30 * time.Second)
+	eq(t, h.step(s), map[string]int{"r2": 100})
+	h.clock.Advance(31 * time.Second)
+	eq(t, h.until(s, KindRolledBack), map[string]int{"r1": 100})
+	if ev := h.event(KindRolledBack); !strings.Contains(ev.Message, "long-poll") {
+		t.Fatalf("rollback %q", ev.Message)
+	}
+	if h.exists("r2") != 1 || h.running("r2") != 0 {
+		t.Fatal("the failed server should be stopped and kept")
+	}
+}
+
+func TestKeeperPromotesWhenAllChecksPass(t *testing.T) {
+	pl := &polls{}
+	h, s := selfDeployed(t, &fakeProber{}, pl)
+	h.met.set("r2", healthy(500))
+	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
+	pl.ok = true
+	h.clock.Advance(s.Release.Watch.D() + time.Second)
+	eq(t, h.until(s, KindPromoted), map[string]int{"r2": 100})
+	if h.has(KindRolledBack) {
+		t.Fatalf("events %v", h.kinds())
+	}
+}

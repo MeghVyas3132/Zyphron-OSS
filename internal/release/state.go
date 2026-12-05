@@ -53,13 +53,15 @@ type State struct {
 	Weights     map[string]int `json:"weights,omitempty"`
 	ReadyPasses int            `json:"ready_passes,omitempty"`
 	Cmd         string         `json:"cmd,omitempty"` // release command: "", running, done
-	Started     time.Time      `json:"started,omitzero"`
-	PhaseSince  time.Time      `json:"phase_since,omitzero"`
-	StepSince   time.Time      `json:"step_since,omitzero"`
-	StableDown  bool           `json:"stable_down,omitempty"`
-	Pending     string         `json:"pending_rollback,omitempty"` // breach seen while stable was down
-	Seq         int            `json:"seq"`
-	ActionRev   int64          `json:"action_revision,omitempty"`
+	// KeeperPolled: the agent's long-poll got through the new server (self-deploy).
+	KeeperPolled bool      `json:"keeper_polled,omitempty"`
+	Started      time.Time `json:"started,omitzero"`
+	PhaseSince   time.Time `json:"phase_since,omitzero"`
+	StepSince    time.Time `json:"step_since,omitzero"`
+	StableDown   bool      `json:"stable_down,omitempty"`
+	Pending      string    `json:"pending_rollback,omitempty"` // breach seen while stable was down
+	Seq          int       `json:"seq"`
+	ActionRev    int64     `json:"action_revision,omitempty"`
 	// Policy and Strategy are pinned when a release begins: a service change
 	// while it runs applies to the next release.
 	Policy *plan.ReleasePolicy `json:"policy,omitempty"`

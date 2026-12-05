@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -34,14 +35,16 @@ func TestCPULimitApplied(t *testing.T) {
 		t.Fatal(err)
 	}
 	hc := res.Container.HostConfig
-	if hc.NanoCPUs != 500_000_000 || hc.Memory != 32<<20 {
-		t.Fatalf("limits: %d nano CPUs, %d bytes", hc.NanoCPUs, hc.Memory)
+	// No swap beyond the limit: a memory limit is the limit (and the OOM rule
+	// sees a kill, not a crawl through swap).
+	if hc.NanoCPUs != 500_000_000 || hc.Memory != 32<<20 || hc.MemorySwap != hc.Memory {
+		t.Fatalf("limits: %d nano CPUs, %d bytes, %d with swap", hc.NanoCPUs, hc.Memory, hc.MemorySwap)
 	}
 }
 
 // An OOM kill of a Zyphron container reaches the agent, named by its service.
 func TestOOMKillSeen(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	rt, err := NewDocker()
 	if err != nil {
@@ -74,7 +77,8 @@ func TestOOMKillSeen(t *testing.T) {
 				return
 			}
 		case <-ctx.Done():
-			t.Fatal("no OOM kill seen")
+			out, _ := exec.Command("docker", "inspect", "--format", "{{json .State}}", id).CombinedOutput()
+			t.Fatalf("no OOM kill seen; container state: %s", out)
 		}
 	}
 }

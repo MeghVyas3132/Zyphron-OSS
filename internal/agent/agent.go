@@ -131,7 +131,8 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 
 	incoming := make(chan plan.Plan, 1)
-	go fetchLoop(ctx, cfg, client, &lastRev, incoming)
+	var polled atomic.Int64
+	go fetchLoop(ctx, cfg, client, &lastRev, &polled, incoming)
 
 	rec := NewReconciler(cfg.Runtime, cfg.Reconcile)
 	stats := cfg.Metrics
@@ -142,7 +143,8 @@ func Run(ctx context.Context, cfg Config) error {
 			go tailInto(ctx, cfg.AccessLog, w, log)
 		}
 	}
-	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Probe: cfg.Probe, Now: time.Now, StateDir: cfg.ReleaseDir}
+	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Probe: cfg.Probe, Now: time.Now, StateDir: cfg.ReleaseDir,
+		Keeper: &release.Keeper{PolledSince: func(t time.Time) bool { return polled.Load() > t.UnixNano() }}}
 	queue := &EventQueue{Dir: cfg.EventsDir}
 	go deliverLoop(ctx, cfg, client, queue)
 	if cfg.Jobs != nil {
@@ -362,7 +364,10 @@ func hostHeadroomMB() int {
 	return headroomMB(f)
 }
 
-func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), lastRev *atomic.Int64, out chan<- plan.Plan) {
+// fetchLoop long-polls for plans. polled holds when the last successful poll
+// started (Unix ns): the self-deploy keeper counts only polls begun after its
+// switch, which the new server answered.
+func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), lastRev, polled *atomic.Int64, out chan<- plan.Plan) {
 	backoff := cfg.RetryMin
 	warnedNoToken := false
 	for ctx.Err() == nil {
@@ -376,7 +381,11 @@ func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), la
 			continue
 		}
 		after := lastRev.Load()
+		began := time.Now()
 		p, ok, err := c.FetchPlan(ctx, after, cfg.LongPoll)
+		if err == nil {
+			polled.Store(began.UnixNano())
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return

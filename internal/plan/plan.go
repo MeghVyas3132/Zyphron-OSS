@@ -85,6 +85,9 @@ type Route struct {
 	// Cloudflare marks a route of a project behind Cloudflare's proxy: clients'
 	// addresses then come from CF-Connecting-IP, trusted only from Cloudflare.
 	Cloudflare bool `json:"cloudflare,omitempty"`
+	// Internal marks Zyphron's own server's route: Caddy also serves it on the
+	// agent's internal listener, so the agent follows the blue-green switch.
+	Internal bool `json:"internal,omitempty"`
 }
 
 // Upstream is one service behind a route and its share of traffic.

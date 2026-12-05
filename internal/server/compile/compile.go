@@ -130,6 +130,15 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 					ps.Strategy = s.Candidate.Strategy
 				}
 			}
+			self := proj.Name == SelfProject && s.Name == SelfService
+			if self {
+				ps.SelfDeploy, ps.Strategy = true, plan.StrategyBlueGreen
+				for _, v := range []*plan.Version{ps.Stable, ps.Candidate} {
+					if v != nil {
+						serverContainer(&v.Container, s.Port)
+					}
+				}
+			}
 			p.Services = append(p.Services, ps)
 			if s.Port == 0 {
 				continue
@@ -143,8 +152,11 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 					label, bareTaken = proj.Name, true
 				}
 				hosts = append([]string{base.Host(label)}, s.Domains...)
+				if self && base.Domain != "" {
+					hosts = append(hosts, base.Domain) // the base domain itself serves Zyphron
+				}
 			}
-			p.Routes = append(p.Routes, plan.Route{Hosts: hosts, HealthPath: s.HealthPath, Cloudflare: proj.Cloudflare,
+			p.Routes = append(p.Routes, plan.Route{Hosts: hosts, HealthPath: s.HealthPath, Cloudflare: proj.Cloudflare, Internal: self,
 				Upstreams: []plan.Upstream{{Service: ps.ID(), Port: s.Port, Weight: 1}}})
 		}
 	}
@@ -305,4 +317,45 @@ func PreviewsToEvict(proj Project, limit int) []string {
 		return nil
 	}
 	return previews[:len(previews)-limit]
+}
+
+// Zyphron's own server is the service SelfService of project SelfProject.
+const (
+	SelfProject = "zyphron"
+	SelfService = "server"
+)
+
+// CheckService refuses settings Zyphron's own server cannot take: it releases
+// blue-green, one replica (the agent keeps the previous one warm to switch
+// back), and its migrations run at its own start, never as a release command.
+func CheckService(project string, s Service) error {
+	if project != SelfProject || s.Name != SelfService {
+		return nil
+	}
+	switch {
+	case s.Strategy != "" && s.Strategy != plan.StrategyBlueGreen:
+		return fmt.Errorf("%w: zyphron/server releases blue-green only, so the agent can switch back to the previous server", ErrInvalid)
+	case s.Replicas > 1:
+		return fmt.Errorf("%w: zyphron/server runs one replica (Postgres and the agent's long-poll expect one server)", ErrInvalid)
+	case len(s.ReleaseCommand) > 0:
+		return fmt.Errorf("%w: zyphron/server takes no release command: it migrates its schema itself at start", ErrInvalid)
+	}
+	return nil
+}
+
+// serverContainer is what Zyphron's own server needs in a container: Postgres
+// and the registry on their networks (apps never join them), BuildKit's socket
+// and the checkout directory it shares with the agent, and /etc/zyphron (its
+// secrets and settings, read-only). Its other settings come from the
+// service's env (ZYPHRON_DOMAIN, ZYPHRON_PUBLIC_IP, mail, ...).
+func serverContainer(c *plan.Container, port int) {
+	c.Networks = append(c.Networks, "zyphron-db", "zyphron-build")
+	c.Command = []string{"--listen", fmt.Sprintf("0.0.0.0:%d", port),
+		"--db", "postgres://zyphron@zyphron-postgres:5432/zyphron?sslmode=disable",
+		"--db-password-file", "/etc/zyphron/secrets/postgres-password",
+		"--registry", "http://zyphron-registry:5000"}
+	c.Volumes = append(c.Volumes,
+		plan.Mount{Source: "/etc/zyphron", Target: "/etc/zyphron", ReadOnly: true},
+		plan.Mount{Source: "/var/lib/zyphron/sources", Target: "/var/lib/zyphron/sources"},
+		plan.Mount{Source: "/run/zyphron/buildkit", Target: "/run/zyphron/buildkit"})
 }

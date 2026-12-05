@@ -89,6 +89,10 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 			NanoCPUs: int64(c.CPUs * 1e9),
 		},
 	}
+	if c.MemoryMB > 0 {
+		// No swap beyond the limit (Docker's default allows as much again).
+		host.MemorySwap = host.Memory
+	}
 	for _, o := range c.SecurityOpt {
 		if o == "systempaths=unconfined" {
 			// A docker CLI option, not an API one: it means no masked or read-only /proc paths.

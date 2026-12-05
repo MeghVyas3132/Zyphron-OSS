@@ -366,16 +366,16 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - The release machine calls `Keeper` after the blue-green switch for `zyphron/server`. On failure, it switches back to the previous version, marks the release `failed` with the check's error, keeps the failed containers stopped (not removed) for inspection, and the agent emails the owner directly through the server's notifier settings, copied into the agent's state at each plan.
   - `GET /healthz` returns `{"db":"ok"}` or 503.
 
-- [ ] **Step 1:** Write the failing tests:
+- [x] **Step 1:** Write the failing tests:
   - `TestKeeperRevertsWhenNewServerCannotReachDB`: the health check gets 503, the switch goes back, the previous version serves, and the notification names the error.
   - `TestKeeperKeepsOldUntilChecksPass`.
   - `TestKeeperPromotesWhenAllChecksPass`.
   - `TestMigrationsAreExpandOnly`: it fails on a fixture with `drop column` and no contract comment, and passes with one.
   - `TestServerProjectAlwaysBlueGreen`: a canary strategy on `zyphron/server` is refused with a reason.
-- [ ] **Step 2:** Run `go test ./internal/agent ./internal/server/...`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Ruling expected: during the switch, the agent's long-poll goes through the route that is being switched. The keeper performs its own checks against the new version's direct address, so a broken new server is never what tells the agent to proceed.
-- [ ] **Step 4:** Run `go test -race ./...` and `go vet -tags integration ./...`. Expected: PASS.
-- [ ] **Step 5:** Commit `feat: self-deploy with the agent as keeper`.
+- [x] **Step 2:** Run `go test ./internal/agent ./internal/server/...`. Expected: FAIL.
+- [x] **Step 3:** Implement. Ruling expected: during the switch, the agent's long-poll goes through the route that is being switched. The keeper performs its own checks against the new version's direct address, so a broken new server is never what tells the agent to proceed.
+- [x] **Step 4:** Run `go test -race ./...` and `go vet -tags integration ./...`. Expected: PASS.
+- [x] **Step 5:** Commit `feat: self-deploy with the agent as keeper`.
 
 ### Task 10: `zyphron agent upgrade`
 

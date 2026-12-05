@@ -241,6 +241,10 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cfg.Replicas = max(cfg.Replicas, 1)
+	if err := compile.CheckService(project, cfg); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if exists && s.allocMB > 0 && (cur.Stable != nil || cur.Candidate != nil) &&
 		(cfg.Replicas != cur.Replicas || cfg.MemoryMB != cur.MemoryMB) {
 		next := cfg

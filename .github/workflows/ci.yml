@@ -51,6 +51,19 @@ jobs:
             echo "$mods" | grep -qx "dns.providers.$p" || { echo "missing dns.providers.$p"; exit 1; }
           done
 
+  server-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: build the server image (not pushed)
+        run: docker build -f deploy/server/Dockerfile -t zyphron-server:ci .
+      - name: it runs the server binary
+        run: docker run --rm --entrypoint /zyphron zyphron-server:ci version
+
   lint:
     runs-on: ubuntu-24.04
     steps:

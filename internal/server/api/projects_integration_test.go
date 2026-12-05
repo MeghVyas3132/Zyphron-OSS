@@ -522,3 +522,13 @@ func TestAgentRaisesMemory(t *testing.T) {
 		t.Fatalf("over allocatable: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestServerProjectSettingsRefused(t *testing.T) {
+	e := newEnv(t, 0)
+	e.call("POST", "/v1/projects", `{"name":"zyphron"}`, http.StatusCreated)
+	if rec := do(t, e.h, "PUT", "/v1/projects/zyphron/services/server", e.owner, `{"port":7800,"strategy":"canary"}`); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "blue-green") {
+		t.Fatalf("canary: %d %s", rec.Code, rec.Body)
+	}
+	e.call("PUT", "/v1/projects/zyphron/services/server", `{"port":7800,"health_path":"/healthz"}`, http.StatusOK)
+}

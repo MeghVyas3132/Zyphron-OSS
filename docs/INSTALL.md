@@ -215,6 +215,38 @@ test database, never production); `preview: enabled: false` turns previews off. 
 runs the deploy branch by hand. The app's private key and webhook secret are
 stored encrypted with the master key (`/etc/zyphron/secrets/master.key`).
 
+## Zyphron deploying itself
+
+Zyphron's server can run as project `zyphron`, service `server`: every push to
+its repository is tested, built (`deploy/server/Dockerfile`) and released
+blue-green by Zyphron itself, with the agent as keeper. Before the switch the
+new server's `/healthz` (which pings Postgres) must answer 200 on its own
+address; after it, the agent's next long-poll, now through the new server,
+must succeed. If either fails within a minute the previous server keeps or
+takes back the traffic, the failed one is stopped and kept for inspection, and
+the owner is emailed. Migrations only add (a test refuses `drop`, `rename` or
+a type change without a `-- contract: <release>` comment), so the previous
+server always works against the newer schema. The server answers at the base
+domain and `zyphron.<domain>`.
+
+Switching an install from the host server to the container (once):
+
+```sh
+zyphron projects create zyphron
+zyphron services set zyphron/server --port 7800 --health-path /healthz \
+  --env ZYPHRON_DOMAIN=zyphron.example --env ZYPHRON_PUBLIC_IP=203.0.113.7   # and the mail settings
+zyphron services link zyphron/server --repo <owner>/Zyphron-OSS
+zyphron run zyphron/server            # the host server builds and releases the container
+# then: stop the host server, let Caddy serve the agent's door on 127.0.0.1:7800
+sudo systemctl disable --now zyphron-server
+# in /etc/zyphron/system.yaml, zyphron-caddy ports: add {host_ip: 127.0.0.1, host: 7800, container: 7800}
+echo ZYPHRON_CADDY_INTERNAL_LISTEN=:7800 | sudo tee -a /etc/zyphron/agent.env
+sudo systemctl restart zyphron-agent
+```
+
+The agent keeps using `http://127.0.0.1:7800`, which Caddy now sends to
+whichever server version is current.
+
 ## Backups
 
 Create `/etc/zyphron/backup.yaml` (any restic repository: a local path, S3,

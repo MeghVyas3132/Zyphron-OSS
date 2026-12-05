@@ -69,6 +69,8 @@ type Machine struct {
 	Now         func() time.Time
 	StateDir    string
 	StopTimeout time.Duration // grace period for stopping a version (default 30s)
+	// Keeper guards releases of Zyphron's own server (nil: no extra checks).
+	Keeper *Keeper
 	// InlineWait is how long one Step waits for image pulls and container stops
 	// (default 2s); slower ones finish in the background and later ticks go on.
 	InlineWait time.Duration
@@ -546,6 +548,9 @@ func (p *pass) starting() error {
 		p.setPhase(PhaseReady)
 		return err
 	}
+	if done, kerr := p.keeperStarting(); done {
+		return errors.Join(err, kerr)
+	}
 	if p.now.Sub(st.PhaseSince) > p.pol.ReadyTimeout.D() {
 		return errors.Join(err, p.fail(fmt.Sprintf("candidate %s never became ready within %s", st.Release, p.pol.ReadyTimeout.D())))
 	}
@@ -594,6 +599,9 @@ func (p *pass) ready() error {
 				return nil
 			}
 		}
+	}
+	if hold, err := p.keeperBeforeSwitch(); hold {
+		return err
 	}
 	return p.shift()
 }
@@ -820,6 +828,9 @@ func (p *pass) rolling() error {
 
 func (p *pass) watching() error {
 	st := p.st
+	if hold, err := p.keeperAfterSwitch(); hold {
+		return err
+	}
 	if st.PromoteWanted {
 		return p.promoteWhenReady()
 	}

@@ -89,8 +89,16 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 	if cfg.GitHub != nil {
 		s.mountGitHub(mux, cfg.GitHub)
 	}
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	// /healthz includes a database ping: a server that cannot reach Postgres is
+	// not healthy, and the self-deploy keeper relies on that.
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if _, err := s.store.LatestRevision(ctx); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "db": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "db": "ok"})
 	})
 	mux.Handle("GET /v1/agent/plan", s.auth("agent", s.getPlan))
 	mux.Handle("POST /v1/agent/status", s.auth("agent", s.postStatus))

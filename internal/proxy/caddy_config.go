@@ -31,7 +31,10 @@ type Options struct {
 	// Cloudflare-proxied, Caddy takes the client's address from
 	// CF-Connecting-IP on requests from them (and only from them).
 	CloudflareRanges []string
-	AccessLog        bool // JSON access logs with the chosen upstream, for canary analysis
+	// InternalListen, when set (e.g. ":7800", published on the host's
+	// loopback), serves the Internal route there for the agent, host or not.
+	InternalListen string
+	AccessLog      bool // JSON access logs with the chosen upstream, for canary analysis
 	// AccessLogFile writes the access log to this file (rolled at 20 MB, 3 kept)
 	// for the agent's tailer; empty means Caddy's default output (stderr).
 	AccessLogFile string
@@ -61,6 +64,7 @@ const accessLogger = "zyphron_access"
 // return a partial config.
 func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int) string, o Options) ([]byte, error) {
 	caddyRoutes := make([]any, 0, len(routes))
+	var internal any // the proxy handler of the Internal route
 	for i, r := range routes {
 		if len(r.Hosts) == 0 {
 			return nil, fmt.Errorf("route %d has no hosts", i)
@@ -98,6 +102,9 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 			})
 		}
 		handlers = append(handlers, proxy)
+		if r.Internal {
+			internal = proxy
+		}
 		caddyRoutes = append(caddyRoutes, map[string]any{
 			"match":    []any{map[string]any{"host": r.Hosts}},
 			"handle":   handlers,
@@ -117,6 +124,10 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 		server["client_ip_headers"] = []string{"CF-Connecting-IP"}
 	}
 	servers := map[string]any{"zyphron": server}
+	if o.InternalListen != "" && internal != nil {
+		servers["zyphron_internal"] = map[string]any{"listen": []string{o.InternalListen},
+			"automatic_https": map[string]any{"disable": true}, "routes": []any{map[string]any{"handle": []any{internal}}}}
+	}
 	apps := map[string]any{"http": map[string]any{
 		"http_port": orDefault(o.HTTPPort, 80), "https_port": orDefault(o.HTTPSPort, 443), "servers": servers,
 	}}

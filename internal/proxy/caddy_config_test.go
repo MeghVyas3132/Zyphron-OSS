@@ -394,3 +394,40 @@ func TestTrustedProxiesOnlyWhenProxied(t *testing.T) {
 		t.Fatalf("site server %+v", s)
 	}
 }
+
+// The agent reaches Zyphron's own server through Caddy's internal listener,
+// which follows the server's route (and so the blue-green switch).
+func TestInternalListenerFollowsTheServerRoute(t *testing.T) {
+	routes := append(basicRoutes(), plan.Route{Hosts: []string{"zyphron.zyphron.art"}, Internal: true,
+		Upstreams: []plan.Upstream{{Service: "zyphron-server", Port: 7800, Weight: 1}}})
+	b, err := BuildConfig(routes, dockerDNS, Options{AutoHTTPS: true, InternalListen: ":7800"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Apps struct {
+			HTTP struct {
+				Servers map[string]struct {
+					Listen         []string         `json:"listen"`
+					AutomaticHTTPS map[string]any   `json:"automatic_https"`
+					Routes         []map[string]any `json:"routes"`
+				} `json:"servers"`
+			} `json:"http"`
+		} `json:"apps"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Fatal(err)
+	}
+	in, ok := c.Apps.HTTP.Servers["zyphron_internal"]
+	if !ok || len(in.Listen) != 1 || in.Listen[0] != ":7800" || in.AutomaticHTTPS["disable"] != true || len(in.Routes) != 1 {
+		t.Fatalf("internal server %+v", in)
+	}
+	r, _ := json.Marshal(in.Routes[0])
+	if strings.Contains(string(r), `"host"`) || !strings.Contains(string(r), `"dial":"zyphron-server:7800"`) {
+		t.Fatalf("internal route %s", r)
+	}
+	b, _ = BuildConfig(routes, dockerDNS, Options{AutoHTTPS: true})
+	if strings.Contains(string(b), "zyphron_internal") {
+		t.Fatal("internal listener without InternalListen")
+	}
+}
