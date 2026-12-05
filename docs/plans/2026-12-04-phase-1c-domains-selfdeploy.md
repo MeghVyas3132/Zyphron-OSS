@@ -221,15 +221,15 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - `proxy.Providers` lists the supported names. An unknown name is refused when it is set.
   - The config has one policy, `subjects: ["*.<base>", "<base>"]`, using DNS-01, ahead of the on-demand policy.
 
-- [ ] **Step 1:** Write the failing tests:
+- [x] **Step 1:** Write the failing tests:
   - `TestWildcardPolicyComesFirst`;
   - `TestDNSSecretsNeverInline`: the rendered JSON contains `{env.ZYPHRON_DNS_API_TOKEN}` and never the token;
   - `TestUnknownProviderRefused`;
   - `TestNoProviderMeansNoWildcard`.
-- [ ] **Step 2:** Run `go test ./internal/proxy`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Pin every module with `@vX.Y.Z` in the Dockerfile. A provider whose `caddy-dns` repo has had no release in 18 months is dropped; ledger which ones.
-- [ ] **Step 4:** Run `go test -race ./internal/proxy`. Expected: PASS. CI builds the image, and `caddy list-modules | grep dns.providers.cloudflare` succeeds.
-- [ ] **Step 5:** Commit `feat(tls): wildcard certificates by DNS-01 with Zyphron's Caddy build`.
+- [x] **Step 2:** Run `go test ./internal/proxy`. Expected: FAIL.
+- [x] **Step 3:** Implement. Pin every module with `@vX.Y.Z` in the Dockerfile. A provider whose `caddy-dns` repo has had no release in 18 months is dropped; ledger which ones.
+- [x] **Step 4:** Run `go test -race ./internal/proxy`. Expected: PASS. CI builds the image, and `caddy list-modules | grep dns.providers.cloudflare` succeeds.
+- [x] **Step 5:** Commit `feat(tls): wildcard certificates by DNS-01 with Zyphron's Caddy build`.
 
 ### Task 5: Cloudflare proxy switch and trusted client IPs
 

@@ -25,6 +25,8 @@ type Options struct {
 	// AskListen is where Caddy answers its own ask check, inside its container
 	// (default 127.0.0.1:7801). It allows exactly the hosts of the loaded routes.
 	AskListen string
+	// Wildcard, when set, covers the base domain with one DNS-01 certificate.
+	Wildcard  *Wildcard
 	AccessLog bool // JSON access logs with the chosen upstream, for canary analysis
 	// AccessLogFile writes the access log to this file (rolled at 20 MB, 3 kept)
 	// for the agent's tailer; empty means Caddy's default output (stderr).
@@ -119,7 +121,13 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 			askListen = DefaultAskListen
 		}
 		servers["zyphron_ask"] = askServer(askListen, routes)
-		apps["tls"] = tlsApp(o.ACME, askListen)
+		if o.Wildcard != nil {
+			if err := o.Wildcard.DNS.Validate(); err != nil {
+				return nil, err
+			}
+			server["automatic_https"] = map[string]any{"prefer_wildcard": true}
+		}
+		apps["tls"] = tlsApp(o.ACME, o.Wildcard, askListen)
 	} else {
 		server["automatic_https"] = map[string]any{"disable": true}
 	}
@@ -195,20 +203,35 @@ func askServer(listen string, routes []plan.Route) map[string]any {
 	return map[string]any{"listen": []string{listen}, "automatic_https": map[string]any{"disable": true}, "routes": rs}
 }
 
-func tlsApp(a ACME, askListen string) map[string]any {
+func tlsApp(a ACME, w *Wildcard, askListen string) map[string]any {
 	policy := map[string]any{"on_demand": true}
 	if a.CA != "" {
-		iss := map[string]any{"module": "acme", "ca": a.CA}
-		if a.Email != "" {
-			iss["email"] = a.Email
-		}
-		if len(a.TrustedRoots) > 0 {
-			iss["trusted_roots_pem_files"] = a.TrustedRoots
-		}
+		iss := acmeIssuer(a)
+		iss["module"] = "acme"
 		policy["issuers"] = []any{iss}
 	}
+	policies := []any{policy}
+	if w != nil {
+		policies = []any{wildcardPolicy(*w, a), policy}
+	}
 	return map[string]any{"automation": map[string]any{
-		"policies":  []any{policy},
+		"policies":  policies,
 		"on_demand": map[string]any{"permission": map[string]any{"module": "http", "endpoint": "http://" + askListen + "/ask"}},
 	}}
+}
+
+// acmeIssuer is the ACME issuer settings a gives (CA "" leaves Caddy's default
+// directory, Let's Encrypt).
+func acmeIssuer(a ACME) map[string]any {
+	iss := map[string]any{}
+	if a.CA != "" {
+		iss["ca"] = a.CA
+	}
+	if a.Email != "" {
+		iss["email"] = a.Email
+	}
+	if len(a.TrustedRoots) > 0 {
+		iss["trusted_roots_pem_files"] = a.TrustedRoots
+	}
+	return iss
 }

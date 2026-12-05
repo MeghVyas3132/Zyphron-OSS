@@ -96,6 +96,25 @@ ZYPHRON_ACME_EMAIL=ops@example.com
 # ZYPHRON_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory
 ```
 
+### One wildcard certificate (DNS-01)
+
+By default each name gets its own certificate. With an API token from your DNS
+provider, Caddy instead gets one certificate for `<domain>` and `*.<domain>`
+by the DNS-01 challenge: new projects and previews are served over HTTPS at
+once, and their names never appear in certificate transparency logs.
+Providers: cloudflare, route53, hetzner, desec, gandi, namecheap.
+
+```sh
+# a Cloudflare token with Zone.DNS edit on that zone only
+sudo zyphron dns set cloudflare --domain zyphron.example --token-file ./cf-token
+# route53 also needs: --setting access_key_id=AKIA... --setting region=eu-west-1
+sudo systemctl restart zyphron-agent
+```
+
+The agent then runs Zyphron's Caddy build (`ghcr.io/meghvyas3132/zyphron-caddy`,
+published with each release), with the token in its environment, never in its
+config. `sudo zyphron dns unset` goes back to one certificate per name.
+
 ## Email about releases
 
 Every release decision is in the activity feed (`zyphron events --follow`).

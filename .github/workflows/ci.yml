@@ -31,6 +31,26 @@ jobs:
           ZYPHRON_TEST_APPARMOR: zyphron-buildkit
         run: go test -race -tags integration -timeout 30m ./...
 
+  caddy-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: build Zyphron's Caddy (not pushed)
+        run: docker build -t zyphron-caddy:ci deploy/caddy
+      - name: every DNS provider Zyphron supports is in the build
+        run: |
+          mods=$(docker run --rm zyphron-caddy:ci caddy list-modules)
+          for p in $(go run ./internal/proxy/cmd/providers); do
+            echo "$mods" | grep -qx "dns.providers.$p" || { echo "missing dns.providers.$p"; exit 1; }
+          done
+
   lint:
     runs-on: ubuntu-24.04
     steps:
