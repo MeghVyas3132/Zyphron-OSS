@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
@@ -74,5 +75,33 @@ func TestDNSOverlayOnCaddy(t *testing.T) {
 	}
 	if _, err := withDNS(plan.Plan{}, s, "x"); err == nil {
 		t.Fatal("no Caddy component, yet DNS settings applied")
+	}
+}
+
+// The server uses the token `zyphron dns set cloudflare` saved for the proxy
+// switch; another provider (or none) means no switch.
+func TestCloudflareFromDNSSettings(t *testing.T) {
+	dir := t.TempDir()
+	settings, secret := filepath.Join(dir, "dns.json"), filepath.Join(dir, "dns-token")
+	if p, err := cloudflareFrom(settings, secret); p != nil || err != nil {
+		t.Fatalf("no settings: %v, %v", p, err)
+	}
+	write := func(provider string) {
+		b := `{"domain":"zyphron.art","provider":{"name":"` + provider + `"},"caddy_image":"x"}`
+		if err := os.WriteFile(settings, []byte(b), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(secret, []byte("cf-s3cret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("hetzner")
+	if p, err := cloudflareFrom(settings, secret); p != nil || err != nil {
+		t.Fatalf("hetzner: %v, %v", p, err)
+	}
+	write("cloudflare")
+	p, err := cloudflareFrom(settings, secret)
+	if c, ok := p.(cloudflare.Client); err != nil || !ok || c.Token != "cf-s3cret" {
+		t.Fatalf("cloudflare: %#v, %v", p, err)
 	}
 }

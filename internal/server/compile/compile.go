@@ -49,8 +49,9 @@ type Snapshot struct {
 
 // Project groups services; its name is the first label of its hostnames.
 type Project struct {
-	Name     string
-	Services []Service // in creation order: the first routed one gets the bare project name
+	Name       string
+	Cloudflare bool      // behind Cloudflare's proxy (zyphron projects cloudflare)
+	Services   []Service // in creation order: the first routed one gets the bare project name
 }
 
 // Service is a deployable app with its releases.
@@ -141,7 +142,7 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 				}
 				hosts = append([]string{base.Host(label)}, s.Domains...)
 			}
-			p.Routes = append(p.Routes, plan.Route{Hosts: hosts, HealthPath: s.HealthPath,
+			p.Routes = append(p.Routes, plan.Route{Hosts: hosts, HealthPath: s.HealthPath, Cloudflare: proj.Cloudflare,
 				Upstreams: []plan.Upstream{{Service: ps.ID(), Port: s.Port, Weight: 1}}})
 		}
 	}

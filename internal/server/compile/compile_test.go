@@ -265,3 +265,18 @@ func TestHostQuickStartUsesSSLIP(t *testing.T) {
 		t.Fatalf("preview: %q", got)
 	}
 }
+
+// A Cloudflare-proxied project's routes say so; others' do not.
+func TestCompileMarksCloudflareRoutes(t *testing.T) {
+	p := Compile(Snapshot{Projects: []Project{
+		{Name: "shop", Cloudflare: true, Services: []Service{web("r1", "")}},
+		{Name: "blog", Services: []Service{web("r1", "")}},
+	}}, base)
+	got := map[string]bool{}
+	for _, r := range p.Routes {
+		got[r.Hosts[0]] = r.Cloudflare
+	}
+	if !got["shop."+base.Domain] || got["blog."+base.Domain] {
+		t.Fatalf("cloudflare flags %v", got)
+	}
+}

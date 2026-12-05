@@ -13,8 +13,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/proxy"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/version"
 )
 
@@ -158,4 +160,14 @@ The token is stored in a file only root can read; restart the agent after.`,
 	}
 	cmd.AddCommand(set, unset)
 	return cmd
+}
+
+// cloudflareFrom is the Cloudflare client for the proxy switch, when the DNS
+// settings name Cloudflare (nil otherwise: the switch then says how to set it).
+func cloudflareFrom(settingsPath, secretPath string) (api.Proxier, error) {
+	s, tok, err := loadDNS(settingsPath, secretPath)
+	if err != nil || s == nil || s.Provider.Name != "cloudflare" {
+		return nil, err
+	}
+	return cloudflare.Client{Token: tok}, nil
 }

@@ -356,3 +356,41 @@ func TestAskAllowsOnlyServedHosts(t *testing.T) {
 		t.Fatalf("ask server with no routes %+v", ask)
 	}
 }
+
+// Behind Cloudflare the client's address is in CF-Connecting-IP; Caddy takes it
+// only from Cloudflare's addresses, and only while some project is proxied.
+func TestTrustedProxiesOnlyWhenProxied(t *testing.T) {
+	o := Options{CloudflareRanges: []string{"104.16.0.0/13", "2606:4700::/32"}}
+	routes := basicRoutes()
+	b, err := BuildConfig(routes, dockerDNS, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "trusted_proxies") || strings.Contains(string(b), "CF-Connecting-IP") {
+		t.Fatalf("trust without a proxied project: %s", b)
+	}
+	routes[0].Cloudflare = true
+	b, err = BuildConfig(routes, dockerDNS, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Apps struct {
+			HTTP struct {
+				Servers map[string]struct {
+					TrustedProxies  map[string]any `json:"trusted_proxies"`
+					ClientIPHeaders []string       `json:"client_ip_headers"`
+				} `json:"servers"`
+			} `json:"http"`
+		} `json:"apps"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Fatal(err)
+	}
+	s := c.Apps.HTTP.Servers["zyphron"]
+	ranges, _ := s.TrustedProxies["ranges"].([]any)
+	if s.TrustedProxies["source"] != "static" || len(ranges) != 2 || ranges[0] != "104.16.0.0/13" ||
+		len(s.ClientIPHeaders) != 1 || s.ClientIPHeaders[0] != "CF-Connecting-IP" {
+		t.Fatalf("site server %+v", s)
+	}
+}

@@ -79,6 +79,9 @@ type Route struct {
 	// without it only failed requests mark an upstream down.
 	HealthPath string `json:"health_path,omitempty"`
 	TLS        bool   `json:"tls,omitempty"`
+	// Cloudflare marks a route of a project behind Cloudflare's proxy: clients'
+	// addresses then come from CF-Connecting-IP, trusted only from Cloudflare.
+	Cloudflare bool `json:"cloudflare,omitempty"`
 }
 
 // Upstream is one service behind a route and its share of traffic.

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/proxy"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -68,7 +69,7 @@ func newAgentCmd() *cobra.Command {
 					Client:       proxy.Client{Admin: caddyAdmin},
 					UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
 					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
-						AutoHTTPS: autoHTTPS, ACME: acme, Wildcard: wildcard, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
+						AutoHTTPS: autoHTTPS, ACME: acme, Wildcard: wildcard, CloudflareRanges: cloudflareRanges(), AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
 				}
 				cfg.AccessLog = accessLog
 				if caddyProbe != "" && caddyProbeListen != "" {
@@ -100,4 +101,12 @@ func newAgentCmd() *cobra.Command {
 	f.StringVar(&acme.CA, "acme-ca", os.Getenv("ZYPHRON_ACME_CA"), "ACME directory URL certificates come from (default: Let's Encrypt, then ZeroSSL) (or ZYPHRON_ACME_CA)")
 	f.StringVar(&acme.Email, "acme-email", os.Getenv("ZYPHRON_ACME_EMAIL"), "contact for the ACME account: certificate expiry notices (or ZYPHRON_ACME_EMAIL)")
 	return cmd
+}
+
+func cloudflareRanges() []string {
+	var out []string
+	for _, p := range cloudflare.Ranges() {
+		out = append(out, p.String())
+	}
+	return out
 }

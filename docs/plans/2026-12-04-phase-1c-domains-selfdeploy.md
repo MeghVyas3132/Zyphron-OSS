@@ -246,15 +246,15 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - `cloudflare.Client{Token, API, HTTP}.SetProxied(ctx, zone, name string, on bool) error`: it looks up the zone id by name, finds the A/AAAA/CNAME record by name, and PATCHes `proxied`.
   - `cloudflare.Contains(netip.Addr) bool`.
 
-- [ ] **Step 1:** Write the failing tests:
+- [x] **Step 1:** Write the failing tests:
   - `TestSetProxiedPatchesEveryRecordOfName`;
   - `TestSetProxiedNoRecordSaysSo`;
   - `TestTrustedProxiesOnlyWhenProxied`;
   - `TestContainsCloudflareRanges` (104.16.0.1 is in, 8.8.8.8 is out).
-- [ ] **Step 2:** Run `go test ./internal/cloudflare ./internal/proxy`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Without a token, the API answers 409 "no Cloudflare token: `zyphron dns set cloudflare --token-file`".
-- [ ] **Step 4:** Run `go test -race ./...`. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(cloudflare): per-project proxy switch, client IPs trusted only from Cloudflare`.
+- [x] **Step 2:** Run `go test ./internal/cloudflare ./internal/proxy`. Expected: FAIL.
+- [x] **Step 3:** Implement. Without a token, the API answers 409 "no Cloudflare token: `zyphron dns set cloudflare --token-file`".
+- [x] **Step 4:** Run `go test -race ./...`. Expected: PASS.
+- [x] **Step 5:** Commit `feat(cloudflare): per-project proxy switch, client IPs trusted only from Cloudflare`.
 
 ### Task 6: Limits by stack, CPU limits and the OOM rule
 

@@ -191,3 +191,20 @@ func TestDomainsCommands(t *testing.T) {
 		t.Fatalf("remove %q", last)
 	}
 }
+
+func TestProjectsCloudflare(t *testing.T) {
+	var rc recorder
+	srv := rc.server(t, http.StatusOK, `{"proxied":true,"changed":["shop.example.com"],`+
+		`"skipped":[{"name":"shop.zyphron.art","why":"no Cloudflare DNS record: covered by a wildcard"}]}`)
+	out, err := run(t, "projects", "cloudflare", "shop", "on", "--server", srv.URL, "--token", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc.reqs[0] != `PUT /v1/projects/shop/cloudflare Bearer t {"proxied":true}` ||
+		!strings.Contains(out, "shop.example.com") || !strings.Contains(out, "wildcard") {
+		t.Fatalf("request %q, output %q", rc.reqs[0], out)
+	}
+	if _, err := run(t, "projects", "cloudflare", "shop", "maybe", "--server", srv.URL, "--token", "t"); err == nil {
+		t.Fatal("on|off not enforced")
+	}
+}

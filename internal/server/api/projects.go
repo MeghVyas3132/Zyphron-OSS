@@ -41,6 +41,7 @@ type Config struct {
 	RunStore      RunStore
 	GitHub        *GitHubConfig // nil: no GitHub routes
 	Domains       DomainStore   // nil: no custom domain API (needs Model)
+	Cloudflare    Proxier       // nil: no Cloudflare token; the switch answers 409
 	// PreviewGone runs (in the background) after a preview is removed:
 	// deleting its images.
 	PreviewGone func(ctx context.Context, project, service string)

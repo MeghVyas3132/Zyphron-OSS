@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
@@ -78,7 +79,7 @@ func newServerCmd() *cobra.Command {
 	var registryURL string
 	var mail mailSettings
 	var pipe pipelineSettings
-	var publicURL, keyFile, publicIP string
+	var publicURL, keyFile, publicIP, dnsSettingsPath, dnsSecretPath string
 	open := func(ctx context.Context) (*db.DB, error) {
 		u, err := dbURL(rawDB, dbPasswordFile)
 		if err != nil {
@@ -117,6 +118,10 @@ func newServerCmd() *cobra.Command {
 				return err
 			}
 			base.Network, base.DefaultMemoryMB = network, defaultMemMB
+			cf, err := cloudflareFrom(dnsSettingsPath, dnsSecretPath)
+			if err != nil {
+				return err
+			}
 			if err := sealEnv(ctx, d, keyFile, log); err != nil {
 				return err
 			}
@@ -141,7 +146,7 @@ func newServerCmd() *cobra.Command {
 				ghCfg = &api.GitHubConfig{PublicURL: publicURL, App: gh, Links: d, Webhook: hook}
 			}
 			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runner, RunStore: d, GitHub: ghCfg, Log: log,
-				Base: base, Domains: d,
+				Base: base, Domains: d, Cloudflare: cf,
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
 			runner.Releaser, runner.Preview = releaser, releaser.Preview
@@ -175,6 +180,8 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:7800", "listen address")
 	cmd.Flags().StringVar(&domain, "domain", envOr("ZYPHRON_DOMAIN", "localhost"), "base domain: projects answer at <project>.<domain> (or ZYPHRON_DOMAIN)")
 	cmd.Flags().StringVar(&publicIP, "public-ip", os.Getenv("ZYPHRON_PUBLIC_IP"), "the server's public IP: custom domains point here; alone (no --domain), projects answer at <project>.<ip>.sslip.io (or ZYPHRON_PUBLIC_IP)")
+	cmd.Flags().StringVar(&dnsSettingsPath, "dns-settings", defaultDNSSettings, "DNS settings from `zyphron dns set`: with Cloudflare, its token runs the per-project proxy switch")
+	cmd.Flags().StringVar(&dnsSecretPath, "dns-secret", defaultDNSSecret, "the DNS provider's secret, written by `zyphron dns set`")
 	cmd.Flags().StringVar(&network, "network", "zyphron", "Docker network app containers join (the one Caddy is on)")
 	cmd.Flags().IntVar(&defaultMemMB, "default-memory-mb", 256, "memory limit for services that set none")
 	cmd.Flags().StringVar(&mail.smtpURL, "smtp-url", os.Getenv("ZYPHRON_SMTP_URL"), "send email through smtp://user:pass@host:port or smtps://... (or ZYPHRON_SMTP_URL)")
@@ -501,7 +508,7 @@ func baseFrom(domain string, domainSet bool, publicIP string) (compile.Base, err
 // domainPoller checks custom domains' DNS every minute and republishes the
 // plan when one starts or stops being routed.
 func domainPoller(base compile.Base, d *db.DB, n api.Notifier, rel api.Releaser, log *slog.Logger) *domains.Poller {
-	v := domains.Verifier{Resolver: net.DefaultResolver, Base: base.Domain}
+	v := domains.Verifier{Resolver: net.DefaultResolver, Base: base.Domain, Cloudflare: cloudflare.Contains}
 	if base.PublicIP.IsValid() {
 		v.PublicIPs = []netip.Addr{base.PublicIP}
 	} else {

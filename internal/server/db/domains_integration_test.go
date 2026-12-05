@@ -117,3 +117,36 @@ func TestDomains(t *testing.T) {
 		t.Fatalf("after remove: %+v", list)
 	}
 }
+
+// The Cloudflare switch is per project: the plan marks its routes and the DNS
+// checks accept Cloudflare's addresses for its domains.
+func TestCloudflareSwitch(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	if err := d.CreateProject(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutService(ctx, "shop", compile.Service{Name: "web", Port: 8080}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AddDomain(ctx, "shop", "", "shop.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetCloudflare(ctx, "shop", true); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := d.Snapshot(ctx)
+	if err != nil || len(snap.Projects) != 1 || !snap.Projects[0].Cloudflare {
+		t.Fatalf("snapshot %+v, %v", snap.Projects, err)
+	}
+	ds, err := d.Domains(ctx)
+	if err != nil || len(ds) != 1 || !ds[0].Proxied {
+		t.Fatalf("domains %+v, %v", ds, err)
+	}
+	if on, err := d.CloudflareOn(ctx, "shop"); err != nil || !on {
+		t.Fatalf("CloudflareOn %v, %v", on, err)
+	}
+	if err := d.SetCloudflare(ctx, "nope", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown project: %v", err)
+	}
+}

@@ -26,8 +26,12 @@ type Options struct {
 	// (default 127.0.0.1:7801). It allows exactly the hosts of the loaded routes.
 	AskListen string
 	// Wildcard, when set, covers the base domain with one DNS-01 certificate.
-	Wildcard  *Wildcard
-	AccessLog bool // JSON access logs with the chosen upstream, for canary analysis
+	Wildcard *Wildcard
+	// CloudflareRanges are Cloudflare's addresses: while any route is
+	// Cloudflare-proxied, Caddy takes the client's address from
+	// CF-Connecting-IP on requests from them (and only from them).
+	CloudflareRanges []string
+	AccessLog        bool // JSON access logs with the chosen upstream, for canary analysis
 	// AccessLogFile writes the access log to this file (rolled at 20 MB, 3 kept)
 	// for the agent's tailer; empty means Caddy's default output (stderr).
 	AccessLogFile string
@@ -108,6 +112,10 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 	})
 
 	server := map[string]any{"listen": []string{":" + strconv.Itoa(orDefault(o.HTTPPort, 80))}, "routes": caddyRoutes}
+	if len(o.CloudflareRanges) > 0 && slices.ContainsFunc(routes, func(r plan.Route) bool { return r.Cloudflare }) {
+		server["trusted_proxies"] = map[string]any{"source": "static", "ranges": o.CloudflareRanges}
+		server["client_ip_headers"] = []string{"CF-Connecting-IP"}
+	}
 	servers := map[string]any{"zyphron": server}
 	apps := map[string]any{"http": map[string]any{
 		"http_port": orDefault(o.HTTPPort, 80), "https_port": orDefault(o.HTTPSPort, 443), "servers": servers,

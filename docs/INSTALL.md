@@ -115,6 +115,19 @@ The agent then runs Zyphron's Caddy build (`ghcr.io/meghvyas3132/zyphron-caddy`,
 published with each release), with the token in its environment, never in its
 config. `sudo zyphron dns unset` goes back to one certificate per name.
 
+### Behind Cloudflare's proxy
+
+With `zyphron dns set cloudflare`, a project can sit behind Cloudflare's proxy:
+
+```sh
+zyphron projects cloudflare shop on    # or off
+```
+
+This turns the proxy on for the project's records held in Cloudflare (it lists
+any it cannot change, such as names under a wildcard record). While it is on,
+the domain checks accept Cloudflare's addresses, and Caddy takes the visitor's
+address from `CF-Connecting-IP`, only on requests coming from Cloudflare.
+
 ## Email about releases
 
 Every release decision is in the activity feed (`zyphron events --follow`).

@@ -196,7 +196,7 @@ func finishRelease(ctx context.Context, tx pgx.Tx, id, status string, summary []
 // Snapshot reads the whole model for the plan compiler.
 func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	rows, err := d.pool.Query(ctx, `
-		select p.name, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
+		select p.name, p.cloudflare_proxied, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
 			s.env_sealed is not null, s.memory_mb, s.cpus,
 			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of,
 			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id
@@ -216,6 +216,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	for rows.Next() {
 		var (
 			proj                                                   string
+			cloudflare                                             bool
 			sid                                                    *int64
 			name, strategy, health, action                         *string
 			port, replicas, memory                                 *int
@@ -229,12 +230,12 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			hosts                                                  []string
 			stableID, stableImage, candID, candImage, candStrategy *string
 		)
-		if err := rows.Scan(&proj, &sid, &name, &port, &replicas, &strategy, &policy, &env, &envSealed, &memory, &cpus,
+		if err := rows.Scan(&proj, &cloudflare, &sid, &name, &port, &replicas, &strategy, &policy, &env, &envSealed, &memory, &cpus,
 			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
 			return snap, err
 		}
 		if n := len(snap.Projects); n == 0 || snap.Projects[n-1].Name != proj {
-			snap.Projects = append(snap.Projects, compile.Project{Name: proj})
+			snap.Projects = append(snap.Projects, compile.Project{Name: proj, Cloudflare: cloudflare})
 		}
 		if sid == nil {
 			continue // a project with no services

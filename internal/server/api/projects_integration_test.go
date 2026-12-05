@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
@@ -416,4 +417,61 @@ func TestDomainAPI(t *testing.T) {
 		t.Fatalf("routes after remove %+v", r)
 	}
 	e.call("DELETE", "/v1/projects/demo/domains/shop.example.com", "", http.StatusNotFound)
+}
+
+type fakeProxier struct {
+	calls []string
+	fail  error
+}
+
+func (f *fakeProxier) SetProxied(_ context.Context, name string, on bool) error {
+	f.calls = append(f.calls, fmt.Sprintf("%s=%v", name, on))
+	if f.fail != nil {
+		return f.fail
+	}
+	if strings.HasSuffix(name, ".zyphron.test") {
+		return fmt.Errorf("%w: covered by a wildcard", cloudflare.ErrNoRecord)
+	}
+	return nil
+}
+
+func TestCloudflareAPI(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	ctx := context.Background()
+	// No Cloudflare token: the switch says how to give one.
+	if rec := do(t, e.h, "PUT", "/v1/projects/demo/cloudflare", e.owner, `{"proxied":true}`); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "dns set cloudflare") {
+		t.Fatalf("no token: %d %s", rec.Code, rec.Body)
+	}
+	cf := &fakeProxier{}
+	h, rel := NewServer(Config{Store: e.d, Model: e.d, Domains: e.d, Cloudflare: cf,
+		Base: compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256}})
+	e.h, e.rel = h, rel
+	e.call("POST", "/v1/projects/demo/domains", `{"host":"shop.example.com"}`, http.StatusCreated)
+	prod, _ := e.rel.CreateRelease(ctx, "demo", "web", "web:1", "")
+	e.promote(prod)
+
+	got := e.call("PUT", "/v1/projects/demo/cloudflare", `{"proxied":true}`, http.StatusOK)
+	changed, _ := got["changed"].([]any)
+	skipped, _ := got["skipped"].([]any)
+	if got["proxied"] != true || len(changed) != 1 || changed[0] != "shop.example.com" || len(skipped) != 1 {
+		t.Fatalf("response %v (calls %v)", got, cf.calls)
+	}
+	if on, _ := e.d.CloudflareOn(ctx, "demo"); !on {
+		t.Fatal("switch not stored")
+	}
+	if r := e.plan().Routes; len(r) != 1 || !r[0].Cloudflare {
+		t.Fatalf("routes %+v", r)
+	}
+	// Cloudflare refusing (a bad token) changes nothing.
+	cf.fail = errors.New("cloudflare PATCH: status 403: Invalid access token")
+	if rec := do(t, e.h, "PUT", "/v1/projects/demo/cloudflare", e.owner, `{"proxied":false}`); rec.Code != http.StatusBadGateway ||
+		!strings.Contains(rec.Body.String(), "Invalid access token") {
+		t.Fatalf("cloudflare error: %d %s", rec.Code, rec.Body)
+	}
+	if on, _ := e.d.CloudflareOn(ctx, "demo"); !on {
+		t.Fatal("switch changed although Cloudflare refused")
+	}
+	e.call("PUT", "/v1/projects/nope/cloudflare", `{"proxied":true}`, http.StatusNotFound)
 }

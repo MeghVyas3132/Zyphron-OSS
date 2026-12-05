@@ -24,7 +24,43 @@ func newProjectsCmd() *cobra.Command {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "project %s created\n", args[0])
 		return err
 	}
-	cmd.AddCommand(create)
+	cf := &cobra.Command{
+		Use:   "cloudflare <project> on|off",
+		Short: "Put a project behind Cloudflare's proxy, or take it out",
+		Long: `Turn Cloudflare's proxy on or off for the project's DNS records (its name
+and custom domains held in Cloudflare). While on, the domain checks accept
+Cloudflare's addresses and Caddy takes the client's address from
+CF-Connecting-IP, from Cloudflare only. Needs a Cloudflare token
+(zyphron dns set cloudflare).`,
+		Args: cobra.ExactArgs(2),
+	}
+	cc := ownerFlags(cf)
+	cf.RunE = func(cmd *cobra.Command, args []string) error {
+		on := args[1] == "on"
+		if !on && args[1] != "off" {
+			return fmt.Errorf("want on or off, not %q", args[1])
+		}
+		var out struct {
+			Changed []string `json:"changed"`
+			Skipped []struct {
+				Name string `json:"name"`
+				Why  string `json:"why"`
+			} `json:"skipped"`
+		}
+		if err := cc.call(cmd.Context(), "PUT", "/v1/projects/"+args[0]+"/cloudflare", map[string]bool{"proxied": on}, &out); err != nil {
+			return err
+		}
+		w := cmd.OutOrStdout()
+		_, _ = fmt.Fprintf(w, "Cloudflare proxy %s for %s\n", args[1], args[0])
+		for _, n := range out.Changed {
+			_, _ = fmt.Fprintf(w, "  changed  %s\n", n)
+		}
+		for _, sk := range out.Skipped {
+			_, _ = fmt.Fprintf(w, "  skipped  %s: %s\n", sk.Name, sk.Why)
+		}
+		return nil
+	}
+	cmd.AddCommand(create, cf)
 	return cmd
 }
 

@@ -108,3 +108,25 @@ func (d *DB) RemoveDomain(ctx context.Context, project, host string) error {
 	}
 	return nil
 }
+
+// SetCloudflare records whether project is behind Cloudflare's proxy.
+func (d *DB) SetCloudflare(ctx context.Context, project string, on bool) error {
+	tag, err := d.pool.Exec(ctx, "update projects set cloudflare_proxied = $2 where name = $1", project, on)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("project %s: %w", project, ErrNotFound)
+	}
+	return nil
+}
+
+// CloudflareOn reports whether project is behind Cloudflare's proxy.
+func (d *DB) CloudflareOn(ctx context.Context, project string) (bool, error) {
+	var on bool
+	err := d.pool.QueryRow(ctx, "select cloudflare_proxied from projects where name = $1", project).Scan(&on)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("project %s: %w", project, ErrNotFound)
+	}
+	return on, err
+}

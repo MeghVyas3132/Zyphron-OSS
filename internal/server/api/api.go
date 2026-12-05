@@ -66,6 +66,8 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			mux.Handle("POST /v1/projects/{p}/domains", s.auth("owner", s.addDomain))
 			mux.Handle("GET /v1/projects/{p}/domains", s.auth("owner", s.listDomains))
 			mux.Handle("DELETE /v1/projects/{p}/domains/{host}", s.auth("owner", s.removeDomain))
+			mux.Handle("PUT /v1/projects/{p}/cloudflare", s.auth("owner", s.setCloudflare))
+			s.cloudflare = cfg.Cloudflare
 		}
 	}
 	if cfg.Jobs != nil {
@@ -109,6 +111,7 @@ type server struct {
 	github          *GitHubConfig
 	previewGoneHook func(ctx context.Context, project, service string)
 	domains         DomainStore
+	cloudflare      Proxier
 	states          *setupStates
 	after           func(context.Context) // after a promotion (retention)
 	afterMu         sync.Mutex

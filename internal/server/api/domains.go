@@ -16,6 +16,8 @@ type DomainStore interface {
 	AddDomain(ctx context.Context, project, service, host string) error
 	ListDomains(ctx context.Context, project string) ([]domains.Domain, error)
 	RemoveDomain(ctx context.Context, project, host string) error
+	SetCloudflare(ctx context.Context, project string, on bool) error
+	CloudflareOn(ctx context.Context, project string) (bool, error)
 }
 
 type domainView struct {
