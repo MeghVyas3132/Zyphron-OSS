@@ -388,17 +388,17 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - `upgrade.Upgrader{BaseURL, Binary string /* /usr/local/bin/zyphron */, HTTP, Verify func(checksums, sig, cert []byte) error, Restart func(ctx) error}.Run(ctx, version string) error`.
   - The CLI is `zyphron agent upgrade [--version vX.Y.Z]`; the default is the server's version from `/v1/version`.
 
-- [ ] **Step 1:** Write the failing tests:
+- [x] **Step 1:** Write the failing tests:
   - `TestUpgradeSwapsAndKeepsPrev`.
   - `TestTamperedArchiveLeavesBinary`.
   - `TestMissingChecksumRefused`.
   - `TestRequireSignatureWithoutCosignRefused`.
   - `TestInterruptedDownloadLeavesBinary`: the server closes mid-body, and the binary and its mtime are unchanged.
   - `TestRestartFailureKeepsNewBinaryAndSaysHowToRollBack`.
-- [ ] **Step 2:** Run `go test ./internal/upgrade`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Download to `<dir>/.zyphron.new` with mode 0755, `fsync`, rename the old binary to `zyphron.prev`, rename the new one into place, then `systemctl restart zyphron-agent`.
-- [ ] **Step 4:** Run `go test -race ./internal/upgrade ./internal/cli`. Expected: PASS.
-- [ ] **Step 5:** Commit `feat: zyphron agent upgrade with checksum and signature checks`.
+- [x] **Step 2:** Run `go test ./internal/upgrade`. Expected: FAIL.
+- [x] **Step 3:** Implement. Download to `<dir>/.zyphron.new` with mode 0755, `fsync`, rename the old binary to `zyphron.prev`, rename the new one into place, then `systemctl restart zyphron-agent`.
+- [x] **Step 4:** Run `go test -race ./internal/upgrade ./internal/cli`. Expected: PASS.
+- [x] **Step 5:** Commit `feat: zyphron agent upgrade with checksum and signature checks`.
 
 ### Task 11: The outside-in watcher `zyphron watch`
 

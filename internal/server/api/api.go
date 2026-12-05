@@ -18,6 +18,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/version"
 )
 
 // Store is what the API needs from the database.
@@ -100,6 +101,9 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "db": "ok"})
 	})
+	mux.Handle("GET /v1/version", s.auth("agent", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"version": version.Version, "commit": version.Commit})
+	}))
 	mux.Handle("GET /v1/agent/plan", s.auth("agent", s.getPlan))
 	mux.Handle("POST /v1/agent/status", s.auth("agent", s.postStatus))
 	mux.Handle("POST /v1/agent/events", s.auth("agent", s.postEvents))

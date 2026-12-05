@@ -302,3 +302,16 @@ func TestHealthzPingsTheDatabase(t *testing.T) {
 		t.Fatalf("db down: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// The agent asks which version the server runs, to upgrade itself to it.
+func TestVersionForTheAgent(t *testing.T) {
+	f := newFake()
+	f.tokens["agent-tok"] = "agent"
+	rec := do(t, New(f, nil), "GET", "/v1/version", "agent-tok", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"version":"dev"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, New(f, nil), "GET", "/v1/version", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no token: %d", rec.Code)
+	}
+}

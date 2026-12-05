@@ -215,6 +215,21 @@ test database, never production); `preview: enabled: false` turns previews off. 
 runs the deploy branch by hand. The app's private key and webhook secret are
 stored encrypted with the master key (`/etc/zyphron/secrets/master.key`).
 
+## Upgrading the agent
+
+```sh
+sudo zyphron agent upgrade                    # to the version the server runs
+sudo zyphron agent upgrade --version v0.2.0
+```
+
+It downloads the release from GitHub (`ZYPHRON_RELEASE_URL` to use a mirror),
+checks the archive against `checksums.txt` and, when `cosign` is installed,
+that file's signature; nothing on disk changes unless every check passes. The
+running binary is kept as `/usr/local/bin/zyphron.prev`, then the agent
+restarts; containers and Caddy keep running. With
+`ZYPHRON_REQUIRE_SIGNATURE=1` (or `--require-signature`) an unsigned or
+unverifiable release is refused.
+
 ## Zyphron deploying itself
 
 Zyphron's server can run as project `zyphron`, service `server`: every push to

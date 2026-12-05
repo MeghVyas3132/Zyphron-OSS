@@ -37,3 +37,12 @@ func TestAgentACMEFlags(t *testing.T) {
 		}
 	}
 }
+
+// Without --version the upgrade asks the server; if it cannot, it says how to
+// name one.
+func TestAgentUpgradeNeedsAVersion(t *testing.T) {
+	_, err := run(t, "agent", "upgrade", "--server", "http://127.0.0.1:1", "--token-file", "/nonexistent")
+	if err == nil || !strings.Contains(err.Error(), "--version") {
+		t.Fatalf("%v", err)
+	}
+}
