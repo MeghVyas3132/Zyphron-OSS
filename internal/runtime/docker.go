@@ -83,6 +83,7 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 	}
 	host := &container.HostConfig{
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyMode(c.Restart)},
+		OomScoreAdj:   c.OOMScoreAdj,
 		Resources: container.Resources{
 			Memory:   int64(c.MemoryMB) * 1024 * 1024,
 			NanoCPUs: int64(c.CPUs * 1e9),

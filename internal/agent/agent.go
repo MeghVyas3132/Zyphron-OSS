@@ -48,6 +48,11 @@ type Config struct {
 	ReleaseDir  string              // release state (default: <state dir>/releases)
 	EventsDir   string              // undelivered events (default: <state dir>/events)
 	ReleaseTick time.Duration       // how often releases advance (default Interval/5, at least 1s)
+	// Host checks, every HostTick (default 30 s): pressure events and the
+	// optional ballast. Both nil: none.
+	Pressure *resources.Pressure
+	Ballast  *resources.Ballast
+	HostTick time.Duration
 
 	// Server jobs (pipeline tests).
 	JobDir        string        // scratch copies of checkouts (default: <state dir>/jobs)
@@ -85,6 +90,9 @@ func (c *Config) defaults() {
 	}
 	if c.JobHeartbeat == 0 {
 		c.JobHeartbeat = 2 * time.Second
+	}
+	if c.HostTick == 0 {
+		c.HostTick = 30 * time.Second
 	}
 	if c.ReleaseTick == 0 {
 		c.ReleaseTick = max(c.Interval/5, time.Second)
@@ -249,6 +257,8 @@ func Run(ctx context.Context, cfg Config) error {
 	defer tick.Stop()
 	relTick := time.NewTicker(cfg.ReleaseTick)
 	defer relTick.Stop()
+	hostTick := time.NewTicker(cfg.HostTick)
+	defer hostTick.Stop()
 	var kills <-chan runtime.OOMKill // nil (never ready) without a source
 	if src, ok := cfg.Runtime.(interface {
 		OOMKills(context.Context) <-chan runtime.OOMKill
@@ -292,6 +302,21 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 		case <-relTick.C:
 			tickReleases()
+		case now := <-hostTick.C:
+			if cfg.Pressure != nil {
+				evs := cfg.Pressure.Check(now)
+				for _, e := range evs {
+					log.Warn("host", "kind", e.Kind, "message", e.Message)
+				}
+				if err := queue.Put(evs); err != nil {
+					log.Error("queue events", "err", err)
+				}
+			}
+			if cfg.Ballast != nil && cfg.Pressure != nil {
+				if err := cfg.Ballast.Tick(ctx, cfg.Pressure.Host); err != nil {
+					log.Error("ballast", "err", err)
+				}
+			}
 		case k, ok := <-kills:
 			if !ok {
 				kills = nil

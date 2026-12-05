@@ -311,17 +311,17 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - `Ballast{Runtime, FloorPercent int}.Size(total, used uint64) uint64` gives `max(0, floor − used)`, rounded down to 64 MB. Below 64 MB it is 0.
   - `Ballast.Apply`: one container, `zyphron-ballast`, holding `Size` bytes, recreated only when the size moves by ≥ 256 MB.
 
-- [ ] **Step 1:** Write the failing tests:
+- [x] **Step 1:** Write the failing tests:
   - `TestMemoryLowAfterHold`: below 10 % for 14 minutes sends nothing; for 15 minutes, one event.
   - `TestResolvedOnce`.
   - `TestDiskLowNamesThePath`.
   - `TestBallastShrinksAsUsageGrows`.
   - `TestBallastReleasedUnderPressure`: available < 10 % gives size 0.
   - `TestBallastOffByDefault`.
-- [ ] **Step 2:** Run `go test ./internal/agent/resources`. Expected: FAIL.
-- [ ] **Step 3:** Implement. The ballast image is the agent's own binary in `scratch`, run as `zyphron ballast <bytes>`, which allocates the bytes and touches every page. It has `oom_score_adj` 1000 and a memory limit of `bytes + 16 MB`.
-- [ ] **Step 4:** Run `go test -race ./internal/agent/...`. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(resources): host pressure events and an optional ballast`.
+- [x] **Step 2:** Run `go test ./internal/agent/resources`. Expected: FAIL.
+- [x] **Step 3:** Implement. The ballast image is the agent's own binary in `scratch`, run as `zyphron ballast <bytes>`, which allocates the bytes and touches every page. It has `oom_score_adj` 1000 and a memory limit of `bytes + 16 MB`.
+- [x] **Step 4:** Run `go test -race ./internal/agent/...`. Expected: PASS.
+- [x] **Step 5:** Commit `feat(resources): host pressure events and an optional ballast`.
 
 ### Task 8: Certificate expiry and silent-component alerts
 

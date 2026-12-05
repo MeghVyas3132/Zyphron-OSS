@@ -141,6 +141,20 @@ memory (once an hour at most, up to `--max-memory`, by default twice its limit
 and at least 1 GB), if the host and the server's memory budget have room;
 otherwise an incident is opened. Both are emailed.
 
+The agent also watches the host every 30 seconds. Under 10 % of memory
+available, under 10 % free on `/` or `/var/lib/docker` (`--watch-disk`), or
+tasks waiting for a CPU more than half the time, for 15 minutes, is emailed,
+and so is its end.
+
+### Ballast (hosts that reclaim idle machines)
+
+Some free tiers reclaim a machine that looks idle (Oracle's Always Free: CPU,
+network and memory use all under 20 % over a week). With
+`ZYPHRON_BALLAST_FLOOR_PERCENT=25` in `/etc/zyphron/agent.env`, the agent holds memory up to
+25 % of the total in one container, `zyphron-ballast`, which shrinks as your
+apps use more, goes away below 10 % available, and is the first thing the
+kernel kills. Off by default.
+
 ## Email about releases
 
 Every release decision is in the activity feed (`zyphron events --follow`).
@@ -156,7 +170,7 @@ ZYPHRON_RESEND_KEY_FILE=/etc/zyphron/secrets/resend.key
 
 ZYPHRON_MAIL_FROM="Zyphron <ops@example.com>"
 ZYPHRON_MAIL_TO=you@example.com
-# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised)
+# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised, host pressure)
 ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
 ```
 

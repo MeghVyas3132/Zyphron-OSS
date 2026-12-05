@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"os/signal"
 	"syscall"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/proxy"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
@@ -32,6 +34,8 @@ func newAgentCmd() *cobra.Command {
 	var autoHTTPS bool
 	var acme proxy.ACME
 	var dnsSettingsPath, dnsSecretPath string
+	var ballastFloor int
+	var diskPaths []string
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "Run the node agent: keep this host matching the plan",
@@ -76,6 +80,15 @@ func newAgentCmd() *cobra.Command {
 					cfg.Probe = proxy.Prober{Addr: caddyProbe}
 				}
 			}
+			if ballastFloor < 0 || ballastFloor > 90 {
+				return fmt.Errorf("--ballast-floor-percent %d: want 0 (off) to 90", ballastFloor)
+			}
+			cfg.Pressure = &resources.Pressure{Host: resources.ProcHost{}, Paths: diskPaths}
+			if self, err := os.Executable(); err == nil {
+				cfg.Ballast = &resources.Ballast{Runtime: rt, FloorPercent: ballastFloor, Binary: self}
+			} else if ballastFloor > 0 {
+				return fmt.Errorf("ballast: the agent's own binary: %w", err)
+			}
 			log.Info("zyphron agent starting", "server", server, "state", state, "system_components", len(system.Containers))
 			return agent.Run(ctx, cfg)
 		},
@@ -98,6 +111,9 @@ func newAgentCmd() *cobra.Command {
 	f.BoolVar(&autoHTTPS, "caddy-https", true, "let Caddy obtain certificates and redirect HTTP to HTTPS")
 	f.StringVar(&dnsSettingsPath, "dns-settings", defaultDNSSettings, "DNS-01 settings written by `zyphron dns set` (missing: one certificate per name)")
 	f.StringVar(&dnsSecretPath, "dns-secret", defaultDNSSecret, "the DNS provider's secret, written by `zyphron dns set`")
+	defFloor, _ := strconv.Atoi(os.Getenv("ZYPHRON_BALLAST_FLOOR_PERCENT"))
+	f.IntVar(&ballastFloor, "ballast-floor-percent", defFloor, "keep host memory use at least this percent of total with a ballast that yields to real use (0: off); for hosts that reclaim idle machines (or ZYPHRON_BALLAST_FLOOR_PERCENT)")
+	f.StringSliceVar(&diskPaths, "watch-disk", []string{"/", "/var/lib/docker"}, "filesystems to warn about when under 10 % free")
 	f.StringVar(&acme.CA, "acme-ca", os.Getenv("ZYPHRON_ACME_CA"), "ACME directory URL certificates come from (default: Let's Encrypt, then ZeroSSL) (or ZYPHRON_ACME_CA)")
 	f.StringVar(&acme.Email, "acme-email", os.Getenv("ZYPHRON_ACME_EMAIL"), "contact for the ACME account: certificate expiry notices (or ZYPHRON_ACME_EMAIL)")
 	return cmd

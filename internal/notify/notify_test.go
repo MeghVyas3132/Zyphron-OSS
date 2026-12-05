@@ -222,3 +222,13 @@ func TestResourceDecisionsEmailByDefault(t *testing.T) {
 		t.Fatal("resource.raised and incident.oom should email by default")
 	}
 }
+
+// Disk, memory and CPU pressure on the host, and its end, are emailed (spec 7.11).
+func TestHostPressureEmailsByDefault(t *testing.T) {
+	n := &Notifier{}
+	for _, k := range []string{"host.memory_low", "host.disk_low.resolved", "host.cpu_pressure"} {
+		if !n.Emails(k) {
+			t.Fatalf("%s does not email", k)
+		}
+	}
+}

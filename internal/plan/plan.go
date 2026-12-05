@@ -41,6 +41,9 @@ type Container struct {
 	// SecurityOpt are Docker security options (e.g. seccomp=unconfined for
 	// rootless BuildKit); only system components may set them.
 	SecurityOpt []string `json:"security_opt,omitempty"`
+	// OOMScoreAdj makes the kernel kill this container first (1000) under
+	// memory pressure; the agent's ballast uses it.
+	OOMScoreAdj int `json:"oom_score_adj,omitempty"`
 	// Restart is a Docker restart policy: "", "no", "unless-stopped", "always" or "on-failure".
 	Restart string `json:"restart,omitempty"`
 }
