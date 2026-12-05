@@ -1,0 +1,106 @@
+// Package watchdog notices when the agent or the outside-in watcher stops
+// reporting to the server, and when it comes back.
+package watchdog
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+)
+
+// Feed kinds; each has a ".resolved" counterpart. Both are incidents (emailed).
+const (
+	KindAgentSilent = "incident.agent_silent"
+	KindWatchSilent = "incident.watch_silent"
+)
+
+// Store says when the agent and the watcher last reported.
+type Store interface {
+	AgentLastSeen(ctx context.Context) (at time.Time, ever bool, err error)
+	WatchLastSeen(ctx context.Context) (at time.Time, ever bool, err error)
+}
+
+// Watchdog opens an incident when the agent has not reported for AgentAfter
+// (3 min) or the watcher, once it has ever reported, for WatchAfter (5 min).
+type Watchdog struct {
+	Store      Store
+	Feed       func(ctx context.Context, evs []release.Event)
+	Now        func() time.Time
+	AgentAfter time.Duration
+	WatchAfter time.Duration
+	Log        *slog.Logger
+
+	open map[string]bool
+}
+
+// Tick checks both once.
+func (w *Watchdog) Tick(ctx context.Context) error {
+	now := time.Now()
+	if w.Now != nil {
+		now = w.Now()
+	}
+	if w.open == nil {
+		w.open = map[string]bool{}
+	}
+	var out []release.Event
+	for _, c := range []struct {
+		kind, who string
+		after     time.Duration
+		seen      func(context.Context) (time.Time, bool, error)
+	}{
+		{KindAgentSilent, "the agent", or(w.AgentAfter, 3*time.Minute), w.Store.AgentLastSeen},
+		{KindWatchSilent, "the outside-in watcher", or(w.WatchAfter, 5*time.Minute), w.Store.WatchLastSeen},
+	} {
+		at, ever, err := c.seen(ctx)
+		if err != nil {
+			return err
+		}
+		if !ever {
+			continue
+		}
+		quiet := now.Sub(at)
+		switch {
+		case quiet >= c.after && !w.open[c.kind]:
+			w.open[c.kind] = true
+			out = append(out, event(c.kind, now, fmt.Sprintf("%s has not reported for %s (last at %s)", c.who,
+				quiet.Round(time.Second), at.UTC().Format(time.RFC3339))))
+		case quiet < c.after && w.open[c.kind]:
+			delete(w.open, c.kind)
+			out = append(out, event(c.kind+".resolved", now, c.who+" is reporting again"))
+		}
+	}
+	if len(out) > 0 && w.Feed != nil {
+		w.Feed(ctx, out)
+	}
+	return nil
+}
+
+// Run ticks every 30 seconds until ctx ends.
+func (w *Watchdog) Run(ctx context.Context) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := w.Tick(ctx); err != nil && w.Log != nil && ctx.Err() == nil {
+				w.Log.Error("watchdog", "err", err)
+			}
+		}
+	}
+}
+
+func event(kind string, at time.Time, msg string) release.Event {
+	return release.Event{ID: fmt.Sprintf("%s-%d", kind, at.UnixNano()), Service: "zyphron", Kind: kind, Message: msg, At: at.UTC()}
+}
+
+func or(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return def
+}

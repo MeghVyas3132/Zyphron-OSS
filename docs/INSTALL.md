@@ -146,6 +146,13 @@ available, under 10 % free on `/` or `/var/lib/docker` (`--watch-disk`), or
 tasks waiting for a CPU more than half the time, for 15 minutes, is emailed,
 and so is its end.
 
+Once a day the agent reads the certificate Caddy serves for each site and
+emails when one expires within 14 days (Caddy renews 30 days ahead, so its
+renewal is failing) or has expired. The server opens an incident, emailed,
+when the agent has not reported for 3 minutes, and when the outside-in watcher
+(`zyphron watch`, once it has reported) has been quiet for 5; both say when
+they are back.
+
 ### Ballast (hosts that reclaim idle machines)
 
 Some free tiers reclaim a machine that looks idle (Oracle's Always Free: CPU,
@@ -170,7 +177,7 @@ ZYPHRON_RESEND_KEY_FILE=/etc/zyphron/secrets/resend.key
 
 ZYPHRON_MAIL_FROM="Zyphron <ops@example.com>"
 ZYPHRON_MAIL_TO=you@example.com
-# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised, host pressure)
+# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised, host pressure, certificates)
 ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
 ```
 

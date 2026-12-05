@@ -232,3 +232,11 @@ func TestHostPressureEmailsByDefault(t *testing.T) {
 		}
 	}
 }
+
+// A certificate near or past its end is emailed.
+func TestCertificateEventsEmailByDefault(t *testing.T) {
+	n := &Notifier{}
+	if !n.Emails("cert.expiring") || !n.Emails("cert.expired") || !n.Emails("incident.agent_silent.resolved") {
+		t.Fatal("cert.* and incident resolutions should email")
+	}
+}

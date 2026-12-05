@@ -83,6 +83,9 @@ func newAgentCmd() *cobra.Command {
 			if ballastFloor < 0 || ballastFloor > 90 {
 				return fmt.Errorf("--ballast-floor-percent %d: want 0 (off) to 90", ballastFloor)
 			}
+			if autoHTTPS {
+				cfg.Certs = &agent.CertChecker{Addr: fmt.Sprintf("127.0.0.1:%d", httpsPort)}
+			}
 			cfg.Pressure = &resources.Pressure{Host: resources.ProcHost{}, Paths: diskPaths}
 			if self, err := os.Executable(); err == nil {
 				cfg.Ballast = &resources.Ballast{Runtime: rt, FloorPercent: ballastFloor, Binary: self}

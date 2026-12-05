@@ -53,6 +53,9 @@ type Config struct {
 	Pressure *resources.Pressure
 	Ballast  *resources.Ballast
 	HostTick time.Duration
+	// Certs checks the certificates Caddy serves for the plan's hosts, a
+	// minute after start and then daily. Nil: no check.
+	Certs *CertChecker
 
 	// Server jobs (pipeline tests).
 	JobDir        string        // scratch copies of checkouts (default: <state dir>/jobs)
@@ -259,6 +262,8 @@ func Run(ctx context.Context, cfg Config) error {
 	defer relTick.Stop()
 	hostTick := time.NewTicker(cfg.HostTick)
 	defer hostTick.Stop()
+	certCheck := time.NewTimer(time.Minute)
+	defer certCheck.Stop()
 	var kills <-chan runtime.OOMKill // nil (never ready) without a source
 	if src, ok := cfg.Runtime.(interface {
 		OOMKills(context.Context) <-chan runtime.OOMKill
@@ -316,6 +321,20 @@ func Run(ctx context.Context, cfg Config) error {
 				if err := cfg.Ballast.Tick(ctx, cfg.Pressure.Host); err != nil {
 					log.Error("ballast", "err", err)
 				}
+			}
+		case <-certCheck.C:
+			certCheck.Reset(24 * time.Hour)
+			if cfg.Certs != nil && have {
+				var hosts []string
+				for _, r := range current.Routes {
+					hosts = append(hosts, r.Hosts...)
+				}
+				// Off the loop: a handshake per host can take a while.
+				go func(hosts []string) {
+					if err := queue.Put(cfg.Certs.Check(ctx, hosts)); err != nil {
+						log.Error("queue events", "err", err)
+					}
+				}(hosts)
 			}
 		case k, ok := <-kills:
 			if !ok {

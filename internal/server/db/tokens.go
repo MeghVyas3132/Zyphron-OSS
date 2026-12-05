@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -87,4 +88,31 @@ func (d *DB) Audit(ctx context.Context, actor, action string, detail any) error 
 	}
 	_, err = d.pool.Exec(ctx, "insert into audit_log(actor, action, detail) values ($1, $2, $3)", actor, action, body)
 	return err
+}
+
+// AgentLastSeen is when the agent last reported; ever is false before its first report.
+func (d *DB) AgentLastSeen(ctx context.Context) (time.Time, bool, error) {
+	return d.lastSeen(ctx, "select reported_at from agent_status where id = 1")
+}
+
+// WatchLastSeen is the outside-in watcher's last heartbeat; ever is false
+// before the first.
+func (d *DB) WatchLastSeen(ctx context.Context) (time.Time, bool, error) {
+	return d.lastSeen(ctx, "select received_at from watch_heartbeats where id = 1")
+}
+
+// RecordWatchHeartbeat stores the watcher's latest heartbeat (its probe results).
+func (d *DB) RecordWatchHeartbeat(ctx context.Context, body []byte) error {
+	_, err := d.pool.Exec(ctx, `insert into watch_heartbeats(id, body, received_at) values (1, $1, now())
+		on conflict (id) do update set body = excluded.body, received_at = now()`, body)
+	return err
+}
+
+func (d *DB) lastSeen(ctx context.Context, q string) (time.Time, bool, error) {
+	var at time.Time
+	err := d.pool.QueryRow(ctx, q).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	return at, err == nil, err
 }

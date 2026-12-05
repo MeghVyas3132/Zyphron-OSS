@@ -337,14 +337,14 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - Events: `cert.expiring` (< 14 days), `cert.expired`, `incident.agent_silent` (no poll for 3 minutes) with its `.resolved`, and `incident.watch_silent` (no heartbeat for 5 minutes, only once a watcher has ever reported) with its `.resolved`.
   - `server.Watchdog{Store, Feed, Now, AgentAfter: 3m, WatchAfter: 5m}.Tick(ctx)`.
 
-- [ ] **Step 1:** Write the failing tests:
+- [x] **Step 1:** Write the failing tests:
   - `TestCertExpiringOnce`: one event per host per day.
   - `TestAgentSilentOpensAndResolves`.
   - `TestWatchSilentOnlyAfterFirstHeartbeat`.
-- [ ] **Step 2:** Run the tests. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `go test -race ./...`. Expected: PASS.
-- [ ] **Step 5:** Commit `feat: certificate expiry and silent agent or watcher alerts`.
+- [x] **Step 2:** Run the tests. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `go test -race ./...`. Expected: PASS.
+- [x] **Step 5:** Commit `feat: certificate expiry and silent agent or watcher alerts`.
 
 ### Task 9: Self-deploy: the server as project `zyphron`, the agent as keeper
 
