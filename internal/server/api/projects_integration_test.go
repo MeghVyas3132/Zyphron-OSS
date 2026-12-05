@@ -475,3 +475,50 @@ func TestCloudflareAPI(t *testing.T) {
 	}
 	e.call("PUT", "/v1/projects/nope/cloudflare", `{"proxied":true}`, http.StatusNotFound)
 }
+
+// The agent's OOM rule asks the server for a raise: the server checks the
+// ceiling and the memory it may hand out, then changes the model and plan.
+func TestAgentRaisesMemory(t *testing.T) {
+	e := newEnv(t, 2048)
+	e.setup() // web: 256 MB
+	ctx := context.Background()
+	rel, _ := e.rel.CreateRelease(ctx, "demo", "web", "web:1", "")
+	e.promote(rel)
+	raise := func(body string, want int) {
+		t.Helper()
+		if rec := do(t, e.h, "POST", "/v1/agent/resources", e.agent, body); rec.Code != want {
+			t.Fatalf("%s: %d %s (want %d)", body, rec.Code, rec.Body, want)
+		}
+	}
+	raise(`{"service":"demo-web","memory_mb":384,"why":"OOM-killed 3 times in 30m0s at 256 MB"}`, http.StatusOK)
+	p := e.plan()
+	if m := p.Services[0].Stable.Container.MemoryMB; m != 384 {
+		t.Fatalf("plan memory %d", m)
+	}
+	evs, err := e.d.EventsAfter(ctx, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, ev := range evs {
+		found = found || (ev.Kind == "resource.raised" && strings.Contains(ev.Message, "384 MB"))
+	}
+	if !found {
+		t.Fatalf("no resource.raised event in %+v", evs)
+	}
+	raise(`{"service":"demo-web","memory_mb":2048}`, http.StatusConflict)  // above the 1024 MB ceiling
+	raise(`{"service":"demo-web","memory_mb":256}`, http.StatusBadRequest) // not a raise
+	raise(`{"service":"demo-nope","memory_mb":512}`, http.StatusNotFound)
+	if rec := do(t, e.h, "POST", "/v1/agent/resources", e.owner, `{"service":"demo-web","memory_mb":512}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("owner token: %d", rec.Code)
+	}
+
+	small := newEnv(t, 400)
+	small.setup()
+	rel, _ = small.rel.CreateRelease(ctx, "demo", "web", "web:1", "")
+	small.promote(rel)
+	if rec := do(t, small.h, "POST", "/v1/agent/resources", small.agent, `{"service":"demo-web","memory_mb":512}`); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "memory") {
+		t.Fatalf("over allocatable: %d %s", rec.Code, rec.Body)
+	}
+}

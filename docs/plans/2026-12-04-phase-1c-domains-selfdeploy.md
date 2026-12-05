@@ -278,7 +278,7 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - The agent watches Docker `oom` events. Each raise is a server call, so the server's model, admission and plan stay the source of truth. The server checks headroom again.
   - Events: `resource.raised` (emailed), `incident.oom` (emailed).
 
-- [ ] **Step 1:** Write the failing tests:
+- [x] **Step 1:** Write the failing tests:
   - `TestThirdOOMInWindowRaisesOneStep`: 256 MB goes to 384.
   - `TestRaiseRoundsTo64`.
   - `TestNoHeadroomOpensIncident`.
@@ -286,10 +286,10 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - `TestOneRaisePerHour`.
   - `TestOldOOMsLeaveTheWindow`.
   - `TestDefaultLimitsByStack`: Node 512 MB/0.5, Go 256 MB/0.5, and a service setting its own is unchanged.
-- [ ] **Step 2:** Run `go test ./internal/agent/resources ./internal/server/compile`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `go test -race ./...` and `go vet -tags integration ./...`. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(resources): limits by stack, CPU limits and the OOM rule`.
+- [x] **Step 2:** Run `go test ./internal/agent/resources ./internal/server/compile`. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `go test -race ./...` and `go vet -tags integration ./...`. Expected: PASS.
+- [x] **Step 5:** Commit `feat(resources): limits by stack, CPU limits and the OOM rule`.
 
 ### Task 7: Host pressure events and the optional ballast manager
 

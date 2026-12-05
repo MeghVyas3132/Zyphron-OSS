@@ -501,3 +501,24 @@ func TestCancelPRStopsThatPRsRuns(t *testing.T) {
 		g.r.Wait(id)
 	}
 }
+
+// A release records the stack its build detected, so a service that sets no
+// limits gets its stack's.
+func TestReleaseRecordsStack(t *testing.T) {
+	g := newRig(t, nodeApp)
+	var got []string
+	g.r.SetStack = func(_ context.Context, project, service, stack string) error {
+		got = append(got, project+"/"+service+"="+stack)
+		return nil
+	}
+	id, err := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "push", Branch: "main", Ref: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, _, logs := waitDone(t, g, id); st != StatusPassed {
+		t.Fatalf("run %s\n%s", st, logs)
+	}
+	if !slices.Equal(got, []string{"shop/web=express"}) {
+		t.Fatalf("stack %v", got)
+	}
+}

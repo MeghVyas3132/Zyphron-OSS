@@ -280,3 +280,37 @@ func TestCompileMarksCloudflareRoutes(t *testing.T) {
 		t.Fatalf("cloudflare flags %v", got)
 	}
 }
+
+// A service that sets no limits gets its stack's: every container has memory
+// and CPU limits. A service's own settings win.
+func TestDefaultLimitsByStack(t *testing.T) {
+	limits := func(s Service) (int, float64) {
+		t.Helper()
+		p := Compile(Snapshot{Projects: []Project{{Name: "demo", Services: []Service{s}}}}, base)
+		c := p.Services[0].Stable.Container
+		return c.MemoryMB, c.CPUs
+	}
+	svc := func(stack string, mem int, cpus float64) Service {
+		s := web("r1", "")
+		s.Stack, s.MemoryMB, s.CPUs = stack, mem, cpus
+		return s
+	}
+	for _, c := range []struct {
+		s    Service
+		mem  int
+		cpus float64
+	}{
+		{svc("nextjs", 0, 0), 512, 0.5},
+		{svc("express", 0, 0), 512, 0.5},
+		{svc("django", 0, 0), 512, 0.5},
+		{svc("go", 0, 0), 256, 0.5},
+		{svc("static", 0, 0), 128, 0.25},
+		{svc("", 0, 0), base.DefaultMemoryMB, 1}, // a Dockerfile: the server's default
+		{svc("nextjs", 1024, 2), 1024, 2},        // its own settings
+		{svc("go", 0, 1.5), 256, 1.5},            // one of them
+	} {
+		if mem, cpus := limits(c.s); mem != c.mem || cpus != c.cpus {
+			t.Fatalf("stack %q (%d MB, %v CPUs): got %d MB, %v CPUs; want %d, %v", c.s.Stack, c.s.MemoryMB, c.s.CPUs, mem, cpus, c.mem, c.cpus)
+		}
+	}
+}

@@ -93,6 +93,9 @@ type Releaser interface {
 
 // Runner runs pipelines, each in its own goroutine.
 type Runner struct {
+	// SetStack records the framework a production build detected ("" for a
+	// Dockerfile) before its release: limits default by stack. Optional.
+	SetStack func(ctx context.Context, project, service, stack string) error
 	Store    Store
 	Source   Source
 	Jobs     Jobs
@@ -363,6 +366,11 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 		return StatusPassed
 	}
 	set(StepRelease, StatusRunning)
+	if r.SetStack != nil {
+		if err := r.SetStack(ctx, req.Project, req.Service, spec.Framework); err != nil {
+			return failed(StepRelease, fmt.Errorf("record the stack: %w", err))
+		}
+	}
 	rel, err := r.Releaser.CreateRelease(ctx, req.Project, req.Service, image, "")
 	if err != nil {
 		return failed(StepRelease, err)

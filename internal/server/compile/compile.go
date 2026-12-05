@@ -62,8 +62,10 @@ type Service struct {
 	Strategy       string
 	Policy         *plan.ReleasePolicy // nil: the spec defaults
 	Env            map[string]string
-	MemoryMB       int
-	CPUs           float64
+	MemoryMB       int     // 0: the stack's default
+	CPUs           float64 // 0: the stack's default
+	MaxMemoryMB    int     // the OOM rule raises memory up to this; 0: MaxMemory's default
+	Stack          string  // the framework its build detected ("" for a Dockerfile)
 	HealthPath     string
 	Domains        []string // custom domains that are routed (verified, or failing in their grace)
 	ReleaseCommand []string // runs before the candidate takes traffic
@@ -152,15 +154,59 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 func version(s Service, r Release, base Base, cmd []string) *plan.Version {
 	return &plan.Version{ReleaseID: r.ID, ReleaseCommand: cmd, Container: plan.Container{
 		Image: r.Image, Env: maps.Clone(s.Env), Networks: []string{base.Network},
-		MemoryMB: memory(s, base), CPUs: s.CPUs, Restart: "unless-stopped",
+		MemoryMB: memory(s, base), CPUs: cpus(s), Restart: "unless-stopped",
 	}}
 }
+
+type limits struct {
+	memoryMB int
+	cpus     float64
+}
+
+// stackLimits are the limits of a service that sets none, by the framework its
+// build detected (internal/build). Others get the server's default memory and
+// one CPU.
+var stackLimits = func() map[string]limits {
+	m := map[string]limits{"go": {256, 0.5}, "static": {128, 0.25}}
+	for _, js := range []string{"node", "bun", "express", "fastify", "nestjs", "nextjs", "nuxt", "sveltekit"} {
+		m[js] = limits{512, 0.5}
+	}
+	for _, py := range []string{"django", "fastapi", "flask"} {
+		m[py] = limits{512, 0.5}
+	}
+	return m
+}()
 
 func memory(s Service, base Base) int {
 	if s.MemoryMB > 0 {
 		return s.MemoryMB
 	}
+	if l, ok := stackLimits[s.Stack]; ok {
+		return l.memoryMB
+	}
 	return base.DefaultMemoryMB
+}
+
+func cpus(s Service) float64 {
+	if s.CPUs > 0 {
+		return s.CPUs
+	}
+	if l, ok := stackLimits[s.Stack]; ok {
+		return l.cpus
+	}
+	return 1
+}
+
+// Memory is the memory limit a service's containers get.
+func Memory(s Service, base Base) int { return memory(s, base) }
+
+// MaxMemory is how far the OOM rule may raise s: its own max, or twice its
+// limit and at least 1 GiB.
+func MaxMemory(s Service, base Base) int {
+	if s.MaxMemoryMB > 0 {
+		return s.MaxMemoryMB
+	}
+	return max(1024, 2*memory(s, base))
 }
 
 // footprint is the memory a service holds now: each running version's replicas.

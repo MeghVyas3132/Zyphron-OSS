@@ -27,6 +27,7 @@ type Model interface {
 	Releases(ctx context.Context, project, service string) ([]compile.ReleaseRecord, error)
 	EventsAfter(ctx context.Context, after int64, limit int) ([]compile.StoredEvent, error)
 	LatestPlan(ctx context.Context) (plan.Plan, error)
+	SetMemory(ctx context.Context, project, service string, mb int) error
 }
 
 // Config configures the API.
@@ -222,7 +223,7 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 		cfg.Stable, cfg.Candidate, cfg.Action, cfg.ActionRevision = nil, nil, "", 0
 	}
 	fields := map[string]any{"port": &cfg.Port, "replicas": &cfg.Replicas, "strategy": &cfg.Strategy, "policy": &cfg.Policy,
-		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath,
+		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "max_memory_mb": &cfg.MaxMemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath,
 		"release_command": &cfg.ReleaseCommand, "require_tests": &cfg.RequireTests}
 	if _, ok := raw["hosts"]; ok {
 		writeError(w, http.StatusBadRequest, "custom domains are verified before they are routed: use `zyphron domains add "+project+" <host>`")

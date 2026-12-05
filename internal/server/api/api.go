@@ -61,6 +61,7 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		mux.Handle("POST /v1/projects/{p}/services/{s}/{action}", s.auth("owner", s.action))
 		mux.Handle("GET /v1/projects/{p}/services/{s}/releases", s.auth("owner", s.listReleases))
 		mux.Handle("GET /v1/events", s.auth("owner", s.listEvents))
+		mux.Handle("POST /v1/agent/resources", s.auth("agent", s.raiseMemory))
 		if cfg.Domains != nil {
 			s.domains = cfg.Domains
 			mux.Handle("POST /v1/projects/{p}/domains", s.auth("owner", s.addDomain))

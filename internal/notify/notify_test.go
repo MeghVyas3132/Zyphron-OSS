@@ -214,3 +214,11 @@ func TestDomainUnroutedEmailsByDefault(t *testing.T) {
 		t.Fatal("default kinds: domain.unrouted should email, verified and failing should not")
 	}
 }
+
+// A raised memory limit and an OOM incident are both decisions worth an email.
+func TestResourceDecisionsEmailByDefault(t *testing.T) {
+	n := &Notifier{}
+	if !n.Emails("resource.raised") || !n.Emails("incident.oom") {
+		t.Fatal("resource.raised and incident.oom should email by default")
+	}
+}

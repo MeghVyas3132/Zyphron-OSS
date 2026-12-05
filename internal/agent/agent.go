@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/metrics"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
@@ -248,6 +249,20 @@ func Run(ctx context.Context, cfg Config) error {
 	defer tick.Stop()
 	relTick := time.NewTicker(cfg.ReleaseTick)
 	defer relTick.Stop()
+	var kills <-chan runtime.OOMKill // nil (never ready) without a source
+	if src, ok := cfg.Runtime.(interface {
+		OOMKills(context.Context) <-chan runtime.OOMKill
+	}); ok {
+		kills = src.OOMKills(ctx)
+	}
+	oom := &oomHandler{Rule: resources.NewOOMRule(), Headroom: hostHeadroomMB,
+		Raise: func(ctx context.Context, service string, mb int, why string) error {
+			c, ok := client()
+			if !ok {
+				return errors.New("no agent token yet")
+			}
+			return c.RaiseMemory(ctx, service, mb, why)
+		}}
 	for {
 		select {
 		case <-ctx.Done():
@@ -277,8 +292,30 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 		case <-relTick.C:
 			tickReleases()
+		case k, ok := <-kills:
+			if !ok {
+				kills = nil
+				continue
+			}
+			log.Warn("OOM kill", "service", k.Service)
+			if have {
+				if err := queue.Put(oom.Kill(ctx, current, k.Service, k.At)); err != nil {
+					log.Error("queue events", "err", err)
+				}
+			}
 		}
 	}
+}
+
+// hostHeadroomMB is the host's available memory less a reserve, from
+// /proc/meminfo (0 where there is none).
+func hostHeadroomMB() int {
+	f, err := os.Open("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = f.Close() }()
+	return headroomMB(f)
 }
 
 func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), lastRev *atomic.Int64, out chan<- plan.Plan) {

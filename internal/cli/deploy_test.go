@@ -132,7 +132,7 @@ func TestServiceAndProjectCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	ok := rc.server(t, http.StatusOK, `{"revision":3}`)
-	if _, err := run(t, "services", "set", "demo/web", "--port", "8080", "--replicas", "2", "--memory", "512",
+	if _, err := run(t, "services", "set", "demo/web", "--port", "8080", "--replicas", "2", "--memory", "512", "--max-memory", "2048",
 		"--health-path", "/healthz", "--env", "A=1", "--release-command", "bin/migrate up",
 		"--server", ok.URL, "--token", "t"); err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestServiceAndProjectCommands(t *testing.T) {
 	if rc.reqs[0] != `POST /v1/projects Bearer t {"name":"demo"}` {
 		t.Fatalf("project request %q", rc.reqs[0])
 	}
-	for _, s := range []string{`PUT /v1/projects/demo/services/web `, `"port":8080`, `"replicas":2`, `"memory_mb":512`,
+	for _, s := range []string{`PUT /v1/projects/demo/services/web `, `"port":8080`, `"replicas":2`, `"memory_mb":512`, `"max_memory_mb":2048`,
 		`"health_path":"/healthz"`, `"env":{"A":"1"}`, `"release_command":["bin/migrate","up"]`} {
 		if !strings.Contains(rc.reqs[1], s) {
 			t.Fatalf("service request lacks %s: %q", s, rc.reqs[1])

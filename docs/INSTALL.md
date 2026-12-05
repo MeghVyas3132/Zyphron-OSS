@@ -128,6 +128,19 @@ any it cannot change, such as names under a wildcard record). While it is on,
 the domain checks accept Cloudflare's addresses, and Caddy takes the visitor's
 address from `CF-Connecting-IP`, only on requests coming from Cloudflare.
 
+## Memory and CPU
+
+Every app container has a memory and a CPU limit. A service that sets none gets
+its stack's, from what its build detected: Node and Python apps 512 MB and half
+a CPU, Go 256 MB and half a CPU, static sites 128 MB and a quarter; anything
+else the server's default memory and one CPU. `zyphron services set` overrides
+them (`--memory`, `--cpus`).
+
+A service OOM-killed three times within 30 minutes gets half again as much
+memory (once an hour at most, up to `--max-memory`, by default twice its limit
+and at least 1 GB), if the host and the server's memory budget have room;
+otherwise an incident is opened. Both are emailed.
+
 ## Email about releases
 
 Every release decision is in the activity feed (`zyphron events --follow`).
@@ -143,7 +156,7 @@ ZYPHRON_RESEND_KEY_FILE=/etc/zyphron/secrets/resend.key
 
 ZYPHRON_MAIL_FROM="Zyphron <ops@example.com>"
 ZYPHRON_MAIL_TO=you@example.com
-# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted)
+# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised)
 ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
 ```
 

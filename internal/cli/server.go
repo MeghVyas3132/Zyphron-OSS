@@ -149,7 +149,7 @@ func newServerCmd() *cobra.Command {
 				Base: base, Domains: d, Cloudflare: cf,
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
-			runner.Releaser, runner.Preview = releaser, releaser.Preview
+			runner.Releaser, runner.Preview, runner.SetStack = releaser, releaser.Preview, d.SetStack
 			go domainPoller(base, d, listeners, releaser, log).Run(ctx)
 			if hook != nil {
 				hook.PRs = releaser // a closed pull request's preview is removed
@@ -188,7 +188,7 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&mail.resendKeyFile, "resend-key-file", os.Getenv("ZYPHRON_RESEND_KEY_FILE"), "send email through Resend with the API key in this file (or ZYPHRON_RESEND_KEY_FILE)")
 	cmd.Flags().StringVar(&mail.from, "mail-from", os.Getenv("ZYPHRON_MAIL_FROM"), "sender address (or ZYPHRON_MAIL_FROM)")
 	cmd.Flags().StringVar(&mail.to, "mail-to", os.Getenv("ZYPHRON_MAIL_TO"), "comma-separated recipients (or ZYPHRON_MAIL_TO)")
-	cmd.Flags().StringVar(&mail.events, "mail-events", os.Getenv("ZYPHRON_MAIL_EVENTS"), "comma-separated event kinds that email; x.* matches a prefix (default: promoted, rolled back, failed, incidents, domain.unrouted)")
+	cmd.Flags().StringVar(&mail.events, "mail-events", os.Getenv("ZYPHRON_MAIL_EVENTS"), "comma-separated event kinds that email; x.* matches a prefix (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised)")
 	cmd.Flags().StringVar(&registryURL, "registry", "http://127.0.0.1:5000", "the image registry builds push to; old images are deleted after each promotion (empty: no retention)")
 	cmd.Flags().StringVar(&publicURL, "public-url", "", "https URL GitHub reaches this server at (turns on the GitHub App and webhooks)")
 	cmd.Flags().StringVar(&keyFile, "master-key-file", defaultMasterKey, "key that encrypts stored credentials (written by server init)")

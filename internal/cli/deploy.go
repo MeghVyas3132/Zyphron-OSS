@@ -76,17 +76,18 @@ server's memory); the other settings apply with the next deploy.`,
 	}
 	c := ownerFlags(set)
 	var (
-		port, replicas, memory int
-		cpus                   float64
-		strategy, health, cmdl string
-		env                    []string
+		port, replicas, memory, maxMemory int
+		cpus                              float64
+		strategy, health, cmdl            string
+		env                               []string
 	)
 	f := set.Flags()
 	f.IntVar(&port, "port", 0, "container port to route to (0: a worker, no route)")
 	f.IntVar(&replicas, "replicas", 1, "replicas")
 	f.StringVar(&strategy, "strategy", "", "blue-green, canary, rolling or recreate (default: blue-green, rolling with replicas)")
-	f.IntVar(&memory, "memory", 0, "memory limit in MB (default: the server's)")
-	f.Float64Var(&cpus, "cpus", 0, "CPU limit")
+	f.IntVar(&memory, "memory", 0, "memory limit in MB (default: the stack's: Node and Python 512, Go 256, static 128; else the server's)")
+	f.IntVar(&maxMemory, "max-memory", 0, "how far the OOM rule may raise memory, in MB (default: twice the limit, at least 1024)")
+	f.Float64Var(&cpus, "cpus", 0, "CPU limit (default: the stack's)")
 	f.StringVar(&health, "health-path", "", "HTTP path that answers 2xx when healthy")
 	f.StringArrayVar(&env, "env", nil, "KEY=VALUE (repeatable)")
 	f.StringVar(&cmdl, "release-command", "", "command run once before each release takes traffic, e.g. migrations")
@@ -102,7 +103,7 @@ server's memory); the other settings apply with the next deploy.`,
 			value     any
 		}{
 			{"port", "port", port}, {"replicas", "replicas", replicas}, {"strategy", "strategy", strategy},
-			{"memory", "memory_mb", memory}, {"cpus", "cpus", cpus}, {"health-path", "health_path", health},
+			{"memory", "memory_mb", memory}, {"max-memory", "max_memory_mb", maxMemory}, {"cpus", "cpus", cpus}, {"health-path", "health_path", health},
 		} {
 			if cmd.Flags().Changed(f.flag) {
 				body[f.key] = f.value
