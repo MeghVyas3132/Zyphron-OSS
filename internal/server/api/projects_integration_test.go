@@ -506,7 +506,7 @@ func TestAgentRaisesMemory(t *testing.T) {
 	if !found {
 		t.Fatalf("no resource.raised event in %+v", evs)
 	}
-	raise(`{"service":"demo-web","memory_mb":2048}`, http.StatusConflict)  // above the 1024 MB ceiling
+	raise(`{"service":"demo-web","memory_mb":1088}`, http.StatusConflict)  // above the 1024 MB ceiling (4 x 256)
 	raise(`{"service":"demo-web","memory_mb":256}`, http.StatusBadRequest) // not a raise
 	raise(`{"service":"demo-nope","memory_mb":512}`, http.StatusNotFound)
 	if rec := do(t, e.h, "POST", "/v1/agent/resources", e.owner, `{"service":"demo-web","memory_mb":512}`); rec.Code != http.StatusUnauthorized {

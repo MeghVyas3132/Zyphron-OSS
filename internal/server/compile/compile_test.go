@@ -304,7 +304,7 @@ func TestDefaultLimitsByStack(t *testing.T) {
 		{svc("express", 0, 0), 512, 0.5},
 		{svc("django", 0, 0), 512, 0.5},
 		{svc("go", 0, 0), 256, 0.5},
-		{svc("static", 0, 0), 128, 0.25},
+		{svc("static", 0, 0), 256, 0.5},
 		{svc("", 0, 0), base.DefaultMemoryMB, 1}, // a Dockerfile: the server's default
 		{svc("nextjs", 1024, 2), 1024, 2},        // its own settings
 		{svc("go", 0, 1.5), 256, 1.5},            // one of them
@@ -312,5 +312,21 @@ func TestDefaultLimitsByStack(t *testing.T) {
 		if mem, cpus := limits(c.s); mem != c.mem || cpus != c.cpus {
 			t.Fatalf("stack %q (%d MB, %v CPUs): got %d MB, %v CPUs; want %d, %v", c.s.Stack, c.s.MemoryMB, c.s.CPUs, mem, cpus, c.mem, c.cpus)
 		}
+	}
+}
+
+// The OOM rule's ceiling: the service's own, else 4x its limit, never past
+// the memory the server may hand out.
+func TestMaxMemoryDefault(t *testing.T) {
+	s := web("r1", "") // 512 MB
+	if got := MaxMemory(s, base, 0); got != 2048 {
+		t.Fatalf("4x: %d", got)
+	}
+	if got := MaxMemory(s, base, 1500); got != 1500 {
+		t.Fatalf("capped at allocatable: %d", got)
+	}
+	s.MaxMemoryMB = 768
+	if got := MaxMemory(s, base, 1500); got != 768 {
+		t.Fatalf("its own: %d", got)
 	}
 }

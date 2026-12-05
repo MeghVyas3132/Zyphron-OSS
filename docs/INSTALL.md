@@ -132,17 +132,17 @@ address from `CF-Connecting-IP`, only on requests coming from Cloudflare.
 
 Every app container has a memory and a CPU limit. A service that sets none gets
 its stack's, from what its build detected: Node and Python apps 512 MB and half
-a CPU, Go 256 MB and half a CPU, static sites 128 MB and a quarter; anything
+a CPU, Go and static sites 256 MB and half a CPU; anything
 else the server's default memory and one CPU. `zyphron services set` overrides
 them (`--memory`, `--cpus`).
 
 A service OOM-killed three times within 30 minutes gets half again as much
-memory (once an hour at most, up to `--max-memory`, by default twice its limit
-and at least 1 GB), if the host and the server's memory budget have room;
+memory (once an hour at most, up to `--max-memory`, by default four times its limit
+and never past the server's memory budget), if the host and the server's memory budget have room;
 otherwise an incident is opened. Both are emailed.
 
 The agent also watches the host every 30 seconds. Under 10 % of memory
-available, under 10 % free on `/` or `/var/lib/docker` (`--watch-disk`), or
+available, under 10 % free on `/var/lib/docker` or `/var/lib/zyphron` (`--watch-disk`), or
 tasks waiting for a CPU more than half the time, for 15 minutes, is emailed,
 and so is its end.
 

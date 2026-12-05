@@ -167,7 +167,7 @@ type limits struct {
 // build detected (internal/build). Others get the server's default memory and
 // one CPU.
 var stackLimits = func() map[string]limits {
-	m := map[string]limits{"go": {256, 0.5}, "static": {128, 0.25}}
+	m := map[string]limits{"go": {256, 0.5}, "static": {256, 0.5}}
 	for _, js := range []string{"node", "bun", "express", "fastify", "nestjs", "nextjs", "nuxt", "sveltekit"} {
 		m[js] = limits{512, 0.5}
 	}
@@ -200,13 +200,17 @@ func cpus(s Service) float64 {
 // Memory is the memory limit a service's containers get.
 func Memory(s Service, base Base) int { return memory(s, base) }
 
-// MaxMemory is how far the OOM rule may raise s: its own max, or twice its
-// limit and at least 1 GiB.
-func MaxMemory(s Service, base Base) int {
+// MaxMemory is how far the OOM rule may raise s: its own max, or 4x its
+// limit, capped at allocatableMB (0: no cap).
+func MaxMemory(s Service, base Base, allocatableMB int) int {
 	if s.MaxMemoryMB > 0 {
 		return s.MaxMemoryMB
 	}
-	return max(1024, 2*memory(s, base))
+	m := 4 * memory(s, base)
+	if allocatableMB > 0 {
+		m = min(m, allocatableMB)
+	}
+	return m
 }
 
 // footprint is the memory a service holds now: each running version's replicas.

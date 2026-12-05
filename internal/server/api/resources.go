@@ -49,7 +49,7 @@ func (s *server) raiseMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := s.pub.base
-	was, ceiling := compile.Memory(*cur, base), compile.MaxMemory(*cur, base)
+	was, ceiling := compile.Memory(*cur, base), compile.MaxMemory(*cur, base, s.allocMB)
 	if b.MemoryMB <= was {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("%d MB is not a raise: %s has %d MB", b.MemoryMB, b.Service, was))
 		return
