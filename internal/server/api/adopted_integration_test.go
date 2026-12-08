@@ -3,6 +3,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"testing"
@@ -43,6 +44,15 @@ func TestAdoptAPI(t *testing.T) {
 	if e.plan().Revision != p2.Revision {
 		t.Fatal("a repeated report published a plan")
 	}
+
+	// The owner routes an existing hostname to it (migration step 3).
+	route := `{"containers":[],"routes":[{"hosts":["files.example.com"],"upstreams":[{"service":"%s","port":9000,"weight":1}]}]}`
+	e.call("PUT", "/v1/plan", fmt.Sprintf(route, "legacy-db-1"), http.StatusCreated)
+	if p := e.plan(); len(p.Routes) != 1 || p.Routes[0].Upstreams[0].Service != "legacy-db-1" || len(p.Adopted) != 1 {
+		t.Fatalf("routed plan %+v", p)
+	}
+	e.call("PUT", "/v1/plan", fmt.Sprintf(route, "nobody"), http.StatusBadRequest)
+	e.call("PUT", "/v1/plan", `{"containers":[],"routes":[]}`, http.StatusCreated)
 
 	list := e.call("GET", "/v1/projects/shop/adopted", "", http.StatusOK)
 	if items, _ := list["adopted"].([]any); len(items) != 1 {

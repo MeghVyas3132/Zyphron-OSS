@@ -296,9 +296,13 @@ func (s *server) putPlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "adopted containers are not written by hand: adopt them with /v1/projects/{p}/adopted")
 		return
 	}
-	if err := p.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	// With a model the merged plan is validated (routes may name adopted
+	// containers, which only the model holds); without one, this plan alone.
+	if s.model == nil {
+		if err := p.Validate(); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	var rev int64
 	var err error
