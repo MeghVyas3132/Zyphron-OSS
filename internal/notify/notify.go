@@ -86,7 +86,7 @@ func (n *Notifier) Notify(evs []release.Event) {
 	}
 	n.init()
 	for _, e := range evs {
-		if !n.Emails(e.Kind) {
+		if !n.Emails(e.Kind) || e.Notified {
 			continue
 		}
 		select {
@@ -111,6 +111,14 @@ func (n *Notifier) Run(ctx context.Context) {
 			n.deliver(ctx, e)
 		}
 	}
+}
+
+// Send emails e once, now (no queue, no retries): for the agent, which has no
+// feed to record a failure in and hands the event to the server instead.
+func (n *Notifier) Send(ctx context.Context, e release.Event) error {
+	m := Render(e, nil)
+	m.From, m.To = n.From, n.To
+	return n.Mailer.Send(ctx, m)
 }
 
 func (n *Notifier) deliver(ctx context.Context, e release.Event) {

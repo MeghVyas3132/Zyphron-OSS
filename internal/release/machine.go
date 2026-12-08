@@ -40,6 +40,9 @@ type Event struct {
 	Message string             `json:"message"`
 	Numbers map[string]float64 `json:"numbers,omitempty"`
 	At      time.Time          `json:"at"`
+	// Notified: the agent emailed it already (the self-deploy keeper's
+	// failure, sent directly); the server does not email it again.
+	Notified bool `json:"notified,omitempty"`
 }
 
 // StatsSource gives per-upstream request stats (metrics.Window satisfies it).

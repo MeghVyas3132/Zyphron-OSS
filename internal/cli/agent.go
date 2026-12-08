@@ -36,6 +36,7 @@ func newAgentCmd() *cobra.Command {
 	var askListen string
 	var acme proxy.ACME
 	var dnsSettingsPath, dnsSecretPath, masterKeyPath, runDir string
+	var mail mailSettings
 	var ballastFloor int
 	var internalListen string
 	var diskPaths []string
@@ -83,6 +84,16 @@ func newAgentCmd() *cobra.Command {
 					cfg.Probe = proxy.Prober{Addr: caddyProbe}
 				}
 			}
+			// The self-deploy keeper's failures are emailed from here: the server
+			// that would send them may be the broken one.
+			mail.events = ""
+			n, err := notifierFrom(mail)
+			if err != nil {
+				return err
+			}
+			if n != nil {
+				cfg.Mail = n.Send
+			}
 			if ballastFloor < 0 || ballastFloor > 90 {
 				return fmt.Errorf("--ballast-floor-percent %d: want 0 (off) to 90", ballastFloor)
 			}
@@ -119,6 +130,7 @@ func newAgentCmd() *cobra.Command {
 	f.StringVar(&askListen, "caddy-ask-listen", "", "where Caddy answers the on-demand certificate check (default 127.0.0.1:7801 with --caddy-https); with --caddy-https=false, for an edge in front that terminates TLS")
 	f.StringVar(&dnsSettingsPath, "dns-settings", defaultDNSSettings, "DNS-01 settings written by `zyphron dns set` (missing: one certificate per name)")
 	f.StringVar(&dnsSecretPath, "dns-secret", defaultDNSSecret, "the DNS provider's sealed secret, written by `zyphron dns set`")
+	addMailFlags(f, &mail)
 	f.StringVar(&masterKeyPath, "master-key-file", defaultMasterKey, "key that opens the DNS provider's secret")
 	f.StringVar(&runDir, "run-dir", "/run/zyphron", "tmpfs directory for files handed to containers (Caddy's DNS secret)")
 	defFloor, _ := strconv.Atoi(os.Getenv("ZYPHRON_BALLAST_FLOOR_PERCENT"))

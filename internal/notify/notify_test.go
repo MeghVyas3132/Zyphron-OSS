@@ -240,3 +240,20 @@ func TestCertificateEventsEmailByDefault(t *testing.T) {
 		t.Fatal("cert.* and incident resolutions should email")
 	}
 }
+
+// An event the agent already emailed (the self-deploy keeper's revert, sent
+// directly because the server may be the broken one) is not emailed again.
+func TestAlreadyNotifiedNotEmailedAgain(t *testing.T) {
+	m := &fakeMailer{}
+	n := &Notifier{Mailer: m, From: "ops@zyphron.test", To: []string{"owner@example.com"}}
+	run(t, n)
+	n.Notify([]release.Event{
+		{ID: "a", Service: "zyphron-server", Release: "r2", Kind: release.KindRolledBack, At: at, Notified: true},
+		{ID: "b", Service: "demo-web", Release: "r3", Kind: release.KindFailed, At: at},
+	})
+	waitFor(t, "one email", func() bool { return len(m.subjects()) == 1 })
+	time.Sleep(20 * time.Millisecond)
+	if got := m.subjects(); len(got) != 1 || !strings.Contains(got[0], "demo-web") {
+		t.Fatalf("emails = %q", got)
+	}
+}

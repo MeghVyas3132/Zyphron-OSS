@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
@@ -227,10 +228,7 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringSliceVar(&self.Networks, "self-networks", splitEnv("ZYPHRON_SELF_NETWORKS"), "self-deploy: networks the server container joins besides --network (default zyphron-db,zyphron-build) (or ZYPHRON_SELF_NETWORKS)")
 	cmd.Flags().StringVar(&self.DB, "self-db", os.Getenv("ZYPHRON_SELF_DB"), "self-deploy: the server container's Postgres URL without the password (default the zyphron-postgres container) (or ZYPHRON_SELF_DB)")
 	cmd.Flags().IntVar(&defaultMemMB, "default-memory-mb", 256, "memory limit for services that set none")
-	cmd.Flags().StringVar(&mail.smtpURL, "smtp-url", os.Getenv("ZYPHRON_SMTP_URL"), "send email through smtp://user:pass@host:port or smtps://... (or ZYPHRON_SMTP_URL)")
-	cmd.Flags().StringVar(&mail.resendKeyFile, "resend-key-file", os.Getenv("ZYPHRON_RESEND_KEY_FILE"), "send email through Resend with the API key in this file (or ZYPHRON_RESEND_KEY_FILE)")
-	cmd.Flags().StringVar(&mail.from, "mail-from", os.Getenv("ZYPHRON_MAIL_FROM"), "sender address (or ZYPHRON_MAIL_FROM)")
-	cmd.Flags().StringVar(&mail.to, "mail-to", os.Getenv("ZYPHRON_MAIL_TO"), "comma-separated recipients (or ZYPHRON_MAIL_TO)")
+	addMailFlags(cmd.Flags(), &mail)
 	cmd.Flags().StringVar(&mail.events, "mail-events", os.Getenv("ZYPHRON_MAIL_EVENTS"), "comma-separated event kinds that email; x.* matches a prefix (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised, host pressure, certificates)")
 	cmd.Flags().StringVar(&registryURL, "registry", "http://127.0.0.1:5000", "the image registry builds push to; old images are deleted after each promotion (empty: no retention)")
 	cmd.Flags().StringVar(&publicURL, "public-url", "", "https URL GitHub reaches this server at (turns on the GitHub App and webhooks)")
@@ -413,6 +411,17 @@ func allocatableFrom(meminfo string, reserveMB int) int {
 
 type mailSettings struct {
 	smtpURL, resendKeyFile, from, to, events string
+}
+
+// addMailFlags adds the email settings every command shares. The SMTP URL can
+// hold a password, so it comes from ZYPHRON_SMTP_URL only, never argv (ps
+// shows argv to every user). Put them in /etc/zyphron/zyphron.env, which the
+// server and the agent both read.
+func addMailFlags(f *pflag.FlagSet, m *mailSettings) {
+	m.smtpURL = os.Getenv("ZYPHRON_SMTP_URL")
+	f.StringVar(&m.resendKeyFile, "resend-key-file", os.Getenv("ZYPHRON_RESEND_KEY_FILE"), "send email through Resend with the API key in this file (or ZYPHRON_RESEND_KEY_FILE; for SMTP set ZYPHRON_SMTP_URL)")
+	f.StringVar(&m.from, "mail-from", os.Getenv("ZYPHRON_MAIL_FROM"), "sender address (or ZYPHRON_MAIL_FROM)")
+	f.StringVar(&m.to, "mail-to", os.Getenv("ZYPHRON_MAIL_TO"), "comma-separated recipients (or ZYPHRON_MAIL_TO)")
 }
 
 // notifierFrom builds the email notifier; no mailer configured means none.

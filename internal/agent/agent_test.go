@@ -3,15 +3,18 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
 
@@ -186,5 +189,36 @@ func TestAgentStartsWithCorruptStateFile(t *testing.T) {
 	runFor(t, c, 300*time.Millisecond)
 	if imageOf(t, rt, "web") == "" {
 		t.Fatal("agent did not recover from a corrupt state file by fetching from the server")
+	}
+}
+
+// The keeper's failure of Zyphron's own server is emailed by the agent itself
+// and marked, so the server (which may be the broken one) need not; an email
+// that fails is left to the server.
+func TestKeeperEventsEmailedByTheAgent(t *testing.T) {
+	var sent []string
+	send := func(_ context.Context, e release.Event) error {
+		sent = append(sent, e.ID)
+		if e.ID == "4" {
+			return errors.New("smtp down")
+		}
+		return nil
+	}
+	evs := []release.Event{
+		{ID: "1", Service: "zyphron-server", Kind: release.KindStep},
+		{ID: "2", Service: "zyphron-server", Kind: release.KindRolledBack, Message: "keeper: the agent's long-poll..."},
+		{ID: "3", Service: "demo-web", Kind: release.KindFailed},
+		{ID: "4", Service: "zyphron-server", Kind: release.KindFailed},
+	}
+	self := map[string]bool{"zyphron-server": true}
+	out := emailSelf(context.Background(), evs, self, send)
+	if strings.Join(sent, ",") != "2,4" || !out[1].Notified || out[0].Notified || out[2].Notified || out[3].Notified {
+		t.Fatalf("sent %v, out %+v", sent, out)
+	}
+	if evs[1].Notified {
+		t.Fatal("the caller's events were changed")
+	}
+	if out := emailSelf(context.Background(), evs, self, nil); out[1].Notified {
+		t.Fatal("marked as emailed with no mailer")
 	}
 }

@@ -184,8 +184,11 @@ kernel kills. Off by default.
 
 Every release decision is in the activity feed (`zyphron events --follow`).
 To also get an email when a release is promoted, rolled back or fails, or an
-incident opens, give the server a mailer and addresses (in the server's
-environment file or as flags):
+incident opens, give Zyphron a mailer and addresses in
+`/etc/zyphron/zyphron.env`, which the server and the agent both read (the
+agent emails a failed release of Zyphron's own server itself, since the
+server it would ask may be the broken one). The SMTP URL can hold a password,
+so it is read from the environment only, never from a flag:
 
 ```sh
 # either a mail server

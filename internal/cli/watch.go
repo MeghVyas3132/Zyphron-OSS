@@ -34,8 +34,6 @@ func newWatchCmd() *cobra.Command {
 			}
 			w := &watch.Watcher{Server: server, Token: strings.TrimSpace(string(b)), Cache: cache,
 				Log: slog.New(slog.NewJSONHandler(os.Stderr, nil))}
-			// The SMTP URL can hold a password: env only, never argv (ps shows argv).
-			mail.smtpURL = os.Getenv("ZYPHRON_SMTP_URL")
 			n, err := notifierFrom(mail)
 			if err != nil {
 				return err
@@ -55,8 +53,6 @@ func newWatchCmd() *cobra.Command {
 	f.StringVar(&server, "server", os.Getenv("ZYPHRON_SERVER"), "the server's public URL (or ZYPHRON_SERVER)")
 	f.StringVar(&tokenFile, "token-file", "/etc/zyphron/watch.token", "file holding a watch token")
 	f.StringVar(&cache, "cache", "/var/lib/zyphron-watch/targets.json", "where targets are kept, so probing goes on while the server is down")
-	f.StringVar(&mail.resendKeyFile, "resend-key-file", os.Getenv("ZYPHRON_RESEND_KEY_FILE"), "send email through Resend with the API key in this file (or ZYPHRON_RESEND_KEY_FILE)")
-	f.StringVar(&mail.from, "mail-from", os.Getenv("ZYPHRON_MAIL_FROM"), "sender address (or ZYPHRON_MAIL_FROM)")
-	f.StringVar(&mail.to, "mail-to", os.Getenv("ZYPHRON_MAIL_TO"), "comma-separated recipients (or ZYPHRON_MAIL_TO)")
+	addMailFlags(f, &mail)
 	return cmd
 }

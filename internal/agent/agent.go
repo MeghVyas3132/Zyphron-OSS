@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,13 +43,16 @@ type Config struct {
 	Logger    *slog.Logger
 
 	// Releases of plan services.
-	AccessLog   string              // Caddy access log file to tail for release analysis
-	Metrics     release.StatsSource // overrides the access-log window (tests)
-	Jobs        release.JobRunner   // runs release commands and server jobs (nil: no server jobs)
-	Probe       release.Prober      // HTTP readiness probes (through Caddy)
-	ReleaseDir  string              // release state (default: <state dir>/releases)
-	EventsDir   string              // undelivered events (default: <state dir>/events)
-	ReleaseTick time.Duration       // how often releases advance (default Interval/5, at least 1s)
+	AccessLog string              // Caddy access log file to tail for release analysis
+	Metrics   release.StatsSource // overrides the access-log window (tests)
+	Jobs      release.JobRunner   // runs release commands and server jobs (nil: no server jobs)
+	Probe     release.Prober      // HTTP readiness probes (through Caddy)
+	// Mail, when set, emails an event now; the agent uses it for the self-deploy
+	// keeper's failures, which the server (perhaps the broken one) may never send.
+	Mail        func(ctx context.Context, e release.Event) error
+	ReleaseDir  string        // release state (default: <state dir>/releases)
+	EventsDir   string        // undelivered events (default: <state dir>/events)
+	ReleaseTick time.Duration // how often releases advance (default Interval/5, at least 1s)
 	// Host checks, every HostTick (default 30 s): pressure events and the
 	// optional ballast. Both nil: none.
 	Pressure *resources.Pressure
@@ -190,10 +194,16 @@ func Run(ctx context.Context, cfg Config) error {
 		if !have {
 			return
 		}
-		inPlan := map[string]bool{}
+		inPlan, self := map[string]bool{}, map[string]bool{}
+		for _, s := range current.Services {
+			if s.SelfDeploy {
+				self[s.ID()] = true
+			}
+		}
 		for _, s := range current.Services {
 			inPlan[s.ID()] = true
 			w, evs, err := machine.Step(ctx, s)
+			evs = emailSelf(ctx, evs, self, cfg.Mail)
 			if err != nil {
 				log.Error("release", "service", s.ID(), "err", err)
 			}
@@ -363,6 +373,24 @@ func hostHeadroomMB() int {
 	}
 	defer func() { _ = f.Close() }()
 	return headroomMB(f)
+}
+
+// emailSelf emails the failures and reverts of Zyphron's own server (self)
+// through send, and marks those sent so the server does not send them again.
+func emailSelf(ctx context.Context, evs []release.Event, self map[string]bool, send func(context.Context, release.Event) error) []release.Event {
+	if send == nil {
+		return evs
+	}
+	out := slices.Clone(evs)
+	for i, e := range out {
+		if !self[e.Service] || (e.Kind != release.KindFailed && e.Kind != release.KindRolledBack) {
+			continue
+		}
+		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		out[i].Notified = send(sctx, e) == nil
+		cancel()
+	}
+	return out
 }
 
 // authProber probes with the agent's token (proxy.Prober).
