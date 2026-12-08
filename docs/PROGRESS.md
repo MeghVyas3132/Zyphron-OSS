@@ -289,8 +289,6 @@ Full list with costs in the Phase 1b ledger and commits.
   - the watcher probes every routed host, previews included
 - From the Phase 1b review:
   - a server restart leaves the cut-off run's test container running (up to its timeout)
-  - retention matches kept images on the `--registry` host; spelling it
-    differently from `--pull-registry` would keep nothing
   - test jobs have no disk limit (Docker needs an XFS quota backend for one)
   - a newer push is decided by webhook arrival order, not commit order
   - shutting down can wait on GitHub retries during a GitHub outage

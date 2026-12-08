@@ -362,7 +362,7 @@ func retention(registryURL string, m registry.Model, log *slog.Logger) func(cont
 		return nil
 	}
 	return func(ctx context.Context) {
-		if err := registry.RetainAll(ctx, registry.Client{Base: registryURL}, u.Host, m, 5); err != nil {
+		if err := registry.RetainAll(ctx, registry.Client{Base: registryURL}, m, 5); err != nil {
 			log.Error("image retention", "err", err)
 		}
 	}

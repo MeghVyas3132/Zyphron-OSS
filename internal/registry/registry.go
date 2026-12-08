@@ -100,21 +100,22 @@ func (c Client) DeleteDigest(ctx context.Context, repo, digest string) error {
 	return resp.Body.Close()
 }
 
-// KeepTags returns what to keep of repo (images under registryHost/repo):
-// releases in progress and the newest keep promoted releases, never fewer than
-// two so the previous stable stays available for rollback. A release names
-// its image by tag (host/repo:tag) or, from a pipeline, by digest
-// (host/repo@sha256:...); the map holds tags and digests.
-func KeepTags(recs []compile.ReleaseRecord, registryHost, repo string, keep int) map[string]bool {
-	byTag, byDigest := registryHost+"/"+repo+":", registryHost+"/"+repo+"@"
+// KeepTags returns what to keep of repo: releases in progress and the
+// newest keep promoted releases, never fewer than two so the previous stable
+// stays available for rollback. A release names its image by tag
+// (host/repo:tag) or, from a pipeline, by digest (host/repo@sha256:...); the
+// map holds tags and digests. The registry host is not compared: the same
+// registry has several names, and a mismatch would keep nothing.
+func KeepTags(recs []compile.ReleaseRecord, repo string, keep int) map[string]bool {
 	ours := slices.DeleteFunc(slices.Clone(recs), func(r compile.ReleaseRecord) bool {
-		return !strings.HasPrefix(r.Image, byTag) && !strings.HasPrefix(r.Image, byDigest)
+		_, ok := imageTag(r.Image, repo)
+		return !ok
 	})
 	slices.SortStableFunc(ours, func(a, b compile.ReleaseRecord) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	out := map[string]bool{}
 	promoted := 0
 	for _, r := range ours {
-		tag := strings.TrimPrefix(strings.TrimPrefix(r.Image, byTag), byDigest)
+		tag, _ := imageTag(r.Image, repo)
 		switch {
 		case r.Status == "releasing":
 			out[tag] = true
@@ -124,6 +125,19 @@ func KeepTags(recs []compile.ReleaseRecord, registryHost, repo string, keep int)
 		}
 	}
 	return out
+}
+
+// imageTag returns the tag or digest of image when it is in repo, on any host.
+func imageTag(image, repo string) (string, bool) {
+	if host, rest, ok := strings.Cut(image, "/"); ok && (strings.ContainsAny(host, ".:") || host == "localhost") {
+		image = rest
+	}
+	for _, sep := range []string{":", "@"} {
+		if t, ok := strings.CutPrefix(image, repo+sep); ok && t != "" {
+			return t, true
+		}
+	}
+	return "", false
 }
 
 // Retain deletes repo's tags not in keep (by tag or digest). A tag sharing its digest with a kept
@@ -177,9 +191,9 @@ type Model interface {
 }
 
 // RetainAll applies retention to every service's repository
-// (<registryHost>/<project>/<service>), keeping the service's keep_releases
+// (<project>/<service>), keeping the service's keep_releases
 // promoted releases, or keep when its policy does not say.
-func RetainAll(ctx context.Context, c Client, registryHost string, m Model, keep int) error {
+func RetainAll(ctx context.Context, c Client, m Model, keep int) error {
 	snap, err := m.Snapshot(ctx)
 	if err != nil {
 		return err
@@ -201,7 +215,7 @@ func RetainAll(ctx context.Context, c Client, registryHost string, m Model, keep
 				errs = append(errs, err)
 				continue // never delete without knowing what runs are about to release
 			}
-			keepTags := KeepTags(recs, registryHost, repo, n)
+			keepTags := KeepTags(recs, repo, n)
 			for _, id := range runs {
 				keepTags[id] = true
 			}

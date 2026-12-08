@@ -92,7 +92,7 @@ func TestRetainKeepsNewestFiveAndRunning(t *testing.T) {
 	srv := httptest.NewServer(f)
 	defer srv.Close()
 	c := Client{Base: srv.URL}
-	keep := KeepTags(recs, "127.0.0.1:5000", "demo/web", 5)
+	keep := KeepTags(recs, "demo/web", 5)
 	if err := Retain(context.Background(), c, "demo/web", keep); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestRetainNeverDeletesPreviousStable(t *testing.T) {
 	srv := httptest.NewServer(f)
 	defer srv.Close()
 	// Even when the owner keeps only one release, the previous stable stays for rollback.
-	if err := Retain(context.Background(), Client{Base: srv.URL}, "demo/web", KeepTags(recs, "127.0.0.1:5000", "demo/web", 1)); err != nil {
+	if err := Retain(context.Background(), Client{Base: srv.URL}, "demo/web", KeepTags(recs, "demo/web", 1)); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(f.deleted, []string{"demo/web:old"}) {
@@ -168,7 +168,7 @@ func TestRetainAllWalksEveryService(t *testing.T) {
 			rec("r1", "127.0.0.1:5000/demo/web:w1", "promoted", 2*time.Hour)},
 		"demo/api": {rec("ra", "127.0.0.1:5000/demo/api:a1", "promoted", time.Hour)},
 	}}
-	if err := RetainAll(context.Background(), Client{Base: srv.URL}, "127.0.0.1:5000", m, 2); err != nil {
+	if err := RetainAll(context.Background(), Client{Base: srv.URL}, m, 2); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(f.deleted, []string{"demo/web:w1"}) {
@@ -185,7 +185,7 @@ func TestRetainAllKeepsImagesOfUnfinishedRuns(t *testing.T) {
 	m := fakeModel{recs: map[string][]compile.ReleaseRecord{
 		"demo/web": {rec("r2", "127.0.0.1:5000/demo/web:w2", "promoted", time.Minute), rec("r1", "127.0.0.1:5000/demo/web:w1", "promoted", time.Hour)},
 	}, active: map[string][]string{"demo/web": {"run9"}}}
-	if err := RetainAll(context.Background(), Client{Base: srv.URL}, "127.0.0.1:5000", m, 2); err != nil {
+	if err := RetainAll(context.Background(), Client{Base: srv.URL}, m, 2); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.deleted) != 0 {
@@ -204,7 +204,7 @@ func TestRetainAllUsesTheServicePolicy(t *testing.T) {
 		"demo/web": {rec("r3", "127.0.0.1:5000/demo/web:w3", "promoted", time.Minute), rec("r2", "127.0.0.1:5000/demo/web:w2", "promoted", time.Hour),
 			rec("r1", "127.0.0.1:5000/demo/web:w1", "promoted", 2*time.Hour)},
 	}, policy: map[string]*plan.ReleasePolicy{"web": &pol}}
-	if err := RetainAll(context.Background(), Client{Base: srv.URL}, "127.0.0.1:5000", m, 2); err != nil {
+	if err := RetainAll(context.Background(), Client{Base: srv.URL}, m, 2); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.deleted) != 0 {
@@ -223,10 +223,25 @@ func TestRetainKeepsPipelineImagesByDigest(t *testing.T) {
 	}
 	srv := httptest.NewServer(f)
 	defer srv.Close()
-	if err := Retain(context.Background(), Client{Base: srv.URL}, "demo/web", KeepTags(recs, "127.0.0.1:5000", "demo/web", 5)); err != nil {
+	if err := Retain(context.Background(), Client{Base: srv.URL}, "demo/web", KeepTags(recs, "demo/web", 5)); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(f.deleted, []string{"demo/web:p3"}) {
 		t.Fatalf("deleted %v, want only the rolled back image", f.deleted)
+	}
+}
+
+// The registry has several names (--registry, --pull-registry, what an owner
+// typed): a release's image is matched by repository, whatever host it names,
+// so a different spelling never makes retention delete everything.
+func TestKeepTagsIgnoresTheRegistryHostSpelling(t *testing.T) {
+	recs := []compile.ReleaseRecord{
+		rec("r2", "localhost:5000/demo/web:w2", "promoted", time.Minute),
+		rec("r1", "zyphron-registry:5000/demo/web@sha256:1", "promoted", time.Hour),
+		rec("rx", "127.0.0.1:5000/demo/webx:w9", "promoted", time.Second), // another repository
+	}
+	keep := KeepTags(recs, "demo/web", 5)
+	if !keep["w2"] || !keep["sha256:1"] || keep["w9"] || len(keep) != 2 {
+		t.Fatalf("keep = %v", keep)
 	}
 }
