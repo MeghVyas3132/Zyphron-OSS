@@ -63,6 +63,12 @@ func (d *DB) FirstDelivery(ctx context.Context, id string) (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
+// ForgetDelivery drops a delivery id (its handling failed; a redelivery is new).
+func (d *DB) ForgetDelivery(ctx context.Context, id string) error {
+	_, err := d.pool.Exec(ctx, `delete from github_deliveries where id = $1`, id)
+	return err
+}
+
 // RepoFor returns the repository and deploy branch a service is linked to
 // ("" when it is not linked).
 func (d *DB) RepoFor(ctx context.Context, project, service string) (string, string, error) {

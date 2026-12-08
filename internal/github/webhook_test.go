@@ -1,6 +1,7 @@
 package github
 
 import (
+	"errors"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -30,6 +31,13 @@ func (h *hookStore) FirstDelivery(_ context.Context, id string) (bool, error) {
 	return true, nil
 }
 
+func (h *hookStore) ForgetDelivery(_ context.Context, id string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.seen, id)
+	return nil
+}
+
 func (h *hookStore) LinksForRepo(_ context.Context, repo string) ([]Link, error) {
 	var out []Link
 	for _, l := range h.links {
@@ -45,11 +53,15 @@ func (h *hookStore) WebhookSecret(context.Context) ([]byte, error) { return []by
 type starter struct {
 	mu   sync.Mutex
 	reqs []pipeline.Request
+	fail bool
 }
 
 func (s *starter) Start(_ context.Context, r pipeline.Request) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.fail {
+		return "", errors.New("database down")
+	}
 	s.reqs = append(s.reqs, r)
 	return "p1", nil
 }
@@ -111,6 +123,20 @@ func TestWebhookDeduplicatesDelivery(t *testing.T) {
 	}
 	if len(st.reqs) != 2 { // one delivery, two linked services
 		t.Fatalf("runs %+v", st.reqs)
+	}
+}
+
+// A delivery that failed to be handled is not remembered: GitHub's
+// redelivery (manual or automatic) is acted on.
+func TestFailedDeliveryCanBeRedelivered(t *testing.T) {
+	h, st, _ := newHook()
+	st.fail = true
+	if code := deliver(h, "push", "d9", pushMain, sign(pushMain)); code != http.StatusInternalServerError {
+		t.Fatalf("failing delivery: %d", code)
+	}
+	st.fail = false
+	if code := deliver(h, "push", "d9", pushMain, sign(pushMain)); code != http.StatusAccepted || len(st.reqs) != 2 {
+		t.Fatalf("redelivery: %d, runs %+v", code, st.reqs)
 	}
 }
 

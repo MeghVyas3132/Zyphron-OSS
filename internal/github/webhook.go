@@ -31,6 +31,9 @@ type Link struct {
 type WebhookStore interface {
 	// FirstDelivery records a delivery id and reports whether it is new.
 	FirstDelivery(ctx context.Context, id string) (bool, error)
+	// ForgetDelivery drops a delivery id whose handling failed, so a
+	// redelivery is acted on.
+	ForgetDelivery(ctx context.Context, id string) error
 	LinksForRepo(ctx context.Context, repo string) ([]Link, error)
 	WebhookSecret(ctx context.Context) ([]byte, error)
 }
@@ -107,6 +110,11 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		h.log().Error("webhook", "event", r.Header.Get("X-GitHub-Event"), "delivery", delivery, "err", err)
+		// A redelivery may start a run again for services this one did start:
+		// a duplicate run of the same commit, rather than a lost one.
+		if ferr := h.Store.ForgetDelivery(context.WithoutCancel(r.Context()), delivery); ferr != nil {
+			h.log().Error("webhook: forget failed delivery", "delivery", delivery, "err", ferr)
+		}
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}

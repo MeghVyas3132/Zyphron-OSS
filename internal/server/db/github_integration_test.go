@@ -70,6 +70,13 @@ func TestFirstDelivery(t *testing.T) {
 	if first, _ := d.FirstDelivery(ctx, "d-2"); !first {
 		t.Fatal("another delivery seen as a repeat")
 	}
+	// A forgotten delivery (its handling failed) is new again.
+	if err := d.ForgetDelivery(ctx, "d-1"); err != nil {
+		t.Fatal(err)
+	}
+	if first, _ := d.FirstDelivery(ctx, "d-1"); !first {
+		t.Fatal("a forgotten delivery seen as a repeat")
+	}
 }
 
 func TestGitHubDeployments(t *testing.T) {
