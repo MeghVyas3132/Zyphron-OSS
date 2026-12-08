@@ -152,7 +152,7 @@ func TestE2ESelfDeploy(t *testing.T) {
 	pwb := make([]byte, 16)
 	_, _ = rand.Read(pwb)
 	password := hex.EncodeToString(pwb)
-	_ = os.MkdirAll(filepath.Join(etc, "secrets"), 0o755) //nolint:gosec // the container reads it
+	_ = os.MkdirAll(filepath.Join(etc, "secrets"), 0o755)                                                             //nolint:gosec // the container reads it
 	if err := os.WriteFile(filepath.Join(etc, "secrets", "postgres-password"), []byte(password), 0o644); err != nil { //nolint:gosec // test secret
 		t.Fatal(err)
 	}
@@ -371,4 +371,3 @@ func TestE2ESelfDeploy(t *testing.T) {
 		t.Fatalf("email does not name the database error:\n%s", text)
 	}
 }
-
