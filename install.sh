@@ -4,6 +4,7 @@
 #   curl -fsSL https://zyphron.art/install.sh | sh
 #   sh install.sh --dry-run            # print every step, change nothing
 #   sh install.sh --version v0.1.0     # a specific release
+#   sh install.sh --profile lite       # deploys images only: no BuildKit, no registry (default: full)
 #   ZYPHRON_DOWNLOAD_BASE=<url>        # a mirror holding the release files
 #
 # Linux (amd64/arm64): installs the binary, the agent's systemd unit and
@@ -16,6 +17,7 @@ REPO="MeghVyas3132/Zyphron-OSS"
 VERSION=""
 DRY_RUN=0
 PREFIX="/usr/local/bin"
+PROFILE="full"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -32,11 +34,17 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1 ;;
     --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION=$2; shift ;;
     --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX=$2; shift ;;
-    -h | --help) sed -n '2,14p' "$0"; exit 0 ;;
+    --profile) [ $# -ge 2 ] || die "--profile needs a value"; PROFILE=$2; shift ;;
+    -h | --help) sed -n '2,15p' "$0"; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
   shift
 done
+
+case "$PROFILE" in
+  lite | full) ;;
+  *) die "--profile must be lite or full, not $PROFILE" ;;
+esac
 
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required"; }
 need uname
@@ -147,11 +155,18 @@ elif [ ! -f /etc/zyphron/secrets/postgres-password ]; then
   (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' |
     $sudo tee /etc/zyphron/secrets/postgres-password >/dev/null)
 fi
+# The profile goes in the settings file both units read (an existing one keeps its other lines).
+if [ "$DRY_RUN" -eq 1 ]; then
+  say "  would run: set ZYPHRON_PROFILE=$PROFILE in /etc/zyphron/zyphron.env"
+else
+  { $sudo grep -v '^ZYPHRON_PROFILE=' /etc/zyphron/zyphron.env 2>/dev/null || true; echo "ZYPHRON_PROFILE=$PROFILE"; } >"$tmp/zyphron.env"
+  $sudo install -m 0600 "$tmp/zyphron.env" /etc/zyphron/zyphron.env
+fi
 run $sudo install -m 0644 "$tmp/deploy/tmpfiles.d/zyphron.conf" /etc/tmpfiles.d/zyphron.conf
 run $sudo systemd-tmpfiles --create /etc/tmpfiles.d/zyphron.conf
 # Rootless BuildKit needs a user namespace; hosts that restrict them through
 # AppArmor (Ubuntu 23.10+) get a profile that allows it, and BuildKit runs under it.
-if [ "$DRY_RUN" -eq 1 ] || [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = "Y" ]; then
+if [ "$PROFILE" = full ] && { [ "$DRY_RUN" -eq 1 ] || [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = "Y" ]; }; then
   run $sudo install -m 0644 "$tmp/deploy/apparmor/zyphron-buildkit" /etc/apparmor.d/zyphron-buildkit
   run $sudo apparmor_parser -r /etc/apparmor.d/zyphron-buildkit
   run $sudo sed -i 's/apparmor=unconfined/apparmor=zyphron-buildkit/' /etc/zyphron/system.yaml
@@ -162,6 +177,8 @@ run $sudo systemctl daemon-reload
 
 say "done. Nothing is started yet. Next (check /etc/zyphron/system.yaml first: Caddy takes ports 80/443):"
 say "  1. sudo systemctl enable --now zyphron-agent     (starts Postgres and Caddy; no token needed yet)"
-say "  2. sudo zyphron server init --db-password-file /etc/zyphron/secrets/postgres-password --agent-token-file /etc/zyphron/agent.token"
+say "  2. sudo zyphron server init --db-password-file /etc/zyphron/secrets/postgres-password --agent-token-file /etc/zyphron/agent.token \\"
+say "       --base-domain <your-domain>                  (point <your-domain> and *.<your-domain> at this server)"
+say "     or --quick-start --public-ip <this-server's-ip> (no DNS yet: <project>.<ip>.sslip.io)"
 say "     (prints the owner token once; the agent picks its token up by itself)"
 say "  3. sudo systemctl enable --now zyphron-server"

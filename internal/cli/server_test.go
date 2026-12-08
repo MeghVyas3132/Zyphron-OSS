@@ -122,3 +122,75 @@ func TestBaseFromFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallSettings(t *testing.T) {
+	kv, err := installSettings("lite", "Zyphron.Art.", false, "")
+	if err != nil || kv["ZYPHRON_PROFILE"] != "lite" || kv["ZYPHRON_DOMAIN"] != "zyphron.art" {
+		t.Fatalf("base domain: %v %v", kv, err)
+	}
+	kv, err = installSettings("full", "", true, "203.0.113.7")
+	if err != nil || kv["ZYPHRON_PUBLIC_IP"] != "203.0.113.7" || kv["ZYPHRON_DOMAIN"] != "" {
+		t.Fatalf("quick start: %v %v", kv, err)
+	}
+	if _, ok := kv["ZYPHRON_DOMAIN"]; !ok {
+		t.Fatal("quick start must clear an older ZYPHRON_DOMAIN")
+	}
+	for _, c := range []struct {
+		profile, domain string
+		quick           bool
+		ip, want        string
+	}{
+		{"huge", "", false, "", "--profile"},
+		{"full", "a.example", true, "203.0.113.7", "either"},
+		{"full", "", true, "", "--public-ip"},
+		{"full", "", true, "not-an-ip", "--public-ip"},
+		{"full", "-bad-.example", false, "", "--base-domain"},
+	} {
+		if _, err := installSettings(c.profile, c.domain, c.quick, c.ip); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	// Only the profile: nothing about naming changes.
+	if kv, err := installSettings("full", "", false, ""); err != nil || len(kv) != 1 {
+		t.Fatalf("profile only: %v %v", kv, err)
+	}
+}
+
+func TestSetEnvFileKeepsOtherLines(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "zyphron.env")
+	_ = os.WriteFile(f, []byte("# settings\nZYPHRON_MAIL_TO=a@example.com\nZYPHRON_PROFILE=full\nZYPHRON_DOMAIN=old.example\n"), 0o600)
+	if err := setEnvFile(f, map[string]string{"ZYPHRON_PROFILE": "lite", "ZYPHRON_DOMAIN": "", "ZYPHRON_PUBLIC_IP": "203.0.113.7"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(f)
+	want := "# settings\nZYPHRON_MAIL_TO=a@example.com\nZYPHRON_PROFILE=lite\nZYPHRON_PUBLIC_IP=203.0.113.7\n"
+	if string(b) != want {
+		t.Fatalf("got\n%s\nwant\n%s", b, want)
+	}
+	if st, _ := os.Stat(f); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode())
+	}
+	g := filepath.Join(t.TempDir(), "new.env")
+	if err := setEnvFile(g, map[string]string{"ZYPHRON_PROFILE": "full"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(g); string(b) != "ZYPHRON_PROFILE=full\n" {
+		t.Fatalf("new file: %q", b)
+	}
+}
+
+// init records its settings before it needs the database.
+func TestInitWritesSettings(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "zyphron.env")
+	_, err := run(t, "server", "init", "--db", "postgres://zyphron@127.0.0.1:1/zyphron?sslmode=disable&connect_timeout=1",
+		"--profile", "lite", "--quick-start", "--public-ip", "203.0.113.7", "--env-file", f)
+	if err == nil {
+		t.Fatal("init without a database succeeded")
+	}
+	if b, _ := os.ReadFile(f); string(b) != "ZYPHRON_PROFILE=lite\nZYPHRON_PUBLIC_IP=203.0.113.7\n" {
+		t.Fatalf("env file %q", b)
+	}
+	if _, err := run(t, "server", "init", "--quick-start", "--env-file", f); err == nil || !strings.Contains(err.Error(), "--public-ip") {
+		t.Fatalf("quick start without ip: %v", err)
+	}
+}

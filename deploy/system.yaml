@@ -1,6 +1,7 @@
 # Zyphron bootstrap components: run by `zyphron agent` from /etc/zyphron/system.yaml,
 # before and independently of the server. A server plan cannot replace them.
-# Keys are the node plan's fields (see internal/plan/plan.go).
+# Keys are the node plan's fields (see internal/plan/plan.go), plus `profiles`:
+# a component with it runs only in those install profiles (lite, full).
 # zyphron: Caddy and every app and preview container (the server's --network).
 # zyphron-build: BuildKit and the registry, which has no authentication.
 # zyphron-db: Postgres (the server reaches it on 127.0.0.1:5433).
@@ -58,6 +59,7 @@ containers:
   # retention (5 releases per service) and freed by zot's garbage collector.
   - service: zyphron-registry
     name: zyphron-registry
+    profiles: [full] # lite installs deploy images only
     image: ghcr.io/project-zot/zot:v2.1.23
     networks: [zyphron-build]
     command: [serve, /etc/zot/zyphron.json]
@@ -74,6 +76,7 @@ containers:
   # zyphron-registry:5000 on the zyphron-build network. Its cache is a named volume.
   - service: zyphron-buildkit
     name: zyphron-buildkit
+    profiles: [full]
     image: moby/buildkit:v0.35.1-rootless
     networks: [zyphron-build]
     command: [--addr, unix:///run/zyphron/buildkit/buildkitd.sock, --oci-worker-no-process-sandbox]

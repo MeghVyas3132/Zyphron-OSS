@@ -181,3 +181,33 @@ func TestShippedSystemKeepsInfrastructureOffTheAppNetwork(t *testing.T) {
 		}
 	}
 }
+
+// lite deploys images only: no BuildKit and no registry.
+func TestSystemComponentsByProfile(t *testing.T) {
+	services := func(profile string) []string {
+		t.Helper()
+		p, err := LoadSystemProfile("../../deploy/system.yaml", profile)
+		if err != nil {
+			t.Fatalf("%s: %v", profile, err)
+		}
+		var out []string
+		for _, c := range p.Containers {
+			out = append(out, c.Service)
+		}
+		return out
+	}
+	if got := strings.Join(services(ProfileLite), ","); got != "zyphron-postgres,zyphron-caddy" {
+		t.Fatalf("lite: %s", got)
+	}
+	if got := strings.Join(services(ProfileFull), ","); got != "zyphron-postgres,zyphron-caddy,zyphron-registry,zyphron-buildkit" {
+		t.Fatalf("full: %s", got)
+	}
+	if _, err := LoadSystemProfile("../../deploy/system.yaml", "huge"); err == nil {
+		t.Fatal("unknown profile accepted")
+	}
+	f := filepath.Join(t.TempDir(), "system.yaml")
+	_ = os.WriteFile(f, []byte("containers:\n  - service: x\n    image: a\n    profiles: [tiny]\n"), 0o600)
+	if _, err := LoadSystemProfile(f, ProfileFull); err == nil || !strings.Contains(err.Error(), "tiny") {
+		t.Fatalf("unknown profile in the file: %v", err)
+	}
+}

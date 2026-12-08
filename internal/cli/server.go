@@ -21,6 +21,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
@@ -80,7 +81,7 @@ func newServerCmd() *cobra.Command {
 	var registryURL string
 	var mail mailSettings
 	var pipe pipelineSettings
-	var publicURL, keyFile, publicIP, dnsSettingsPath, dnsSecretPath string
+	var publicURL, keyFile, publicIP, dnsSettingsPath, dnsSecretPath, profile string
 	open := func(ctx context.Context) (*db.DB, error) {
 		u, err := dbURL(rawDB, dbPasswordFile)
 		if err != nil {
@@ -93,9 +94,19 @@ func newServerCmd() *cobra.Command {
 		Short: "Run the Zyphron server (API, state, scheduler)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if profile != agent.ProfileLite && profile != agent.ProfileFull {
+				return fmt.Errorf("--profile %q: want lite or full", profile)
+			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+			lite := profile == agent.ProfileLite
+			if lite {
+				// No BuildKit and no registry: deploys name images; no pipelines,
+				// no GitHub App, no image retention.
+				log.Info("lite profile: image deploys only")
+				publicURL, registryURL = "", ""
+			}
 			d, err := open(ctx)
 			if err != nil {
 				return err
@@ -146,7 +157,11 @@ func newServerCmd() *cobra.Command {
 				hook = &github.Webhook{Store: hookStore{DB: d, Settings: gh}, Runs: runner, Log: log}
 				ghCfg = &api.GitHubConfig{PublicURL: publicURL, App: gh, Links: d, Webhook: hook}
 			}
-			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runner, RunStore: d, GitHub: ghCfg, Log: log,
+			var runs api.Runner = runner
+			if lite {
+				runs = nil
+			}
+			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runs, RunStore: d, GitHub: ghCfg, Log: log,
 				Base: base, Domains: d, Cloudflare: cf,
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
@@ -180,6 +195,7 @@ func newServerCmd() *cobra.Command {
 	cmd.PersistentFlags().StringVar(&rawDB, "db", defDB, "Postgres URL without the password (or ZYPHRON_DB)")
 	cmd.PersistentFlags().StringVar(&dbPasswordFile, "db-password-file", "", "file holding the Postgres password (e.g. /etc/zyphron/secrets/postgres-password)")
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:7800", "listen address")
+	cmd.Flags().StringVar(&profile, "profile", envOr("ZYPHRON_PROFILE", agent.ProfileFull), "install profile: lite (deploys images only) or full (builds too) (or ZYPHRON_PROFILE)")
 	cmd.Flags().StringVar(&domain, "domain", envOr("ZYPHRON_DOMAIN", "localhost"), "base domain: projects answer at <project>.<domain> (or ZYPHRON_DOMAIN)")
 	cmd.Flags().StringVar(&publicIP, "public-ip", os.Getenv("ZYPHRON_PUBLIC_IP"), "the server's public IP: custom domains point here; alone (no --domain), projects answer at <project>.<ip>.sslip.io (or ZYPHRON_PUBLIC_IP)")
 	cmd.Flags().StringVar(&dnsSettingsPath, "dns-settings", defaultDNSSettings, "DNS settings from `zyphron dns set`: with Cloudflare, its token runs the per-project proxy switch")
@@ -201,12 +217,32 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&pipe.pullRegistry, "pull-registry", "127.0.0.1:5000", "the registry as the agent's Docker reaches it")
 	cmd.Flags().IntVar(&allocMB, "allocatable-mb", -1, "memory limits the server may hand out in all; -1: host memory minus 2 GiB, 0: no admission check")
 
-	var agentTokenFile, masterKeyFile string
+	var agentTokenFile, masterKeyFile, initProfile, baseDomain, initIP, envFile string
+	var quickStart bool
 	initCmd := &cobra.Command{
 		Use:   "init",
 		Short: "Create the database schema, print a new owner token and write or print an agent token",
-		Args:  cobra.NoArgs,
+		Long: `Create the database schema, print a new owner token and write or print an agent token.
+
+With --profile, --base-domain, --quick-start or --public-ip it also records the
+install's settings in --env-file, which the agent and server units read:
+  --base-domain zyphron.example   projects answer at <project>.zyphron.example
+  --quick-start --public-ip <ip>  no DNS yet: projects answer at <project>.<ip>.sslip.io`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			fl := cmd.Flags()
+			if fl.Changed("profile") || fl.Changed("base-domain") || fl.Changed("quick-start") || fl.Changed("public-ip") {
+				kv, err := installSettings(initProfile, baseDomain, quickStart, initIP)
+				if err != nil {
+					return err
+				}
+				if err := setEnvFile(envFile, kv); err != nil {
+					return fmt.Errorf("write %s: %w", envFile, err)
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Settings written to %s (restart zyphron-agent and zyphron-server to apply them)\n", envFile); err != nil {
+					return err
+				}
+			}
 			d, err := open(cmd.Context())
 			if err != nil {
 				return err
@@ -243,6 +279,11 @@ func newServerCmd() *cobra.Command {
 		},
 	}
 	initCmd.Flags().StringVar(&agentTokenFile, "agent-token-file", "", "write the agent token to this file (mode 0600) instead of printing it")
+	initCmd.Flags().StringVar(&initProfile, "profile", envOr("ZYPHRON_PROFILE", agent.ProfileFull), "install profile: lite (deploys images only) or full (builds too)")
+	initCmd.Flags().StringVar(&baseDomain, "base-domain", "", "projects answer at <project>.<base-domain> (point <base> and *.<base> at this server)")
+	initCmd.Flags().BoolVar(&quickStart, "quick-start", false, "no DNS yet: projects answer at <project>.<ip>.sslip.io (needs --public-ip)")
+	initCmd.Flags().StringVar(&initIP, "public-ip", "", "this server's public IP address")
+	initCmd.Flags().StringVar(&envFile, "env-file", defaultEnvFile, "where the install's settings are written")
 	initCmd.Flags().StringVar(&masterKeyFile, "master-key-file", defaultMasterKey,
 		"key that seals stored credentials; created if missing, never replaced (back it up with the database)")
 	cmd.AddCommand(initCmd, newTokenCmd(open))

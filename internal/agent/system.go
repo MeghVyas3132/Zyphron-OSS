@@ -16,10 +16,24 @@ import (
 // DefaultSystemPath is the agent's bootstrap component file.
 const DefaultSystemPath = "/etc/zyphron/system.yaml"
 
-// LoadSystem reads the bootstrap components (Postgres, Caddy, ...) the agent runs
-// even before the server exists. A missing file means none. Keys are the plan's
-// JSON names; unknown keys are errors.
-func LoadSystem(path string) (plan.Plan, error) {
+// Install profiles: lite deploys images only (no BuildKit, no registry);
+// full has everything.
+const (
+	ProfileLite = "lite"
+	ProfileFull = "full"
+)
+
+// LoadSystem reads the full profile's bootstrap components.
+func LoadSystem(path string) (plan.Plan, error) { return LoadSystemProfile(path, ProfileFull) }
+
+// LoadSystemProfile reads the bootstrap components (Postgres, Caddy, ...) the
+// agent runs even before the server exists. A missing file means none. Keys
+// are the plan's JSON names; unknown keys are errors. A component with
+// `profiles: [...]` runs only in those profiles; without it, in every profile.
+func LoadSystemProfile(path, profile string) (plan.Plan, error) {
+	if profile != ProfileLite && profile != ProfileFull {
+		return plan.Plan{}, fmt.Errorf("profile %q: want %s or %s", profile, ProfileLite, ProfileFull)
+	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return plan.Plan{}, nil
@@ -29,6 +43,9 @@ func LoadSystem(path string) (plan.Plan, error) {
 	}
 	var generic any
 	if err := yaml.Unmarshal(b, &generic); err != nil {
+		return plan.Plan{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if generic, err = byProfile(generic, profile); err != nil {
 		return plan.Plan{}, fmt.Errorf("%s: %w", path, err)
 	}
 	js, err := json.Marshal(generic)
@@ -48,6 +65,49 @@ func LoadSystem(path string) (plan.Plan, error) {
 		return plan.Plan{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return p, nil
+}
+
+// byProfile drops the containers whose `profiles` leave profile out, and the
+// `profiles` keys themselves (they are not plan fields).
+func byProfile(doc any, profile string) (any, error) {
+	m, ok := doc.(map[string]any)
+	if !ok {
+		return doc, nil
+	}
+	list, ok := m["containers"].([]any)
+	if !ok {
+		return doc, nil
+	}
+	kept := []any{}
+	for _, item := range list {
+		c, ok := item.(map[string]any)
+		if !ok {
+			kept = append(kept, item)
+			continue
+		}
+		raw, has := c["profiles"]
+		delete(c, "profiles")
+		if !has {
+			kept = append(kept, c)
+			continue
+		}
+		names, ok := raw.([]any)
+		if !ok {
+			return nil, fmt.Errorf("%v: profiles must be a list", c["service"])
+		}
+		in := false
+		for _, n := range names {
+			if n != ProfileLite && n != ProfileFull {
+				return nil, fmt.Errorf("%v: unknown profile %v", c["service"], n)
+			}
+			in = in || n == profile
+		}
+		if in {
+			kept = append(kept, c)
+		}
+	}
+	m["containers"] = kept
+	return m, nil
 }
 
 // MergeSystem returns the plan the agent enforces: the system components plus

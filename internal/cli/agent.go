@@ -28,6 +28,7 @@ const (
 )
 
 func newAgentCmd() *cobra.Command {
+	var profile string
 	var server, tokenFile, state, systemPath, caddyAdmin, caddyListen, caddyProbe, caddyProbeListen, accessLog, jobSources string
 	var interval time.Duration
 	var httpPort, httpsPort int
@@ -45,7 +46,7 @@ func newAgentCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-			system, err := agent.LoadSystem(systemPath)
+			system, err := agent.LoadSystemProfile(systemPath, profile)
 			if err != nil {
 				return err
 			}
@@ -102,6 +103,7 @@ func newAgentCmd() *cobra.Command {
 	f.StringVar(&tokenFile, "token-file", "/etc/zyphron/agent.token", "file holding the agent token")
 	f.StringVar(&state, "state", "/var/lib/zyphron/agent/plan.json", "where the last plan is kept")
 	f.StringVar(&systemPath, "system", agent.DefaultSystemPath, "bootstrap components file (missing = none)")
+	f.StringVar(&profile, "profile", envOr("ZYPHRON_PROFILE", agent.ProfileFull), "install profile: lite runs no BuildKit and no registry, full runs everything (or ZYPHRON_PROFILE)")
 	f.DurationVar(&interval, "interval", 15*time.Second, "reconcile interval")
 	f.StringVar(&caddyAdmin, "caddy-admin", defaultCaddyAdmin, `Caddy admin endpoint as the agent reaches it ("" = don't manage Caddy)`)
 	f.StringVar(&caddyListen, "caddy-admin-listen", defaultCaddyAdminListen, "Caddy admin listen address as Caddy sees it")
