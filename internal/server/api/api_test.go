@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -334,5 +335,32 @@ func TestWhoamiForTheAgent(t *testing.T) {
 	}
 	if rec := do(t, New(f, nil), "GET", "/v1/whoami", "stranger", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unknown token: %d", rec.Code)
+	}
+}
+
+// publishFails fails the plan publish (through LatestRevision) while fail is set.
+type publishFails struct {
+	*fakeStore
+	fail atomic.Bool
+}
+
+func (p *publishFails) LatestRevision(ctx context.Context) (int64, error) {
+	if p.fail.Load() {
+		return 0, errors.New("database restarting")
+	}
+	return p.fakeStore.LatestRevision(ctx)
+}
+
+type nilModel struct{ Model }
+
+// A finished release whose plan cannot be republished answers 500, so the
+// agent redelivers and the publish is tried again (the events are not new).
+func TestFailedPublishAfterEventsIsRetried(t *testing.T) {
+	st := &publishFails{fakeStore: newFake()}
+	st.fail.Store(true)
+	h := NewWith(Config{Store: st, Model: nilModel{}})
+	body := `[{"id":"demo-web-r2-9","service":"demo-web","release":"r2","kind":"release.promoted","message":"m","at":"2026-12-04T10:00:00Z"}]`
+	if rec := do(t, h, "POST", "/v1/agent/events", "agent-t", body); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("failed publish answered %d", rec.Code)
 	}
 }

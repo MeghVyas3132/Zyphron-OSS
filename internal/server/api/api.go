@@ -246,6 +246,13 @@ func (s *server) postEvents(w http.ResponseWriter, r *http.Request) {
 		s.pub.mu.Unlock()
 		if err != nil {
 			s.log.Error("publish after release finished", "err", err)
+			// The events are stored; a 500 makes the agent redeliver them, and the
+			// redelivery (not new, but still finishing a release) publishes again.
+			// An invalid plan would fail every time and hold up the agent's queue.
+			if !errors.Is(err, compile.ErrInvalid) {
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
