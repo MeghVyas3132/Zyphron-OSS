@@ -138,7 +138,7 @@ func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, std
 	defer func() {
 		close(done)
 		<-killed
-		_ = d.Remove(context.Background(), created.ID)
+		d.removeJob(created.ID)
 	}()
 
 	att, err := d.cli.ContainerAttach(ctx, created.ID, client.ContainerAttachOptions{
@@ -171,6 +171,18 @@ func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, std
 		return -1, fmt.Errorf("wait job: %w", err)
 	case <-ctx.Done():
 		return -1, ctx.Err()
+	}
+}
+
+// removeJob removes a job's container for good. Docker can refuse a forced
+// remove while it is still killing the container (a cancel racing its start);
+// a refused remove left a stopped container behind, so it is retried.
+func (d *Docker) removeJob(id string) {
+	for try := 0; try < 20; try++ {
+		if err := d.Remove(context.Background(), id); err == nil {
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 

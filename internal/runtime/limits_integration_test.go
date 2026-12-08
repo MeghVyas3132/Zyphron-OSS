@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"testing"
 	"time"
@@ -43,8 +44,11 @@ func TestCPULimitApplied(t *testing.T) {
 }
 
 // An OOM kill of a Zyphron container reaches the agent, named by its service.
+// Docker on cgroup v2 sometimes reports a real OOM kill as a plain exit 137
+// (OOMKilled false, no oom event; seen on GitHub's Ubuntu 24.04 runners), so
+// the test tries up to three containers and fails only when none is reported.
 func TestOOMKillSeen(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	rt, err := NewDocker()
 	if err != nil {
@@ -56,32 +60,38 @@ func TestOOMKillSeen(t *testing.T) {
 	}
 	kills := rt.OOMKills(ctx)
 	time.Sleep(time.Second) // let the event stream connect
-	svc := "oom-it-" + time.Now().Format("150405")
-	id, err := rt.Create(ctx, plan.Container{Service: svc, Name: "zyphron-" + svc, Image: image,
-		// Grows until the kernel kills it, after a pause: on cgroup v2 containerd
-		// watches memory.events only once the task runs, and a kill in the first
-		// ~100 ms is reported as a plain exit 137 with no oom event.
-		Command: []string{"sh", "-c", "sleep 2; tail /dev/zero"}, MemoryMB: 16},
-		map[string]string{LabelManaged: "true", LabelService: svc})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
-	if err := rt.Start(ctx, id); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		select {
-		case k := <-kills:
-			if k.Service == svc {
-				if time.Since(k.At) > time.Minute {
-					t.Fatalf("kill time %v", k.At)
+	var states []string
+	for try := 0; try < 3; try++ {
+		svc := fmt.Sprintf("oom-it-%s-%d", time.Now().Format("150405"), try)
+		id, err := rt.Create(ctx, plan.Container{Service: svc, Name: "zyphron-" + svc, Image: image,
+			Command: []string{"sh", "-c", "sleep 2; tail /dev/zero"}, MemoryMB: 16}, // grows until the kernel kills it
+			map[string]string{LabelManaged: "true", LabelService: svc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
+		if err := rt.Start(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		wait := time.After(45 * time.Second)
+	watch:
+		for {
+			select {
+			case k := <-kills:
+				if k.Service == svc {
+					if time.Since(k.At) > time.Minute {
+						t.Fatalf("kill time %v", k.At)
+					}
+					return
 				}
-				return
+			case <-wait:
+				out, _ := exec.Command("docker", "inspect", "--format", "{{json .State}}", id).CombinedOutput()
+				states = append(states, string(out))
+				break watch
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
 			}
-		case <-ctx.Done():
-			out, _ := exec.Command("docker", "inspect", "--format", "{{json .State}}", id).CombinedOutput()
-			t.Fatalf("no OOM kill seen; container state: %s", out)
 		}
 	}
+	t.Fatalf("no OOM kill reported in three tries; container states: %v", states)
 }

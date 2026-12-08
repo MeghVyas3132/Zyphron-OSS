@@ -296,8 +296,9 @@ Full list with costs in the Phase 1b ledger and commits.
   - email: one stuck message delays the others (up to ~36 min of retries);
     permanent 4xx errors are retried; Resend calls carry no idempotency key
   - secrets in argv: the client `--token` (ZYPHRON_TOKEN works; add `--token-file`); `--smtp-url` is gone (env only)
-  - an OOM kill within ~100 ms of a container's start is not reported by Docker on cgroup v2 (containerd
-    watches `memory.events` only once the task runs): it counts as a crash, not toward the OOM rule
+  - Docker on cgroup v2 sometimes reports a real OOM kill as a plain exit 137 (OOMKilled false, no `oom`
+    event; seen intermittently on GitHub's Ubuntu 24.04 runners): such a kill counts as a crash, not
+    toward the OOM rule. A fallback (exit 137 the agent did not cause) is not built yet
   - `KeepReleases` in the policy is validated but unused (retention keeps 5)
   - `events --follow` can skip an event written by a concurrent transaction
   - lowering replicas leaves the extra replicas running (unrouted) until the next release
