@@ -1,8 +1,9 @@
 # Zyphron — Architecture
 
-Status: design (Go rewrite, not shipped yet). This is the overview; the full
-reasoning is in [design/2026-12-04-zyphron-design.md](design/2026-12-04-zyphron-design.md).
-The earlier TypeScript architecture is in [legacy/TRD.md](legacy/TRD.md).
+Status (2026-12-08): phases 0–2 are built (no tagged release yet); the dashboard
+and the components of phases 3–5 (marked *planned* below) are not. This is the
+overview; the full reasoning is in [design/2026-12-04-zyphron-design.md](design/2026-12-04-zyphron-design.md).
+The older TypeScript architecture is on the deprecated `legacy-typescript` branch.
 
 ## 1. Shape
 
@@ -37,17 +38,17 @@ The earlier TypeScript architecture is in [legacy/TRD.md](legacy/TRD.md).
 | Node agent / keeper | Go (`zyphron agent`, systemd) | reconcile, releases, health, metrics, ballast, self-upgrade |
 | State | Postgres | projects, releases, domains, jobs, audit log; job queue on Postgres (no Redis or Kafka) |
 | Edge | Caddy 2, custom build with the common `caddy-dns` provider modules | TLS (wildcard + on-demand), weighted routing, health checks, access logs per upstream |
-| Builds | rootless BuildKit; Zyphron framework detector; Railpack fallback | arm64 images |
+| Builds | rootless BuildKit; Zyphron framework detector (Railpack fallback planned) | arm64 images |
 | Registry | zot | images, with retention that pins rollback images |
-| Dashboard | server-rendered HTML (templ / html/template) + htmx + Server-Sent Events | no Node at runtime |
-| Telemetry pipeline | OpenTelemetry Collector (contrib) | OTLP from apps, container logs |
-| Metrics | Prometheus + Grafana | per-app and per-release metrics |
-| Logs | VictoriaLogs | log search |
-| Traces | Jaeger v2 | distributed tracing |
-| Object storage | Garage | S3-compatible buckets |
-| Queues / cache | NATS JetStream / Valkey | managed services |
-| Databases | Postgres, MySQL/MariaDB, MongoDB, Valkey | managed services |
-| Load tests | k6 | stress testing from the dashboard |
+| Dashboard *(planned)* | server-rendered HTML (templ / html/template) + htmx + Server-Sent Events | no Node at runtime |
+| Telemetry pipeline *(planned)* | OpenTelemetry Collector (contrib) | OTLP from apps, container logs |
+| Metrics *(planned)* | Prometheus + Grafana | per-app and per-release metrics |
+| Logs *(planned)* | VictoriaLogs | log search |
+| Traces *(planned)* | Jaeger v2 | distributed tracing |
+| Object storage *(planned)* | Garage | S3-compatible buckets |
+| Queues / cache *(planned)* | NATS JetStream / Valkey | managed services |
+| Databases *(planned)* | Postgres, MySQL/MariaDB, MongoDB, Valkey | managed services |
+| Load tests *(planned)* | k6 | stress testing from the dashboard |
 | Backups | restic → any S3-compatible store, SFTP or local disk | encrypted, off-server, restore-tested |
 | Outside-in checks | `zyphron watch` on another machine (Gatus was the first idea) | probes public URLs, heartbeats to the server, emails directly when the server is unreachable |
 | DNS / CDN | any `caddy-dns` provider; Cloudflare's API for the proxy switch | wildcard certificates by DNS-01; per-project orange cloud, with client IPs trusted only from Cloudflare's ranges |

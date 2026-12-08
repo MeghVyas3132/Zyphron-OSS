@@ -1,8 +1,8 @@
 # Zyphron — Product Requirements
 
-Status: **locked** (2026-12-04). Implementation: Go rewrite, not shipped yet.
+Status: **locked** (2026-12-04). Implementation: Go; version 1 (phases 0–2) built, not yet released.
 Full design: [design/2026-12-04-zyphron-design.md](design/2026-12-04-zyphron-design.md).
-The requirements for the earlier TypeScript version are in [legacy/PRD.md](legacy/PRD.md).
+The requirements for the older TypeScript version are on the deprecated `legacy-typescript` branch.
 
 ## 1. Product
 

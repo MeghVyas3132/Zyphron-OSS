@@ -36,7 +36,8 @@
 - `internal/compose` — proposals for moving a running Compose project in, and archiving its directory
 - `internal/cron` — five-field cron schedules (the agent runs services' cron jobs)
 - `deploy/` — systemd units, system components, edge handover scripts
-- Legacy TypeScript: `backend/`, `cli/`, `landing/`, `helm/` (reference only)
+- `test/e2e`, `test/k6` — end-to-end tests and the k6 cutover check
+- The older TypeScript version: the deprecated `legacy-typescript` branch
 
 ## Tests
 | Command | What runs | Needs |

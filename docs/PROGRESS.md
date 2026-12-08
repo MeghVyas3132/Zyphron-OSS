@@ -5,8 +5,8 @@ Updated at the end of every work session.
 
 ## Now
 - Phase 1c plan: [plans/2026-12-04-phase-1c-domains-selfdeploy.md](plans/2026-12-04-phase-1c-domains-selfdeploy.md)
-- Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64 (2026-12-08,
-  after the Phase 1c review fixes)
+- 2026-12-08: `go-rewrite` merged into `main` (fast-forward) at the owner's request. The older TypeScript
+  version was moved off `main` to the deprecated `legacy-typescript` branch. CI green on amd64 + arm64.
 - Phase 1c is done, final review included (standards + spec over `6992bea..HEAD`; fixes listed under Done).
   Tasks 2-12 are done (Task 1 was dropped by the ruling in the plan).
 - Next: Phase 1d (dashboard) starts only with the owner's design session (a gate).

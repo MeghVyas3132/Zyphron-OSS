@@ -1,6 +1,7 @@
 # Zyphron — Roadmap
 
-Version 1 = phases 0–2. Status as of 2026-12-08: **Phase 0, 1a, 1b and 1c done; Phase 1d (dashboard, with the owner) next**.
+Version 1 = phases 0–2. Status as of 2026-12-08: **Phase 0, 1a, 1b and 1c done; Phase 2's tools built
+(the migration on the reference server is next); Phase 1d (dashboard, with the owner) not started**.
 
 ## Phase 0 — Foundation ✅ (2026-12-04)
 - Licence and project hygiene (CONTRIBUTING, CODE_OF_CONDUCT, SECURITY).
@@ -48,6 +49,11 @@ rolled back automatically with an email showing why; Zyphron deploys itself at
 `zyphron.zyphron.art`.
 
 ## Phase 2 — Migration
+Tools ✅ 2026-12-08 ([plan](plans/2026-12-08-phase-2-migration.md), [runbook](MIGRATION.md)): adopted
+containers, their backups, services with volumes/networks/cron, `zyphron import compose` and
+`import archive`, the k6 cutover check. Left: the edge topology decision, the replica-VM rehearsal,
+and the migration on the server.
+
 - Adopted containers: take over running stateful containers permanently, never restarting them.
 - Edge topology: decide how Zyphron's Caddy is networked (host network, or DNAT
   to the container) so clients keep their real addresses, cover UDP/443 and

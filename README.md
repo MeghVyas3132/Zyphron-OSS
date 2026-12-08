@@ -10,19 +10,23 @@ guesswork: canary releases that promote or roll themselves back based on real
 error rates and latency, zero-downtime deploys, incidents with timelines, and
 off-server backups that are actually restore-tested.
 
-> **Status: being rewritten in Go.** The product is locked and the design is
-> under review. The Go implementation has not shipped yet, so everything below
-> describes the product being built, not shipped behaviour. The earlier
-> TypeScript implementation (`backend/`, `cli/`, `landing/`, `helm/`) stays in
-> the repo as a reference until each part is replaced; its docs are in
-> [`docs/legacy/`](docs/legacy/README.md). The old Next.js dashboard has been
-> removed; the new dashboard will be designed from scratch.
+> **Status (2026-12-08): version 1 is built in Go, before its first release.**
+> Deploys, CI/CD, self-judging releases, domains and HTTPS, backups, self-deploy and
+> the tools to move a running server in (phases 0–2) are built and tested on amd64
+> and arm64 against real Docker, Postgres and Caddy. Not yet: the web dashboard
+> (everything works through the CLI and API meanwhile), a tagged release, and the
+> reference server running on it. Features marked *planned* below are not built.
+>
+> The older TypeScript version of Zyphron is deprecated and kept on the
+> [`legacy-typescript`](https://github.com/MeghVyas3132/Zyphron-OSS/tree/legacy-typescript)
+> branch for reference only.
 
 ## What Zyphron does
 
-**Deploy anything.** Any language or framework, any Dockerfile, any Docker Compose
-stack, monoliths and microservices, pre-built images and static sites, all built
-for ARM.
+**Deploy anything.** Any Dockerfile, a `zyphron.yaml`, or a detected framework
+(Next.js, Nuxt, SvelteKit, Vite, Express, Fastify, NestJS, Bun, Django, Flask,
+FastAPI, Go), or a pre-built image, built for amd64 and arm64. Services take
+volumes, extra networks and cron jobs.
 
 **CI/CD run by Zyphron, not by you.** Install the Zyphron GitHub App on a repo.
 A push to the main branch is tested, built and released. A pull request gets its
@@ -39,17 +43,17 @@ and config changes, for single apps and multi-service stacks.
 
 **Domains and HTTPS.** Every project gets `<project>.<your-domain>`, covered by a
 wildcard certificate through your DNS provider's API (Cloudflare, Route 53,
-DigitalOcean, Hetzner, Porkbun and others), or per-host certificates without one.
+Hetzner, deSEC, Gandi, Namecheap), or per-host certificates without one.
 No domain yet? `sslip.io` names work out of the box. Add any other domain:
 Zyphron shows the DNS record to create, checks it and issues the certificate.
 
-**Import a running server without restarting anything.** Point Zyphron at a
-server full of hand-run Docker and Compose apps. Stateless services move to
-Zyphron releases with zero downtime; databases and other stateful containers
-are adopted as they are, then backed up, monitored and routed by Zyphron,
-without ever being restarted.
+**Import a running server without restarting anything.** `zyphron import compose`
+reads a running Compose project: stateless services move to Zyphron releases
+running the same image, env and networks; databases and other stateful
+containers are adopted as they are, then backed up, monitored and routed by
+Zyphron, without ever being restarted. [Runbook](docs/MIGRATION.md).
 
-**Your own AWS on your own server.**
+**Your own AWS on your own server** *(planned, phase 3)*.
 
 | You know it as | In Zyphron |
 |---|---|
@@ -64,13 +68,17 @@ without ever being restarted.
 | Secrets Manager | encrypted, versioned secrets |
 | ECR | private image registry that keeps rollback images (zot) |
 
-**SRE in the box.** Incidents with timelines, uptime and SLOs with error budgets,
+**SRE in the box** *(partly built)*. Built: incident and decision emails, host
+pressure and OOM rules, certificate-expiry alerts, and `zyphron watch`, an
+outside-in watcher on a second machine. Planned (phase 4): incidents with timelines, uptime and SLOs with error budgets,
 a public status page, outside-in monitoring, stress testing with generated traffic
 (k6) and chaos testing. Every automatic decision, from a rollback to raising a
-memory limit, is emailed and shown in the dashboard.
+memory limit, is emailed (and will show in the dashboard).
 
 **Disaster-proof.** Encrypted off-server backups (restic, to any S3-compatible
-store, SFTP or a local disk) with weekly automated restore tests, and `zyphron restore` to rebuild a whole server from them.
+store, SFTP or a local disk) of Zyphron's database and adopted databases, each
+with automated restore tests. Planned (phase 5): `zyphron restore` to rebuild a
+whole server from them.
 
 **Zyphron deploys Zyphron.** It runs as its own project (on the reference install,
 at `zyphron.zyphron.art`).
@@ -91,7 +99,9 @@ If a self-update goes bad, its agent reverts it automatically.
 | Paywalled features | some (Dokploy Enterprise) | none |
 | What you install | PHP or Node app plus several services | one Go binary plus standard components |
 
-Comparison based on public docs and reviews as of December 2026.
+Comparison based on public docs and reviews as of December 2026. Zyphron's
+incidents/SLOs/status page, tracing, chaos testing and rebuild-from-backups are
+planned (phases 4–5), not built yet.
 
 ## How it works
 
@@ -121,9 +131,9 @@ server with live apps, one of them with paying users. That is the reference
 install, and version 1 counts as done only when everything on it runs through
 Zyphron with zero failed requests.
 
-Planned install, once released: one command on Ubuntu 22.04/24.04 or Debian
-12/13 with Docker, a `lite` profile for 2 GB servers and a `full` profile for
-larger ones. No telemetry; nothing phones home.
+Install (from the first tagged release): one command on Ubuntu 22.04/24.04 or
+Debian 12/13 with Docker, a `lite` profile for 2 GB servers and a `full` profile
+for larger ones. No telemetry; nothing phones home. See [INSTALL](docs/INSTALL.md).
 
 Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-12-04-zyphron-design.md).
 
@@ -131,9 +141,9 @@ Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0. Foundation | Go agent and server, desired state, Caddy integration, backups | designing |
-| 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, dashboard, CLI, self-deploy | planned |
-| 2. Migration | move the reference server's apps into Zyphron with zero downtime, adopting its databases without restarts | planned |
+| 0. Foundation | Go agent and server, desired state, Caddy integration, backups | built |
+| 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, CLI, self-deploy | built, except the dashboard (1d, being designed) |
+| 2. Migration | move the reference server's apps into Zyphron with zero downtime, adopting its databases without restarts | tools built; the migration itself is next |
 | 3. Own AWS | managed databases, buckets, functions, queues | planned |
 | 4. SRE layer | SLOs, status page, outside-in checks, tracing, stress, chaos | planned |
 | 5. High availability | second node, rebuild-from-scratch drill | planned |
@@ -147,7 +157,9 @@ Version 1 is phases 0–2. See [ROADMAP](docs/ROADMAP.md).
 - [Design](docs/design/2026-12-04-zyphron-design.md): the full design
 - [Decisions](docs/DECISIONS.md): why Go, why Caddy, why not Kubernetes, and more
 - [Roadmap](docs/ROADMAP.md): phases and "done" criteria
-- [Legacy TypeScript implementation](docs/legacy/README.md)
+- [Progress](docs/PROGRESS.md): where the build stands
+- [Install](docs/INSTALL.md) · [Migration runbook](docs/MIGRATION.md) · [Development](docs/DEVELOPMENT.md)
+- [Older TypeScript version](https://github.com/MeghVyas3132/Zyphron-OSS/tree/legacy-typescript) (deprecated)
 - [Market positioning report](docs/Zyphron%20market%20positioning%20report.md) (May 2026, written for the earlier version)
 
 ## License
