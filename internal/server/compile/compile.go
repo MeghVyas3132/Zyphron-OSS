@@ -224,6 +224,7 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 				continue
 			}
 			p.Routes = append(p.Routes, plan.Route{Hosts: kept, HealthPath: s.HealthPath, Cloudflare: proj.Cloudflare, Internal: self,
+				Preview:   s.PreviewPR != 0,
 				Upstreams: []plan.Upstream{{Service: ps.ID(), Port: s.Port, Weight: 1}}})
 		}
 	}

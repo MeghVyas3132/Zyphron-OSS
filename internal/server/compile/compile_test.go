@@ -214,7 +214,11 @@ func TestPreviewNeverTouchesProduction(t *testing.T) {
 		}
 	}
 	for _, r := range withPreviews.Routes {
-		if !strings.HasPrefix(r.Upstreams[0].Service, "shop-pr") {
+		preview := strings.HasPrefix(r.Upstreams[0].Service, "shop-pr")
+		if r.Preview != preview {
+			t.Fatalf("route %v marked preview=%v", r.Hosts, r.Preview)
+		}
+		if !preview {
 			routes = append(routes, r)
 		}
 	}

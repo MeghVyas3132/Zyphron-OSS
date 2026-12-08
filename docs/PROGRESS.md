@@ -291,7 +291,6 @@ Full list with costs in the Phase 1b ledger and commits.
 - From Phase 1c Task 11:
   - when the server was down and a site changed state, the watcher emails it, and the server raises the same
     change as an incident once heartbeats resume (two emails for one change)
-  - the watcher probes every routed host, previews included
 - From the Phase 1b review:
   - test jobs have no disk limit (Docker needs an XFS quota backend for one)
   - a newer push is decided by webhook arrival order, not commit order

@@ -17,6 +17,8 @@ func watchFake() *fakeStore {
 		{Hosts: []string{"shop.zyphron.art", "www.shop.example"}, HealthPath: "/healthz",
 			Upstreams: []plan.Upstream{{Service: "shop-web", Port: 8080, Weight: 1}}},
 		{Hosts: []string{"blog.zyphron.art"}, Upstreams: []plan.Upstream{{Service: "blog-web", Port: 80, Weight: 1}}},
+		// Previews come and go with pull requests: not watched.
+		{Hosts: []string{"pr-3-shop.zyphron.art"}, Preview: true, Upstreams: []plan.Upstream{{Service: "shop-pr3-web", Port: 8080, Weight: 1}}},
 	}}}
 	return f
 }

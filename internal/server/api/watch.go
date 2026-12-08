@@ -41,7 +41,8 @@ func (s *server) mountWatch(mux *http.ServeMux, ws WatchStore) {
 }
 
 // watchTargets lists every routed public host's URL: https://<host>/, or the
-// route's health path when it has one.
+// route's health path when it has one. Previews are left out: they come and
+// go with pull requests.
 func (s *server) watchTargets(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 100*time.Millisecond) // the plan there is now, or none
 	defer cancel()
@@ -52,6 +53,9 @@ func (s *server) watchTargets(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []string{}
 	for _, rt := range p.Routes {
+		if rt.Preview {
+			continue
+		}
 		path := rt.HealthPath
 		if path == "" {
 			path = "/"
