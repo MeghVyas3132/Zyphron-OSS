@@ -594,3 +594,26 @@ func TestOldVersionsArePruned(t *testing.T) {
 		t.Fatalf("r1 %d, r2 %d, r3 running %d", h.exists("r1"), h.exists("r2"), h.running("r3"))
 	}
 }
+
+// Lowering replicas stops the extra ones once the proxy has stopped sending
+// them requests (after the drain), not at the next release.
+func TestFewerReplicasStopsTheExtraOnes(t *testing.T) {
+	h, s := deployed(t, plan.StrategyCanary, 3)
+	s.Candidate = nil
+	eq(t, h.step(s), map[string]int{"r1": 100})
+	if h.running("r1") != 3 {
+		t.Fatalf("running %d", h.running("r1"))
+	}
+	s.Replicas = 1
+	h.step(s)
+	if h.running("r1") != 3 {
+		t.Fatal("extra replicas stopped before the drain")
+	}
+	h.clock.Advance(6 * time.Second)
+	for i := 0; i < 5 && h.exists("r1") > 1; i++ {
+		h.step(s)
+	}
+	if h.running("r1") != 1 || h.exists("r1") != 1 {
+		t.Fatalf("running %d, existing %d", h.running("r1"), h.exists("r1"))
+	}
+}

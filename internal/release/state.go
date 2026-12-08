@@ -57,6 +57,7 @@ type State struct {
 	ReadyPasses  int            `json:"ready_passes,omitempty"`
 	Cmd          string         `json:"cmd,omitempty"` // release command: "", running, done
 	CmdSince     time.Time      `json:"cmd_since,omitzero"`
+	TrimAt       time.Time      `json:"trim_at,omitzero"` // extra replicas are removed from here on
 	// KeeperPolled: the agent's long-poll got through the new server (self-deploy).
 	KeeperPolled bool      `json:"keeper_polled,omitempty"`
 	KeeperSince  time.Time `json:"keeper_since,omitzero"` // the keeper's budget starts here

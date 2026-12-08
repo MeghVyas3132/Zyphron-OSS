@@ -302,7 +302,6 @@ Full list with costs in the Phase 1b ledger and commits.
     permanent 4xx errors are retried; Resend calls carry no idempotency key
   - `KeepReleases` in the policy is validated but unused (retention keeps 5)
   - `events --follow` can skip an event written by a concurrent transaction
-  - lowering replicas leaves the extra replicas running (unrouted) until the next release
   - a failed plan publish after agent events is only logged
 - Status reports can arrive out of order; an older one may overwrite a newer one.
 - The Caddy client opens a new connection pool per call.

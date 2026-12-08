@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -476,7 +477,54 @@ func (p *pass) steady() error {
 	if err := p.prune(stable, st.Previous); err != nil {
 		errs = append(errs, err)
 	}
+	if err := p.trim(stable, n); err != nil {
+		errs = append(errs, err)
+	}
 	st.Weights = target
+	return errors.Join(errs...)
+}
+
+// trim removes release's replicas above n (replicas were lowered) once the
+// drain has passed since they were first seen: the proxy stopped routing to
+// them with the same plan.
+func (p *pass) trim(release string, n int) error {
+	prefix := fmt.Sprintf("%s-%s-", p.s.ID(), release)
+	var extra []string
+	for name := range p.have {
+		if i, err := strconv.Atoi(strings.TrimPrefix(name, prefix)); err == nil && strings.HasPrefix(name, prefix) && i > n {
+			extra = append(extra, name)
+		}
+	}
+	st := p.st
+	switch {
+	case len(extra) == 0:
+		st.TrimAt = time.Time{}
+		return nil
+	case st.TrimAt.IsZero():
+		st.TrimAt = p.now.Add(p.drain())
+		return nil
+	case p.now.Before(st.TrimAt):
+		return nil
+	}
+	var errs []error
+	for _, name := range extra {
+		o := p.have[name]
+		if o.Running {
+			done, err := p.stopContainer(o.ID)
+			if !done {
+				continue
+			}
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		if err := p.m.RT.Remove(p.ctx, o.ID); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		delete(p.have, name)
+	}
 	return errors.Join(errs...)
 }
 
