@@ -54,6 +54,29 @@ func TestWatchTargetsAreThePlansHosts(t *testing.T) {
 	}
 }
 
+// A change the watcher already emailed while the server was down is recorded
+// as an incident, but not emailed again.
+func TestSiteChangeEmailedByWatcherIsNotEmailedAgain(t *testing.T) {
+	f := watchFake()
+	h := NewWith(Config{Store: f, Notifier: &notified{}})
+	for _, body := range []string{
+		`{"probes":[{"url":"https://shop.zyphron.art/healthz","ok":true,"status":200}]}`,
+		`{"probes":[{"url":"https://shop.zyphron.art/healthz","ok":false,"status":502}],"emailed":{"https://shop.zyphron.art/healthz":false}}`,
+	} {
+		if rec := do(t, h, "POST", "/v1/watch/heartbeat", "watch-t", body); rec.Code != http.StatusNoContent {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+	}
+	if len(f.events) != 1 {
+		t.Fatalf("events %+v", f.events)
+	}
+	for _, e := range f.events {
+		if e.Kind != KindSiteDown || !e.Notified {
+			t.Fatalf("event %+v", e)
+		}
+	}
+}
+
 func TestSiteDownIncidentFromHeartbeats(t *testing.T) {
 	f, n := watchFake(), &notified{}
 	h := NewWith(Config{Store: f, Notifier: n})

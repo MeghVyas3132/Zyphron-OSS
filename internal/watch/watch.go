@@ -34,6 +34,10 @@ type Probe struct {
 // Heartbeat is what the watcher sends the server every round.
 type Heartbeat struct {
 	Probes []Probe `json:"probes"`
+	// Emailed is, after the server was unreachable, the state of each site the
+	// watcher emailed meanwhile: the server records those changes without
+	// emailing them again.
+	Emailed map[string]bool `json:"emailed,omitempty"`
 }
 
 // Watcher probes Zyphron's sites from outside.
@@ -101,7 +105,11 @@ func (w *Watcher) Tick(ctx context.Context) {
 		w.states[u] = p
 		probes = append(probes, p)
 	}
-	if err := w.call(ctx, http.MethodPost, "/v1/watch/heartbeat", Heartbeat{Probes: probes}, nil); err != nil {
+	hb := Heartbeat{Probes: probes}
+	if w.serverDown {
+		hb.Emailed = w.told
+	}
+	if err := w.call(ctx, http.MethodPost, "/v1/watch/heartbeat", hb, nil); err != nil {
 		w.serverFails++
 		w.logf("heartbeat", err)
 	} else {

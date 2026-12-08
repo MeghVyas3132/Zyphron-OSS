@@ -32,7 +32,8 @@ type watchProbe struct {
 }
 
 type watchHeartbeat struct {
-	Probes []watchProbe `json:"probes"`
+	Probes  []watchProbe    `json:"probes"`
+	Emailed map[string]bool `json:"emailed,omitempty"` // states the watcher emailed while the server was down
 }
 
 func (s *server) mountWatch(mux *http.ServeMux, ws WatchStore) {
@@ -98,6 +99,10 @@ func (s *server) watchHeartbeat(w http.ResponseWriter, r *http.Request, ws Watch
 	var evs []release.Event
 	for _, p := range hb.Probes {
 		ok, seen := was[p.URL]
+		// The watcher emailed this state itself while the server was unreachable.
+		emailed, told := hb.Emailed[p.URL]
+		notified := told && emailed == p.OK
+		n := len(evs)
 		switch {
 		case !p.OK && (!seen || ok):
 			detail := fmt.Sprintf("status %d", p.Status)
@@ -109,6 +114,9 @@ func (s *server) watchHeartbeat(w http.ResponseWriter, r *http.Request, ws Watch
 		case p.OK && seen && !ok:
 			evs = append(evs, release.Event{ID: fmt.Sprintf("site-up-%s-%d", p.URL, now.UnixNano()), Kind: KindSiteDown + ".resolved", At: now,
 				Message: fmt.Sprintf("%s answers again from outside (status %d in %d ms)", p.URL, p.Status, p.MS)})
+		}
+		if len(evs) > n {
+			evs[n].Notified = notified
 		}
 	}
 	if len(evs) > 0 {

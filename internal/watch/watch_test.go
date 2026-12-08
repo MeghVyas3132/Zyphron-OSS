@@ -183,3 +183,42 @@ func TestSiteDownJustAsServerGoesDownIsEmailed(t *testing.T) {
 		t.Fatalf("emailed %d times: %s", n, mb.subjects())
 	}
 }
+
+// The first heartbeat after an outage names the states the watcher already
+// emailed, so the server records them without emailing them again.
+func TestHeartbeatAfterOutageNamesWhatWasEmailed(t *testing.T) {
+	w, fs, site, mb := newWatcher(t)
+	ctx := context.Background()
+	w.Tick(ctx) // all up, delivered
+	fs.mu.Lock()
+	fs.down = true
+	fs.mu.Unlock()
+	site.code = 502
+	w.Tick(ctx)
+	w.Tick(ctx) // server unreachable, site down: emailed by the watcher
+	if !strings.Contains(mb.subjects(), "is down") {
+		t.Fatalf("not emailed: %s", mb.subjects())
+	}
+	fs.mu.Lock()
+	fs.down = false
+	fs.mu.Unlock()
+	w.Tick(ctx)
+	fs.mu.Lock()
+	last := fs.beats[len(fs.beats)-1]
+	fs.mu.Unlock()
+	if len(last.Emailed) != 1 {
+		t.Fatalf("heartbeat after the outage: %+v", last)
+	}
+	for u, ok := range last.Emailed {
+		if !strings.HasPrefix(u, "http") || ok {
+			t.Fatalf("emailed %v", last.Emailed)
+		}
+	}
+	w.Tick(ctx)
+	fs.mu.Lock()
+	next := fs.beats[len(fs.beats)-1]
+	fs.mu.Unlock()
+	if len(next.Emailed) != 0 {
+		t.Fatalf("still naming emailed states once the server knows: %+v", next)
+	}
+}
