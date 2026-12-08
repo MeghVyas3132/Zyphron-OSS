@@ -78,7 +78,13 @@ func TestValidateServices(t *testing.T) {
 		"release id charset":       func(p *Plan) { p.Services[0].Candidate.ReleaseID = "R 2" },
 		"same release twice":       func(p *Plan) { p.Services[0].Candidate.ReleaseID = "r1" },
 		"unknown action":           func(p *Plan) { p.Services[0].Action = "explode" },
-		"negative factor":          func(p *Plan) { p.Services[0].Release.P95Factor = -1 },
+		"version mount at /": func(p *Plan) {
+			p.Services[0].Candidate.Container.Volumes = []Mount{{Source: "data", Target: "/"}}
+		},
+		"version mount relative source": func(p *Plan) {
+			p.Services[0].Stable.Container.Volumes = []Mount{{Source: "../etc", Target: "/data"}}
+		},
+		"negative factor": func(p *Plan) { p.Services[0].Release.P95Factor = -1 },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

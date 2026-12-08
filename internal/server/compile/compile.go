@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,13 +108,15 @@ type Service struct {
 	MaxMemoryMB    int     // the OOM rule raises memory up to this; 0: MaxMemory's default
 	Stack          string  // the framework its build detected ("" for a Dockerfile)
 	HealthPath     string
-	Domains        []string // custom domains that are routed (verified, or failing in their grace)
-	ReleaseCommand []string // runs before the candidate takes traffic
-	RequireTests   bool     // pipelines deploy only with passing tests
-	PreviewPR      int      // a pull request's preview: its number (0: not a preview)
-	PreviewOf      string   // a preview's production service
-	Stable         *Release // last promoted release
-	Candidate      *Release // release in progress
+	Domains        []string     // custom domains that are routed (verified, or failing in their grace)
+	ReleaseCommand []string     // runs before the candidate takes traffic
+	Volumes        []plan.Mount // mounted into every version (never into previews)
+	Command        []string     // overrides the image's command; nil keeps it
+	RequireTests   bool         // pipelines deploy only with passing tests
+	PreviewPR      int          // a pull request's preview: its number (0: not a preview)
+	PreviewOf      string       // a preview's production service
+	Stable         *Release     // last promoted release
+	Candidate      *Release     // release in progress
 	Action         string
 	ActionRevision int64
 }
@@ -241,6 +244,7 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 func version(s Service, r Release, base Base, cmd []string) *plan.Version {
 	return &plan.Version{ReleaseID: r.ID, ReleaseCommand: cmd, Container: plan.Container{
 		Image: r.Image, Env: maps.Clone(s.Env), Networks: []string{base.Network},
+		Volumes: slices.Clone(s.Volumes), Command: slices.Clone(s.Command),
 		MemoryMB: memory(s, base), CPUs: cpus(s), Restart: "unless-stopped",
 	}}
 }

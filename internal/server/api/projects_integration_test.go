@@ -80,6 +80,15 @@ func (e *env) setup() {
 	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"memory_mb":256,"health_path":"/healthz"}`, http.StatusOK)
 }
 
+// A service's volumes are checked when it is set, before any release exists.
+func TestServiceMountsCheckedEarly(t *testing.T) {
+	e := newEnv(t, 0)
+	e.call("POST", "/v1/projects", `{"name":"demo"}`, http.StatusCreated)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"volumes":[{"source":"data","target":"/"}]}`, http.StatusBadRequest)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"volumes":[{"source":"a b","target":"/data"}]}`, http.StatusBadRequest)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"volumes":[{"source":"data","target":"/data"}]}`, http.StatusOK)
+}
+
 func (e *env) promote(rel string) {
 	e.t.Helper()
 	body := `[{"id":"demo-web-` + rel + `-9","service":"demo-web","release":"` + rel + `","kind":"release.promoted","message":"ok","at":"2026-12-04T10:00:00Z"}]`
@@ -256,6 +265,14 @@ func TestPreviewLifecycle(t *testing.T) {
 	e.call("PUT", "/v1/projects/demo/services/pr1-x", `{"port":8080}`, http.StatusBadRequest) // kept for previews
 	// Production secrets stay in production: a pull request runs whoever-wrote-it's code.
 	e.call("PUT", "/v1/projects/demo/services/web", `{"env":{"DATABASE_URL":"postgres://prod","MODE":"prod"}}`, http.StatusOK)
+	// Production data stays in production too: a preview gets the command, never the volumes.
+	e.call("PUT", "/v1/projects/demo/services/web", `{"volumes":[{"source":"demo-data","target":"/data"}],"command":["web","--serve"]}`, http.StatusOK)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"volumes":[{"source":"demo-data","target":"/"}]}`, http.StatusBadRequest)
+	for _, s := range e.plan().Services {
+		if s.ID() == "demo-web" && (len(s.Stable.Container.Volumes) != 1 || len(s.Stable.Container.Command) != 2) {
+			t.Fatalf("production service %+v", s.Stable.Container)
+		}
+	}
 
 	pr := func(n int) pipeline.Request {
 		return pipeline.Request{Project: "demo", Service: "web", PR: n, Branch: fmt.Sprintf("pr-%d", n)}
@@ -272,7 +289,8 @@ func TestPreviewLifecycle(t *testing.T) {
 		}
 	}
 	if pv == nil || pv.Candidate == nil || pv.Candidate.Container.MemoryMB != 256 || pv.Candidate.Container.Env["MODE"] != "preview" ||
-		pv.Candidate.Container.Env["DATABASE_URL"] != "" || pv.Strategy != plan.StrategyBlueGreen {
+		pv.Candidate.Container.Env["DATABASE_URL"] != "" || pv.Strategy != plan.StrategyBlueGreen ||
+		len(pv.Candidate.Container.Volumes) != 0 || len(pv.Candidate.Container.Command) != 2 {
 		t.Fatalf("preview service %+v", pv)
 	}
 	for n := 2; n <= 4; n++ {

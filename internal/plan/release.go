@@ -182,6 +182,11 @@ func validateService(s Service, routed bool) error {
 		if v.Container.Image == "" {
 			return fmt.Errorf("service %q: release %s: image is required", id, v.ReleaseID)
 		}
+		for _, m := range v.Container.Volumes {
+			if err := validMount(m); err != nil {
+				return fmt.Errorf("service %q: release %s: %w", id, v.ReleaseID, err)
+			}
+		}
 	}
 	if s.Stable != nil && s.Candidate != nil && s.Stable.ReleaseID == s.Candidate.ReleaseID {
 		return fmt.Errorf("service %q: stable and candidate are the same release %s", id, s.Stable.ReleaseID)
