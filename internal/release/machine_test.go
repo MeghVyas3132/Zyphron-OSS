@@ -298,8 +298,20 @@ func TestCanaryBreachRollsBack(t *testing.T) {
 	if !strings.Contains(e.Message, "10.0%") || e.Numbers["candidate_error_rate"] != 0.1 || e.Release != "r2" || e.Service != "demo-web" {
 		t.Fatalf("rollback event: %+v", e)
 	}
+	// Traffic moves first: the candidate keeps running until Caddy has the
+	// new weights and in-flight requests have drained, or they would get 502s.
+	if h.running("r2") != 1 {
+		t.Fatal("candidate stopped in the same pass that moved traffic off it")
+	}
+	h.clock.Advance(2 * time.Second)
+	eq(t, h.step(s), map[string]int{"r1": 100})
+	if h.running("r2") != 1 {
+		t.Fatal("candidate stopped before the drain ended")
+	}
+	h.clock.Advance(5 * time.Second)
+	eq(t, h.step(s), map[string]int{"r1": 100})
 	if h.running("r2") != 0 || h.exists("r2") != 1 {
-		t.Fatal("candidate should be stopped and kept")
+		t.Fatal("candidate should be stopped and kept after the drain")
 	}
 	h.clock.Advance(time.Hour)
 	eq(t, h.step(s), map[string]int{"r1": 100}) // stays rolled back
@@ -413,6 +425,8 @@ func TestManualPromotePauseAbort(t *testing.T) {
 		if e := h.event(KindRolledBack); !strings.Contains(e.Message, "abort") {
 			t.Fatalf("abort event: %+v", e)
 		}
+		h.clock.Advance(6 * time.Second) // past the drain
+		eq(t, h.step(s), map[string]int{"r1": 100})
 		if h.running("r2") != 0 {
 			t.Fatal("candidate running after abort")
 		}

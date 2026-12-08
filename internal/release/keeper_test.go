@@ -70,6 +70,8 @@ func TestKeeperRevertsWhenTheAgentCannotPollThroughIt(t *testing.T) {
 	if ev := h.event(KindRolledBack); !strings.Contains(ev.Message, "long-poll") {
 		t.Fatalf("rollback %q", ev.Message)
 	}
+	h.clock.Advance(6 * time.Second) // past the drain
+	eq(t, h.step(s), map[string]int{"r1": 100})
 	if h.exists("r2") != 1 || h.running("r2") != 0 {
 		t.Fatal("the failed server should be stopped and kept")
 	}

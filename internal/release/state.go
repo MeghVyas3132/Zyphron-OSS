@@ -39,20 +39,23 @@ const (
 // State is everything the machine needs to resume a service's release after an
 // agent restart. One file per service.
 type State struct {
-	Service     string         `json:"service"`
-	Stable      string         `json:"stable,omitempty"`    // release id serving before this release
-	Previous    string         `json:"previous,omitempty"`  // the stable before the last promotion, kept for rollback
-	WarmUntil   time.Time      `json:"warm_until,omitzero"` // Previous keeps running until then (blue-green hold)
-	Release     string         `json:"release,omitempty"`   // candidate release id
-	Phase       string         `json:"phase,omitempty"`     // see Phase*
-	PausedOf    string         `json:"paused_of,omitempty"` // phase to resume
-	Step        int            `json:"step"`                // canary step index
-	Rolled      int            `json:"rolled"`              // rolling: candidate replicas taking traffic
-	RollStop    bool           `json:"roll_stop,omitempty"` // rolling: stop stable replica Rolled next tick
-	Recreated   bool           `json:"recreated,omitempty"` // recreate: old version stopped
-	Weights     map[string]int `json:"weights,omitempty"`
-	ReadyPasses int            `json:"ready_passes,omitempty"`
-	Cmd         string         `json:"cmd,omitempty"` // release command: "", running, done
+	Service   string    `json:"service"`
+	Stable    string    `json:"stable,omitempty"`    // release id serving before this release
+	Previous  string    `json:"previous,omitempty"`  // the stable before the last promotion, kept for rollback
+	WarmUntil time.Time `json:"warm_until,omitzero"` // Previous keeps running until then (blue-green hold)
+	// SwitchedBack is when a rollback moved all traffic back to Stable; the
+	// candidate is stopped only once the drain after it has passed.
+	SwitchedBack time.Time      `json:"switched_back,omitzero"`
+	Release      string         `json:"release,omitempty"`   // candidate release id
+	Phase        string         `json:"phase,omitempty"`     // see Phase*
+	PausedOf     string         `json:"paused_of,omitempty"` // phase to resume
+	Step         int            `json:"step"`                // canary step index
+	Rolled       int            `json:"rolled"`              // rolling: candidate replicas taking traffic
+	RollStop     bool           `json:"roll_stop,omitempty"` // rolling: stop stable replica Rolled next tick
+	Recreated    bool           `json:"recreated,omitempty"` // recreate: old version stopped
+	Weights      map[string]int `json:"weights,omitempty"`
+	ReadyPasses  int            `json:"ready_passes,omitempty"`
+	Cmd          string         `json:"cmd,omitempty"` // release command: "", running, done
 	// KeeperPolled: the agent's long-poll got through the new server (self-deploy).
 	KeeperPolled bool      `json:"keeper_polled,omitempty"`
 	Started      time.Time `json:"started,omitzero"`

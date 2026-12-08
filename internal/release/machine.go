@@ -69,6 +69,9 @@ type Machine struct {
 	Now         func() time.Time
 	StateDir    string
 	StopTimeout time.Duration // grace period for stopping a version (default 30s)
+	// Drain is how long a version keeps running after traffic moved off it,
+	// so the proxy has the new weights and in-flight requests finish (default 5s).
+	Drain time.Duration
 	// Keeper guards releases of Zyphron's own server (nil: no extra checks).
 	Keeper *Keeper
 	// InlineWait is how long one Step waits for image pulls and container stops
@@ -182,6 +185,13 @@ func (p *pass) emit(kind, msg string, numbers map[string]float64) {
 	}
 	p.events = append(p.events, Event{ID: fmt.Sprintf("%s-%s-%d", p.s.ID(), rel, p.st.Seq), Service: p.s.ID(),
 		Release: rel, Kind: kind, Message: msg, Numbers: numbers, At: p.now})
+}
+
+func (p *pass) drain() time.Duration {
+	if p.m.Drain > 0 {
+		return p.m.Drain
+	}
+	return 5 * time.Second
 }
 
 func (p *pass) stopTimeout() time.Duration {
@@ -422,7 +432,7 @@ func (p *pass) steady() error {
 		}
 		for rel := range st.Weights {
 			if rel != stable {
-				st.Previous, st.WarmUntil = rel, p.now
+				st.Previous, st.WarmUntil = rel, p.now.Add(p.drain())
 			}
 		}
 	}
@@ -864,7 +874,7 @@ func (p *pass) promote(msg string, nums map[string]float64) error {
 	st := p.st
 	st.Weights = map[string]int{st.Release: 100}
 	if p.s.EffectiveStrategy() != plan.StrategyBlueGreen || st.WarmUntil.Before(p.now) {
-		st.WarmUntil = p.now
+		st.WarmUntil = p.now.Add(p.drain()) // in-flight requests finish on the old version
 	}
 	st.Previous = st.Stable
 	p.setPhase(PhasePromoted)
@@ -885,7 +895,9 @@ func (p *pass) rollback(phase, reason string, nums map[string]float64) error {
 	return p.switchBack()
 }
 
-// switchBack moves traffic to stable once it is ready, then stops the candidate.
+// switchBack moves traffic to stable once it is ready, then, on a later pass
+// once the drain has passed, stops the candidate. Stopping it in the pass that
+// moves the weights would cut requests the proxy still sends it.
 func (p *pass) switchBack() error {
 	st := p.st
 	if st.Stable == "" || p.s.Stable == nil {
@@ -895,10 +907,17 @@ func (p *pass) switchBack() error {
 	n := p.s.ReplicaCount()
 	err := p.ensure(*p.s.Stable, n)
 	switched := st.Weights[st.Release] == 0 && st.Weights[st.Stable] == 100
-	if !switched && !p.healthy(st.Stable, n) {
+	if !switched {
+		if !p.healthy(st.Stable, n) {
+			return err
+		}
+		st.Weights = map[string]int{st.Stable: 100}
+		st.SwitchedBack = p.now
 		return err
 	}
-	st.Weights = map[string]int{st.Stable: 100}
+	if p.now.Before(st.SwitchedBack.Add(p.drain())) {
+		return err
+	}
 	return errors.Join(err, p.stop(st.Release, 0))
 }
 

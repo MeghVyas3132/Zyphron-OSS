@@ -177,6 +177,11 @@ func TestRollbackWaitsForStableReplicas(t *testing.T) {
 	}
 	h.rt.Recover("web:1")
 	eq(t, h.step(s), map[string]int{"r1": 100})
+	if h.running("r2") != 3 {
+		t.Fatal("candidate stopped in the pass that moved traffic off it")
+	}
+	h.clock.Advance(6 * time.Second) // past the drain
+	eq(t, h.step(s), map[string]int{"r1": 100})
 	if h.running("r2") != 0 || h.running("r1") != 3 {
 		t.Fatalf("after switch-back: r1 %d r2 %d", h.running("r1"), h.running("r2"))
 	}
@@ -192,6 +197,11 @@ func promotedCanary(t *testing.T) (*harness, plan.Service) {
 		h.clock.Advance(s.Release.Watch.D())
 		h.step(s)
 	}
+	eq(t, h.step(s), map[string]int{"r2": 100})
+	if h.running("r1") != 1 {
+		t.Fatal("r1 stopped before in-flight requests drained")
+	}
+	h.clock.Advance(6 * time.Second) // past the drain
 	eq(t, h.step(s), map[string]int{"r2": 100})
 	if h.running("r1") != 0 || !h.has(KindPromoted) {
 		t.Fatalf("setup: r1 running %d, events %v", h.running("r1"), h.kinds())
