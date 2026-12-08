@@ -413,3 +413,47 @@ func TestServerProjectRunsInContainerMode(t *testing.T) {
 		t.Fatalf("an app got the server's container: %+v", oc)
 	}
 }
+
+// Generated hosts can coincide across projects: service api of project x is
+// api-x, and so is project api-x. The first keeps the host; the clash is
+// reported so the API can refuse the change that makes it.
+func TestHostClashes(t *testing.T) {
+	api := web("r1", "")
+	api.Name = "api"
+	snap := Snapshot{Projects: []Project{
+		{Name: "x", Services: []Service{web("r1", ""), api}},
+		{Name: "api-x", Services: []Service{web("r1", "")}},
+	}}
+	p := Compile(snap, base)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	owners := map[string][]string{}
+	for _, r := range p.Routes {
+		for _, h := range r.Hosts {
+			owners[h] = append(owners[h], r.Upstreams[0].Service)
+		}
+	}
+	if got := owners["api-x.zyphron.art"]; len(got) != 1 || got[0] != "x-api" {
+		t.Fatalf("api-x.zyphron.art routed to %v", got)
+	}
+	c := HostClashes(snap, base)
+	if len(c) != 1 || c[0].Host != "api-x.zyphron.art" || c[0].Kept != "x-api" || c[0].Dropped != "api-x-web" {
+		t.Fatalf("clashes %+v", c)
+	}
+}
+
+// Names that look like a preview host (pr-<n>...) would take a pull
+// request's preview: kept for previews.
+func TestPreviewHostNamesReserved(t *testing.T) {
+	for _, n := range []string{"pr-3", "pr-3-shop", "pr-12-api"} {
+		if !ReservedHost(n) {
+			t.Errorf("%s not reserved", n)
+		}
+	}
+	for _, n := range []string{"pr", "prod", "pr-x", "press-3", "api-pr-3"} {
+		if ReservedHost(n) {
+			t.Errorf("%s reserved", n)
+		}
+	}
+}

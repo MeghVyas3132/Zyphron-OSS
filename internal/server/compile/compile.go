@@ -140,9 +140,26 @@ type StoredEvent struct {
 	release.Event
 }
 
-// Compile builds the agent's plan.
+// Compile builds the agent's plan. A host two routes would share goes to the
+// first (see HostClashes).
 func Compile(snap Snapshot, base Base) plan.Plan {
+	p, _ := compile(snap, base)
+	return p
+}
+
+// Clash is a generated host two services would share: Kept routes it.
+type Clash struct{ Host, Kept, Dropped string }
+
+// HostClashes lists the hosts Compile gives to one service and not another.
+func HostClashes(snap Snapshot, base Base) []Clash {
+	_, c := compile(snap, base)
+	return c
+}
+
+func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 	p := plan.Plan{Networks: []string{base.Network}}
+	var clashes []Clash
+	owner := map[string]string{}
 	for _, proj := range snap.Projects {
 		bareTaken := false
 		for _, s := range proj.Services {
@@ -194,11 +211,23 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 					hosts = append(hosts, base.Domain) // the base domain itself serves Zyphron
 				}
 			}
-			p.Routes = append(p.Routes, plan.Route{Hosts: hosts, HealthPath: s.HealthPath, Cloudflare: proj.Cloudflare, Internal: self,
+			kept := hosts[:0:0]
+			for _, h := range hosts {
+				if o, taken := owner[h]; taken && o != ps.ID() {
+					clashes = append(clashes, Clash{Host: h, Kept: o, Dropped: ps.ID()})
+					continue
+				}
+				owner[h] = ps.ID()
+				kept = append(kept, h)
+			}
+			if len(kept) == 0 {
+				continue
+			}
+			p.Routes = append(p.Routes, plan.Route{Hosts: kept, HealthPath: s.HealthPath, Cloudflare: proj.Cloudflare, Internal: self,
 				Upstreams: []plan.Upstream{{Service: ps.ID(), Port: s.Port, Weight: 1}}})
 		}
 	}
-	return p
+	return p, clashes
 }
 
 func version(s Service, r Release, base Base, cmd []string) *plan.Version {
@@ -318,6 +347,12 @@ var reservedRe = regexp.MustCompile(`^pr[0-9]+-`)
 
 // Reserved reports whether name is kept for previews (pr<n>-...).
 func Reserved(name string) bool { return reservedRe.MatchString(name) }
+
+var reservedHostRe = regexp.MustCompile(`^pr-[0-9]+(-|$)`)
+
+// ReservedHost reports whether a project or service name would make a host
+// that looks like a preview's (pr-<n>-...), which a pull request can claim.
+func ReservedHost(name string) bool { return reservedHostRe.MatchString(name) }
 
 // PreviewName is the service name of service's preview for pull request pr.
 func PreviewName(service string, pr int) string { return fmt.Sprintf("pr%d-%s", pr, service) }

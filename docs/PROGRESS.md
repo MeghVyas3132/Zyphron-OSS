@@ -236,6 +236,9 @@ Full list with costs in the Phase 1a ledger and commits.
   (`--self-*` flags) so the self-deploy test runs without root.
 - Staging needs one global `on_demand_tls` option on the edge besides the site file (Caddy keeps the ask
   endpoint global); both are removable.
+- Generated hosts can coincide (service `api` of project `x` and project `api-x` both make `api-x`):
+  the compiler routes such a host to the first service, and the API refuses the change that would
+  create the clash. Project and service names `pr-<n>[-...]` are kept for previews.
 - OOM kills are detected from Docker's `oom` event or, since Docker on cgroup v2 sometimes sends none
   (seen on GitHub's Ubuntu 24.04 runners), from a `die` with exit 137 that no `kill` event from Docker
   explains. An app that itself exits with 137 would count as an OOM kill.
@@ -288,7 +291,6 @@ Full list with costs in the Phase 1b ledger and commits.
     differently from `--pull-registry` would keep nothing
   - `FROM` lines make the server fetch from any host (blind SSRF)
   - test jobs have no disk limit (Docker needs an XFS quota backend for one)
-  - a service named `pr-3` (or project `pr-3-shop`) can take pull request 3's preview host
   - a newer push is decided by webhook arrival order, not commit order
   - shutting down can wait on GitHub retries during a GitHub outage
 - From the Phase 1a review:

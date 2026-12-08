@@ -557,3 +557,34 @@ func TestRaiseClampedToCeilingAndOncePerHour(t *testing.T) {
 		t.Fatalf("second raise within the hour: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// Two services cannot be given the same generated host, and names shaped
+// like a preview's host are kept for pull requests.
+func TestHostClashesRefused(t *testing.T) {
+	e := newEnv(t, 0)
+	ctx := context.Background()
+	e.call("POST", "/v1/projects", `{"name":"x"}`, http.StatusCreated)
+	e.call("PUT", "/v1/projects/x/services/web", `{"port":8080}`, http.StatusOK)
+	e.call("PUT", "/v1/projects/x/services/api", `{"port":8080}`, http.StatusOK)
+	for _, svc := range []string{"web", "api"} {
+		rel, _ := e.rel.CreateRelease(ctx, "x", svc, svc+":1", "")
+		body := `[{"id":"x-` + svc + `-` + rel + `","service":"x-` + svc + `","release":"` + rel + `","kind":"release.promoted","message":"ok","at":"2026-12-04T10:00:00Z"}]`
+		if rec := do(t, e.h, "POST", "/v1/agent/events", e.agent, body); rec.Code != http.StatusNoContent {
+			t.Fatalf("events: %d %s", rec.Code, rec.Body)
+		}
+	}
+	// x's api answers at api-x.<base>: project api-x's bare service would take it.
+	e.call("POST", "/v1/projects", `{"name":"api-x"}`, http.StatusCreated)
+	rec := do(t, e.h, "PUT", "/v1/projects/api-x/services/web", e.owner, `{"port":8080}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "api-x.") {
+		t.Fatalf("clashing service: %d %s", rec.Code, rec.Body)
+	}
+	for _, path := range []string{"/v1/projects/x/services/pr-3", "/v1/projects/x/services/pr-3-api"} {
+		if rec := do(t, e.h, "PUT", path, e.owner, `{"port":8080}`); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := do(t, e.h, "POST", "/v1/projects", e.owner, `{"name":"pr-3-x"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("project pr-3-x: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -131,8 +131,39 @@ func (pb *publisher) check(ctx context.Context, edit func(*compile.Snapshot)) er
 	if err != nil {
 		return err
 	}
+	if err := pb.noNewClash(ctx, edit); err != nil {
+		return err
+	}
 	if err := p.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", compile.ErrInvalid, err)
+	}
+	return nil
+}
+
+// noNewClash refuses an edit that would give a host to two services (the
+// compiler routes it to the first); clashes already there are not the edit's.
+func (pb *publisher) noNewClash(ctx context.Context, edit func(*compile.Snapshot)) error {
+	if edit == nil {
+		return nil
+	}
+	before, err := pb.model.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	after, err := pb.model.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	edit(&after)
+	old := map[compile.Clash]bool{}
+	for _, c := range compile.HostClashes(before, pb.base) {
+		old[c] = true
+	}
+	for _, c := range compile.HostClashes(after, pb.base) {
+		if !old[c] {
+			return fmt.Errorf("%w: %s would answer at %s, which %s already does; rename the project or service",
+				compile.ErrInvalid, c.Dropped, c.Host, c.Kept)
+		}
 	}
 	return nil
 }
@@ -191,6 +222,10 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	if compile.ReservedHost(body.Name) {
+		writeError(w, http.StatusBadRequest, "project names starting with pr-<n> are kept for pull request previews")
+		return
+	}
 	if err := s.model.CreateProject(r.Context(), body.Name); err != nil {
 		s.fail(w, "create project", err)
 		return
@@ -204,8 +239,8 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 // once (so a change must fit in memory); the rest applies with the next deploy.
 func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	project, name := r.PathValue("p"), r.PathValue("s")
-	if compile.Reserved(name) {
-		writeError(w, http.StatusBadRequest, "service names starting with pr<n>- are kept for pull request previews")
+	if compile.Reserved(name) || compile.ReservedHost(name) {
+		writeError(w, http.StatusBadRequest, "service names starting with pr<n>- or pr-<n> are kept for pull request previews")
 		return
 	}
 	var raw map[string]json.RawMessage
