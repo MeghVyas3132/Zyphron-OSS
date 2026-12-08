@@ -25,7 +25,7 @@ type Sources struct {
 // backs up the paths. It returns the database snapshot id. A dump that fails
 // part-way never survives as a snapshot.
 func Run(ctx context.Context, d runtime.Execer, t Target, src Sources) (string, error) {
-	if err := d.Pull(ctx, ResticImage); err != nil {
+	if err := ensureImage(ctx, d, ResticImage); err != nil {
 		return "", err
 	}
 	id, err := backupDatabase(ctx, d, t, src)
@@ -72,7 +72,11 @@ func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src Sources
 	id := summaryID(out)
 	if dump.err != nil {
 		if id != "" {
-			if _, ferr := restic(ctx, d, t, nil, "forget", id); ferr != nil {
+			// The dump usually failed because ctx ended: the cleanup must not.
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+			_, ferr := restic(fctx, d, t, nil, "forget", id)
+			cancel()
+			if ferr != nil {
 				return "", fmt.Errorf("pg_dump failed (%v: %s) and the partial snapshot %s could not be removed: %w",
 					dump.err, lastLine(dumpErr.String()), id, ferr)
 			}
@@ -86,6 +90,22 @@ func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src Sources
 		return "", errors.New("restic backup: no snapshot id in output")
 	}
 	return id, nil
+}
+
+// restoreTestMemoryMB caps the throwaway Postgres of a restore test.
+const restoreTestMemoryMB = 512
+
+// ensureImage pulls image unless the runtime already has it: restic is pinned
+// to a version, and any postgres:17 serves a restore test.
+func ensureImage(ctx context.Context, d runtime.Execer, image string) error {
+	if h, ok := d.(interface {
+		HasImage(ctx context.Context, image string) (bool, error)
+	}); ok {
+		if have, err := h.HasImage(ctx, image); err == nil && have {
+			return nil
+		}
+	}
+	return d.Pull(ctx, image)
 }
 
 // eofOnError turns a pipe closed with an error into a clean EOF, so the copy
@@ -129,11 +149,13 @@ func RestoreTest(ctx context.Context, d runtime.Execer, t Target) error {
 
 func restoreInto(ctx context.Context, d runtime.Execer, t Target) error {
 	const image = "postgres:17-alpine"
-	if err := d.Pull(ctx, image); err != nil {
+	if err := ensureImage(ctx, d, image); err != nil {
 		return err
 	}
 	name := "zyphron-restore-test-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	id, err := d.StartJob(ctx, name, runtime.Job{Image: image, Env: map[string]string{"POSTGRES_HOST_AUTH_METHOD": "trust"}})
+	// Bounded: a restore test must not take memory from the apps it protects.
+	id, err := d.StartJob(ctx, name, runtime.Job{Image: image, Env: map[string]string{"POSTGRES_HOST_AUTH_METHOD": "trust"},
+		MemoryMB: restoreTestMemoryMB})
 	if err != nil {
 		return fmt.Errorf("restore test: %w", err)
 	}

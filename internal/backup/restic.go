@@ -80,7 +80,7 @@ func restic(ctx context.Context, d runtime.Execer, t Target, stdin io.Reader, ar
 
 // Init creates the repository. It is safe to call on an existing repository.
 func Init(ctx context.Context, d runtime.Execer, t Target) error {
-	if err := d.Pull(ctx, ResticImage); err != nil {
+	if err := ensureImage(ctx, d, ResticImage); err != nil {
 		return err
 	}
 	if strings.HasPrefix(t.Repo, "/") {
