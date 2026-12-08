@@ -2,8 +2,8 @@ package resources
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -48,27 +48,33 @@ func (h ProcHost) Memory() (total, available uint64, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	sc := bufio.NewScanner(bytes.NewReader(b))
+	kb := MemInfoKB(string(b))
+	total, available = kb["MemTotal"]*1024, kb["MemAvailable"]*1024
+	if total == 0 {
+		return 0, 0, fmt.Errorf("no MemTotal in %s", filepath.Join(h.Root, "proc/meminfo"))
+	}
+	return total, available, nil
+}
+
+// MemInfoKB reads /proc/meminfo's "Name: <n> kB" lines (values in KiB).
+func MemInfoKB(meminfo string) map[string]uint64 {
+	out := map[string]uint64{}
+	sc := bufio.NewScanner(strings.NewReader(meminfo))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
 		if len(f) < 2 {
 			continue
 		}
-		kb, err := strconv.ParseUint(f[1], 10, 64)
-		if err != nil {
-			continue
-		}
-		switch f[0] {
-		case "MemTotal:":
-			total = kb * 1024
-		case "MemAvailable:":
-			available = kb * 1024
+		if kb, err := strconv.ParseUint(f[1], 10, 64); err == nil {
+			out[strings.TrimSuffix(f[0], ":")] = kb
 		}
 	}
-	if total == 0 {
-		return 0, 0, fmt.Errorf("no MemTotal in %s", filepath.Join(h.Root, "proc/meminfo"))
-	}
-	return total, available, nil
+	return out
+}
+
+// MemInfoMB is a /proc/meminfo field in MiB (0 when absent).
+func MemInfoMB(meminfo, field string) int {
+	return int(min(MemInfoKB(meminfo)[field]/1024, math.MaxInt32)) //nolint:gosec // clamped to MaxInt32
 }
 
 // DiskFree is the space available to unprivileged users on path's filesystem.

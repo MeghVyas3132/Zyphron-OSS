@@ -14,7 +14,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -23,6 +22,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
@@ -396,17 +396,7 @@ func allocatable(flag int) int {
 
 // allocatableFrom is MemTotal minus reserveMB for the system and Zyphron itself.
 func allocatableFrom(meminfo string, reserveMB int) int {
-	for _, line := range strings.Split(meminfo, "\n") {
-		f := strings.Fields(line)
-		if len(f) >= 2 && f[0] == "MemTotal:" {
-			kb, err := strconv.Atoi(f[1])
-			if err != nil {
-				return 0
-			}
-			return max(kb/1024-reserveMB, 0) // meminfo counts KiB; limits are MiB
-		}
-	}
-	return 0
+	return max(resources.MemInfoMB(meminfo, "MemTotal")-reserveMB, 0)
 }
 
 type mailSettings struct {

@@ -1,12 +1,10 @@
 package agent
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"io"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -65,7 +63,7 @@ func (h *oomHandler) Kill(ctx context.Context, current plan.Plan, service string
 		if err == nil {
 			return nil // the server records resource.raised
 		}
-		why = fmt.Sprintf("%s; the server refused the raise: %v", strings.SplitN(d.Why, ":", 2)[0], err)
+		why = fmt.Sprintf("%s; the server refused the raise: %v", d.Seen, err)
 	case !d.Incident:
 		return nil
 	}
@@ -76,18 +74,11 @@ func (h *oomHandler) Kill(ctx context.Context, current plan.Plan, service string
 // headroomMB is MemAvailable from /proc/meminfo less a reserve for the host;
 // 0 when it cannot be read.
 func headroomMB(meminfo io.Reader) int {
-	sc := bufio.NewScanner(meminfo)
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) >= 2 && f[0] == "MemAvailable:" {
-			kb, err := strconv.Atoi(f[1])
-			if err != nil {
-				return 0
-			}
-			return max(kb/1024-memoryReserveMB, 0)
-		}
+	b, err := io.ReadAll(meminfo)
+	if err != nil {
+		return 0
 	}
-	return 0
+	return max(resources.MemInfoMB(string(b), "MemAvailable")-memoryReserveMB, 0)
 }
 
 // RaiseMemory asks the server to raise a service's memory limit.

@@ -27,9 +27,10 @@ func NewOOMRule() *OOMRule {
 
 // Decision is what to do about a service's OOM kills.
 type Decision struct {
-	Raise    int  // the new memory limit in MB; 0: none
-	Incident bool // open an incident instead
-	Why      string
+	Raise    int    // the new memory limit in MB; 0: none
+	Incident bool   // open an incident instead
+	Seen     string // what was observed, e.g. "OOM-killed 3 times in 30m0s at 256 MB"
+	Why      string // Seen plus what was decided and why
 }
 
 // Observe records an OOM kill of service at.
@@ -63,20 +64,20 @@ func (r *OOMRule) Decide(service string, now time.Time, curMB, maxMB, headroomMB
 	delete(r.kills, service)
 	seen := fmt.Sprintf("OOM-killed %d times in %s at %d MB", len(recent), r.Window, curMB)
 	if last, ok := r.raised[service]; ok && now.Sub(last) < r.Cooldown {
-		return Decision{Incident: true, Why: fmt.Sprintf("%s, and already raised %s ago: not raising again within %s",
+		return Decision{Incident: true, Seen: seen, Why: fmt.Sprintf("%s, and already raised %s ago: not raising again within %s",
 			seen, now.Sub(last).Round(time.Minute), r.Cooldown)}
 	}
 	if curMB >= maxMB {
-		return Decision{Incident: true, Why: fmt.Sprintf("%s, already at its max of %d MB", seen, maxMB)}
+		return Decision{Incident: true, Seen: seen, Why: fmt.Sprintf("%s, already at its max of %d MB", seen, maxMB)}
 	}
 	next := min((curMB*3/2+63)/64*64, maxMB)
 	if next-curMB > headroomMB {
-		return Decision{Incident: true, Why: fmt.Sprintf("%s; raising to %d MB needs %d MB, the host has %d MB of headroom",
+		return Decision{Incident: true, Seen: seen, Why: fmt.Sprintf("%s; raising to %d MB needs %d MB, the host has %d MB of headroom",
 			seen, next, next-curMB, headroomMB)}
 	}
 	if r.raised == nil {
 		r.raised = map[string]time.Time{}
 	}
 	r.raised[service] = now
-	return Decision{Raise: next, Why: fmt.Sprintf("%s: raised to %d MB (max %d MB)", seen, next, maxMB)}
+	return Decision{Raise: next, Seen: seen, Why: fmt.Sprintf("%s: raised to %d MB (max %d MB)", seen, next, maxMB)}
 }
