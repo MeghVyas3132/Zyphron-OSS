@@ -176,19 +176,20 @@ func TestReleaseContinuesWithServerDown(t *testing.T) {
 	rt, px := runtime.NewFake(), &recordingProxy{}
 	e := newEventServer(t, canaryPlan())
 	c := releaseCfg(t, e.srv.URL, rt, px)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	done := make(chan struct{})
 	go func() { _ = Run(ctx, c); close(done) }()
-	// The plan arrives, then the server goes away for the whole release.
-	for deadline := time.Now().Add(time.Second); !px.saw(map[string]int{"demo-web-r1-1": 95, "demo-web-r2-1": 5}); {
+	// The plan arrives, then the server goes away for the whole release. The
+	// deadlines are bounds for a loaded CI runner (the release takes ~300 ms).
+	for deadline := time.Now().Add(5 * time.Second); !px.saw(map[string]int{"demo-web-r1-1": 95, "demo-web-r2-1": 5}); {
 		if time.Now().After(deadline) {
 			t.Fatal("release never started")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	e.down.Store(true)
-	for deadline := time.Now().Add(time.Second); !px.saw(map[string]int{"demo-web-r2-1": 100}); {
+	for deadline := time.Now().Add(5 * time.Second); !px.saw(map[string]int{"demo-web-r2-1": 100}); {
 		if time.Now().After(deadline) {
 			t.Fatal("release did not finish while the server was down")
 		}
@@ -196,7 +197,7 @@ func TestReleaseContinuesWithServerDown(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond) // the watch ends: promoted, still queued
 	e.down.Store(false)
-	deadline := time.Now().Add(1500 * time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
 	for {
 		e.mu.Lock()
 		promoted := e.kind[release.KindPromoted]
