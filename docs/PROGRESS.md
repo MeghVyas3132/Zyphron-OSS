@@ -6,9 +6,9 @@ Updated at the end of every work session.
 ## Now
 - Phase 1c plan: [plans/2026-12-04-phase-1c-domains-selfdeploy.md](plans/2026-12-04-phase-1c-domains-selfdeploy.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: the Phase 1c final review (whole phase, `6992bea..HEAD`), then fix what it finds, each with a test that fails first.
-- Phase 1c Tasks 2-12 are done and pushed (Task 1 was dropped by the ruling in the plan). Next after the review:
-  Phase 1d (dashboard) starts only with the owner's design session (a gate); until then, gates listed below.
+- Phase 1c is done, final review included (standards + spec over `6992bea..HEAD`; fixes listed under Done).
+  Tasks 2-12 are done (Task 1 was dropped by the ruling in the plan).
+- Next: Phase 1d (dashboard) starts only with the owner's design session (a gate); until then, the gates listed below.
 - Phase 1b is done ([plan](plans/2026-12-04-phase-1b-builds-pipelines.md)), including its final review
 
 ## Done
@@ -237,6 +237,23 @@ Full list with costs in the Phase 1a ledger and commits.
   endpoint global); both are removable.
 - The self-deploy e2e test builds the binary on the host into the Dockerfile's final stage; CI builds
   `deploy/server/Dockerfile` itself in its own job.
+
+- Phase 1c final review outcome (each fix has a test that failed first):
+  - fixed: DNS token sealed and passed to Caddy by a tmpfs env file, not the plan (`plan.Container.EnvFile`,
+    system components only); keeper `/v1/whoami` check and one 60 s budget; keeper counts only a poll the
+    new server answered (release stamp) and fails without a probe; the agent emails a failed self-deploy
+    itself; OOM raise clamped to the ceiling and once an hour enforced by the server; expand-only lint
+    catches DROP/TYPE without COLUMN; dual-stack `--public-ip`; sslip.io/nip.io custom domains refused;
+    upgrade mirror and signature rule fixed at install, signer pinned to the release workflow on a tag,
+    downgrades refused without `--allow-downgrade`; watcher emails site changes the server missed; no SMTP
+    URL in argv; one meminfo parser; docs layout/architecture.
+  - not changed: the ask endpoint refuses `<base>` outside self-deploy (nothing serves it; the plan's
+    governing rule is "only hostnames Zyphron serves"); a re-PUT does not undo a raise unless `--memory` is
+    given (deploy sends only the flags given); the OOM rule keeps its ceiling check (tested; the server
+    enforces the ceiling too).
+  - kept beyond the plan: `server token create --kind owner|agent` too; self-deploy refuses replicas > 1
+    and release commands (blue-green of one server); the ballast runs the agent's static binary
+    bind-mounted into `alpine` (Docker cannot create a container from `scratch`, which is not an image); an unknown watch token gets 401.
 
 ## Decisions made without the owner (Phase 1b)
 Full list with costs in the Phase 1b ledger and commits.
