@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -20,6 +23,9 @@ func (b Builder) CheckArch(ctx context.Context, spec Spec) error {
 	arch := b.arch()
 	for _, ref := range baseImages(spec.Dockerfile) {
 		archs, err := b.platforms(ctx, ref)
+		if errors.Is(err, errNotPublic) {
+			continue // a registry on a private address: BuildKit pulls it, or says why not
+		}
 		if err != nil {
 			return fmt.Errorf("base image %s: %w", ref, err)
 		}
@@ -140,10 +146,38 @@ func (b Builder) platforms(ctx context.Context, s string) ([]string, error) {
 	return []string{cfg.Architecture}, nil
 }
 
+// errNotPublic is a connection the check refused: the address is not public.
+var errNotPublic = errors.New("not a public address")
+
+// publicAddr reports whether a is a public unicast address: not loopback,
+// private, link-local (the cloud metadata service), CGNAT, multicast or
+// unspecified.
+func publicAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsGlobalUnicast() && !a.IsPrivate() && !a.IsLoopback() && !a.IsLinkLocalUnicast() &&
+		!netip.MustParsePrefix("100.64.0.0/10").Contains(a)
+}
+
+// publicClient connects only to public addresses. The FROM host, its token
+// realm and any redirect are chosen by whoever pushes the Dockerfile, so the
+// check runs on the address actually dialled, after DNS.
+func publicClient() *http.Client {
+	d := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil || !publicAddr(ap.Addr()) {
+			return fmt.Errorf("%s: %w", address, errNotPublic)
+		}
+		return nil
+	}}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy, t.DialContext = nil, d.DialContext
+	return &http.Client{Timeout: 30 * time.Second, Transport: t}
+}
+
 func (b Builder) getJSON(ctx context.Context, r imageRef, path string, v any) error {
 	hc := b.HTTP
 	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+		hc = publicClient()
 	}
 	u := r.base() + "/v2/" + r.repo + path
 	token := ""

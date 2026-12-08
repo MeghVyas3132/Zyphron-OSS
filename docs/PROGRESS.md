@@ -236,6 +236,9 @@ Full list with costs in the Phase 1a ledger and commits.
   (`--self-*` flags) so the self-deploy test runs without root.
 - Staging needs one global `on_demand_tls` option on the edge besides the site file (Caddy keeps the ask
   endpoint global); both are removable.
+- The base-image architecture check connects only to public addresses (checked on the dialled
+  address, so DNS, redirects and token realms are covered) and ignores proxy settings; an image on a
+  private registry is not checked and is left to BuildKit.
 - Generated hosts can coincide (service `api` of project `x` and project `api-x` both make `api-x`):
   the compiler routes such a host to the first service, and the API refuses the change that would
   create the clash. Project and service names `pr-<n>[-...]` are kept for previews.
@@ -287,7 +290,6 @@ Full list with costs in the Phase 1b ledger and commits.
   - retention can delete a just-pushed image in the moment before its release exists
   - retention matches kept images on the `--registry` host; spelling it
     differently from `--pull-registry` would keep nothing
-  - `FROM` lines make the server fetch from any host (blind SSRF)
   - test jobs have no disk limit (Docker needs an XFS quota backend for one)
   - a newer push is decided by webhook arrival order, not commit order
   - shutting down can wait on GitHub retries during a GitHub outage
