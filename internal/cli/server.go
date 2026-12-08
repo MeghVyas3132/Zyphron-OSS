@@ -187,7 +187,7 @@ func newServerCmd() *cobra.Command {
 				runs = nil
 			}
 			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runs, RunStore: d, GitHub: ghCfg, Log: log,
-				Base: base, Domains: d, Cloudflare: cf,
+				Base: base, Domains: d, Adopted: d, Cloudflare: cf,
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
 			runner.Releaser, runner.Preview, runner.SetStack = releaser, releaser.Preview, d.SetStack

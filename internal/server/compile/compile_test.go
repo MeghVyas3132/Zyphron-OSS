@@ -3,6 +3,7 @@ package compile
 import (
 	"fmt"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -459,5 +460,22 @@ func TestPreviewHostNamesReserved(t *testing.T) {
 		if ReservedHost(n) {
 			t.Errorf("%s reserved", n)
 		}
+	}
+}
+
+// Adopted containers join the app network (so Caddy and services reach them)
+// and keep everything else they were adopted with.
+func TestCompileAdopted(t *testing.T) {
+	spec := &plan.AdoptedSpec{ImageID: "sha256:pg16"}
+	snap := Snapshot{Projects: []Project{{Name: "shop", Adopted: []plan.Adopted{
+		{Name: "legacy-db-1", ID: "abc", ComposeProject: "legacy", ComposeService: "db", MemoryMB: 512, Restart: "unless-stopped", Spec: spec}}}}}
+	p := Compile(snap, base)
+	want := []plan.Adopted{{Name: "legacy-db-1", Project: "shop", ID: "abc", ComposeProject: "legacy", ComposeService: "db",
+		Networks: []string{"zyphron"}, MemoryMB: 512, Restart: "unless-stopped", Spec: spec}}
+	if !reflect.DeepEqual(p.Adopted, want) {
+		t.Fatalf("adopted %+v", p.Adopted)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }

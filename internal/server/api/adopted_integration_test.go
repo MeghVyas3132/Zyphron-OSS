@@ -1,0 +1,56 @@
+//go:build integration
+
+package api
+
+import (
+	"net/http"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// Adopting puts the container in the plan; the agent's first report records
+// what it runs, which the next plan carries for drift checks; forgetting
+// takes it out of the plan.
+func TestAdoptAPI(t *testing.T) {
+	e := newEnv(t, 0)
+	e.call("POST", "/v1/projects", `{"name":"shop"}`, http.StatusCreated)
+	e.call("POST", "/v1/projects/shop/adopted", `{"name":"bad name"}`, http.StatusBadRequest)
+	e.call("POST", "/v1/projects/shop/adopted", `{"name":"legacy-db-1","restart":"sometimes"}`, http.StatusBadRequest)
+	e.call("POST", "/v1/projects/nope/adopted", `{"name":"legacy-db-1"}`, http.StatusNotFound)
+	e.call("POST", "/v1/projects/shop/adopted", `{"name":"legacy-db-1","memory_mb":512,"restart":"unless-stopped"}`, http.StatusCreated)
+	e.call("POST", "/v1/projects/shop/adopted", `{"name":"legacy-db-1"}`, http.StatusConflict)
+	e.call("PUT", "/v1/plan", `{"containers":[],"routes":[],"adopted":[{"name":"x","project":"shop"}]}`, http.StatusBadRequest)
+	p := e.plan()
+	if len(p.Adopted) != 1 || p.Adopted[0].Name != "legacy-db-1" || p.Adopted[0].Spec != nil || p.Adopted[0].Networks[0] != "zyphron" {
+		t.Fatalf("plan after adopt %+v", p.Adopted)
+	}
+
+	status := `{"revision":` + strconv.FormatInt(p.Revision, 10) + `,"observed_at":"` + time.Now().UTC().Format(time.RFC3339Nano) + `",
+		"adopted":{"legacy-db-1":{"id":"abc","compose_project":"legacy","compose_service":"db","spec":{"image_id":"sha256:pg16"}}}}`
+	if rec := do(t, e.h, "POST", "/v1/agent/status", e.agent, status); rec.Code != http.StatusNoContent {
+		t.Fatalf("status %d %s", rec.Code, rec.Body)
+	}
+	p2 := e.plan()
+	if p2.Revision == p.Revision || len(p2.Adopted) != 1 || p2.Adopted[0].Spec == nil || p2.Adopted[0].Spec.ImageID != "sha256:pg16" ||
+		p2.Adopted[0].ID != "abc" || p2.Adopted[0].ComposeProject != "legacy" {
+		t.Fatalf("plan after the first report %+v", p2.Adopted)
+	}
+	// A later report (say, after drift) records nothing and publishes nothing.
+	if rec := do(t, e.h, "POST", "/v1/agent/status", e.agent, status); rec.Code != http.StatusNoContent {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if e.plan().Revision != p2.Revision {
+		t.Fatal("a repeated report published a plan")
+	}
+
+	list := e.call("GET", "/v1/projects/shop/adopted", "", http.StatusOK)
+	if items, _ := list["adopted"].([]any); len(items) != 1 {
+		t.Fatalf("list %v", list)
+	}
+	e.call("DELETE", "/v1/projects/shop/adopted/legacy-db-1", "", http.StatusNoContent)
+	e.call("DELETE", "/v1/projects/shop/adopted/legacy-db-1", "", http.StatusNotFound)
+	if p := e.plan(); len(p.Adopted) != 0 {
+		t.Fatalf("plan after forget %+v", p.Adopted)
+	}
+}

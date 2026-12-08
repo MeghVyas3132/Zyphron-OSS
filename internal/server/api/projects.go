@@ -45,6 +45,7 @@ type Config struct {
 	RunStore      RunStore
 	GitHub        *GitHubConfig // nil: no GitHub routes
 	Domains       DomainStore   // nil: no custom domain API (needs Model)
+	Adopted       AdoptStore    // nil: no adopted containers (needs Model)
 	Cloudflare    Proxier       // nil: no Cloudflare token; the switch answers 409
 	// PreviewGone runs (in the background) after a preview is removed:
 	// deleting its images.
@@ -86,7 +87,7 @@ func ownerPart(p plan.Plan) plan.Plan {
 }
 
 func merge(owner, compiled plan.Plan) plan.Plan {
-	out := plan.Plan{Containers: owner.Containers, Services: compiled.Services,
+	out := plan.Plan{Containers: owner.Containers, Services: compiled.Services, Adopted: compiled.Adopted,
 		Routes: append(slices.Clone(owner.Routes), compiled.Routes...), Networks: slices.Clone(owner.Networks)}
 	for _, n := range compiled.Networks {
 		if n != "" && !slices.Contains(out.Networks, n) {

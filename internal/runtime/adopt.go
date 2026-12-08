@@ -112,12 +112,13 @@ func (d *Docker) Connect(ctx context.Context, network, id string) error {
 }
 
 // Update changes a running container's limits and restart policy in place.
-// Zero limits mean unlimited; an empty restart policy is left as it is.
+// A zero limit or empty policy leaves the container's own (Docker ignores
+// zero values in an update).
 func (d *Docker) Update(ctx context.Context, id string, memoryMB int, cpus float64, restart string) error {
-	mem := int64(memoryMB) * 1024 * 1024
-	opts := client.ContainerUpdateOptions{Resources: &container.Resources{Memory: mem, MemorySwap: mem, NanoCPUs: int64(cpus * 1e9)}}
-	if memoryMB == 0 {
-		opts.Resources.MemorySwap = 0
+	opts := client.ContainerUpdateOptions{Resources: &container.Resources{NanoCPUs: int64(cpus * 1e9)}}
+	if memoryMB != 0 {
+		mem := int64(memoryMB) * 1024 * 1024
+		opts.Resources.Memory, opts.Resources.MemorySwap = mem, mem
 	}
 	if restart != "" {
 		opts.RestartPolicy = &container.RestartPolicy{Name: container.RestartPolicyMode(restart)}

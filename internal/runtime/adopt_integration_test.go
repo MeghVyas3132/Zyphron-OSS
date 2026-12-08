@@ -69,6 +69,13 @@ func TestAdoptLiveChanges(t *testing.T) {
 	if !slices.Contains(after.Networks, netName) || after.MemoryMB != 96 || after.CPUs != 0.5 || after.Restart != "unless-stopped" {
 		t.Fatalf("after live changes: %+v", after)
 	}
+	// Zero limits and no policy keep what the container has.
+	if err := rt.Update(ctx, id, 0, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if kept, _ := rt.Inspect(ctx, id); kept.MemoryMB != 96 || kept.CPUs != 0.5 || kept.Restart != "unless-stopped" {
+		t.Fatalf("a zero update changed the container: %+v", kept)
+	}
 	if !after.Started.Equal(before.Started) || !after.Running {
 		t.Fatalf("the container was restarted: started %v, then %v", before.Started, after.Started)
 	}

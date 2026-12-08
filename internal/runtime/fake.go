@@ -290,7 +290,12 @@ func (f *Fake) Update(_ context.Context, id string, memoryMB int, cpus float64, 
 	if !ok {
 		return fmt.Errorf("%s: %w", id, ErrNoContainer)
 	}
-	d.MemoryMB, d.CPUs = memoryMB, cpus
+	if memoryMB != 0 {
+		d.MemoryMB = memoryMB
+	}
+	if cpus != 0 {
+		d.CPUs = cpus
+	}
 	if restart != "" {
 		d.Restart = restart
 	}

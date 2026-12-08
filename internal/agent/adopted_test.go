@@ -124,3 +124,19 @@ func TestAgentReportsAdopted(t *testing.T) {
 		t.Fatalf("adopted container %+v", in)
 	}
 }
+
+// Limits not given keep the container's own: nothing is updated.
+func TestAdoptedUnsetLimitsKept(t *testing.T) {
+	rt := runtime.NewFake()
+	id := rt.AddInspected(runtime.Inspected{Name: "store", Image: "minio", Running: true, MemoryMB: 256, CPUs: 1, Restart: "always"})
+	s := &adoptState{}
+	s.pass(context.Background(), rt, rt, []plan.Adopted{{Name: "store", Project: "shop", ID: id}})
+	for _, c := range rt.Calls {
+		if strings.HasPrefix(c, "update ") {
+			t.Fatalf("updated a container with no limits asked: %v", rt.Calls)
+		}
+	}
+	if in, _ := rt.Inspect(context.Background(), id); in.MemoryMB != 256 || in.CPUs != 1 || in.Restart != "always" {
+		t.Fatalf("container's own settings changed: %+v", in)
+	}
+}

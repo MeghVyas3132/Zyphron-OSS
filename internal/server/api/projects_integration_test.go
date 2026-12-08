@@ -48,7 +48,7 @@ func newEnv(t *testing.T, allocatableMB int) *env {
 	owner, _ := d.CreateToken(ctx, "owner")
 	agent, _ := d.CreateToken(ctx, "agent")
 	e := &env{t: t, d: d, owner: owner, agent: agent, gone: make(chan string, 10)}
-	e.h, e.rel = NewServer(Config{Store: d, Model: d, Domains: d, AllocatableMB: allocatableMB,
+	e.h, e.rel = NewServer(Config{Store: d, Model: d, Domains: d, Adopted: d, AllocatableMB: allocatableMB,
 		Base: compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256,
 			PublicIP: netip.MustParseAddr("203.0.113.7")},
 		PreviewGone: func(_ context.Context, project, service string) { e.gone <- project + "/" + service }})

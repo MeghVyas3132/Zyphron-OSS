@@ -17,6 +17,8 @@ type Status struct {
 
 // ObservedAdopted is an adopted container as the agent found it.
 type ObservedAdopted struct {
-	ID   string      `json:"id"`
-	Spec AdoptedSpec `json:"spec"`
+	ID             string      `json:"id"`
+	ComposeProject string      `json:"compose_project,omitempty"`
+	ComposeService string      `json:"compose_service,omitempty"`
+	Spec           AdoptedSpec `json:"spec"`
 }

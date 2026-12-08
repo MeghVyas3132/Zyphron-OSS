@@ -63,6 +63,12 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		mux.Handle("GET /v1/projects/{p}/services/{s}/releases", s.auth("owner", s.listReleases))
 		mux.Handle("GET /v1/events", s.auth("owner", s.listEvents))
 		mux.Handle("POST /v1/agent/resources", s.auth("agent", s.raiseMemory))
+		if cfg.Adopted != nil {
+			s.adopted = cfg.Adopted
+			mux.Handle("POST /v1/projects/{p}/adopted", s.auth("owner", s.adopt))
+			mux.Handle("GET /v1/projects/{p}/adopted", s.auth("owner", s.listAdopted))
+			mux.Handle("DELETE /v1/projects/{p}/adopted/{name}", s.auth("owner", s.forgetAdopted))
+		}
 		if cfg.Domains != nil {
 			s.domains = cfg.Domains
 			mux.Handle("POST /v1/projects/{p}/domains", s.auth("owner", s.addDomain))
@@ -131,6 +137,7 @@ type server struct {
 	github          *GitHubConfig
 	previewGoneHook func(ctx context.Context, project, service string)
 	domains         DomainStore
+	adopted         AdoptStore
 	cloudflare      Proxier
 	states          *setupStates
 	after           func(context.Context) // after a promotion (retention)
@@ -268,6 +275,10 @@ func (s *server) postStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	if err := s.recordAdopted(r.Context(), st.Adopted); err != nil {
+		// The next report (every pass) records it again.
+		s.log.Error("record adopted containers", "err", err)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -279,6 +290,10 @@ func (s *server) putPlan(w http.ResponseWriter, r *http.Request) {
 	p.Revision = 0
 	if len(p.Services) > 0 {
 		writeError(w, http.StatusBadRequest, "services are not written by hand: create them with /v1/projects and deploy them")
+		return
+	}
+	if len(p.Adopted) > 0 {
+		writeError(w, http.StatusBadRequest, "adopted containers are not written by hand: adopt them with /v1/projects/{p}/adopted")
 		return
 	}
 	if err := p.Validate(); err != nil {

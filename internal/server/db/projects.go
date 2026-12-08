@@ -284,7 +284,22 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 		p := &snap.Projects[len(snap.Projects)-1]
 		p.Services = append(p.Services, s)
 	}
-	return snap, rows.Err()
+	if err := rows.Err(); err != nil {
+		return snap, err
+	}
+	rows.Close()
+	adopted, err := d.ListAdopted(ctx, "")
+	if err != nil {
+		return snap, err
+	}
+	for _, a := range adopted {
+		for i := range snap.Projects {
+			if snap.Projects[i].Name == a.Project {
+				snap.Projects[i].Adopted = append(snap.Projects[i].Adopted, a)
+			}
+		}
+	}
+	return snap, nil
 }
 
 // Releases lists a service's releases, newest first (at most 100).

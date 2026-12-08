@@ -66,11 +66,13 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 				_ = ad.Connect(ctx, n, in.ID)
 			}
 		}
-		if in.MemoryMB != a.MemoryMB || in.CPUs != a.CPUs || (a.Restart != "" && a.Restart != in.Restart) {
+		// Limits and a policy not given keep the container's own.
+		if (a.MemoryMB != 0 && in.MemoryMB != a.MemoryMB) || (a.CPUs != 0 && in.CPUs != a.CPUs) || (a.Restart != "" && a.Restart != in.Restart) {
 			_ = ad.Update(ctx, in.ID, a.MemoryMB, a.CPUs, a.Restart)
 		}
 		spec := plan.AdoptedSpec{ImageID: in.ImageID, Env: in.Env, Mounts: in.Mounts, Ports: in.Ports}
-		seen[a.Name] = plan.ObservedAdopted{ID: in.ID, Spec: spec}
+		seen[a.Name] = plan.ObservedAdopted{ID: in.ID, Spec: spec,
+			ComposeProject: in.Labels[composeProjectLabel], ComposeService: in.Labels[composeServiceLabel]}
 		if a.Spec == nil {
 			continue
 		}

@@ -90,6 +90,8 @@ type Project struct {
 	Name       string
 	Cloudflare bool      // behind Cloudflare's proxy (zyphron projects cloudflare)
 	Services   []Service // in creation order: the first routed one gets the bare project name
+	// Adopted are containers Zyphron did not create (design §7.17).
+	Adopted []plan.Adopted
 }
 
 // Service is a deployable app with its releases.
@@ -161,6 +163,11 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 	var clashes []Clash
 	owner := map[string]string{}
 	for _, proj := range snap.Projects {
+		for _, a := range proj.Adopted {
+			a.Project = proj.Name
+			a.Networks = []string{base.Network}
+			p.Adopted = append(p.Adopted, a)
+		}
 		bareTaken := false
 		for _, s := range proj.Services {
 			if s.Stable == nil && s.Candidate == nil {
