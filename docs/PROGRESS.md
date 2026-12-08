@@ -290,9 +290,6 @@ Full list with costs in the Phase 1b ledger and commits.
 ## Known small issues (deferred)
 - From the Phase 1b review:
   - test jobs have no disk limit (Docker needs an XFS quota backend for one)
-- From the Phase 1a review:
-- Missing tests: malformed or hung server responses, proxy retry at agent level,
-  real Caddy over the Unix socket.
 
 ## Gates that need the owner
 These are never done automatically:
