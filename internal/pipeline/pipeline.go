@@ -50,7 +50,14 @@ type Request struct {
 	Repo    string `json:"repo,omitempty"` // where the source comes from (the Source decides)
 	// Installation is the GitHub App installation that can read Repo.
 	Installation int64 `json:"installation,omitempty"`
+	// Before is the commit a push replaced on Branch; Forced marks a force push.
+	Before string `json:"before,omitempty"`
+	Forced bool   `json:"forced,omitempty"`
 }
+
+// ErrSuperseded is a push whose commit a newer push already replaced (its
+// webhook arrived late): it starts nothing.
+var ErrSuperseded = errors.New("a newer push already replaced this commit")
 
 // Run is a pipeline run as stored.
 type Run struct {
@@ -68,6 +75,8 @@ type Store interface {
 	SetStep(ctx context.Context, id, step, status string) error
 	AppendLog(ctx context.Context, id, step string, b []byte) error
 	RequireTests(ctx context.Context, project, service string) (bool, error)
+	// Superseded reports whether a run on branch was a push that replaced ref.
+	Superseded(ctx context.Context, project, service, branch, ref string) (bool, error)
 }
 
 // Source checks out a request's code into dir and returns the commit.
@@ -135,8 +144,18 @@ type active struct {
 }
 
 // Start records a run and begins it. A run still going on the same project,
-// service and branch is cancelled: the newer commit wins.
+// service and branch is cancelled: the newer commit wins. A push whose commit
+// a recorded push already replaced is refused with ErrSuperseded.
 func (r *Runner) Start(ctx context.Context, req Request) (string, error) {
+	if req.Branch != "" && req.Ref != "" && !req.Forced {
+		stale, err := r.Store.Superseded(ctx, req.Project, req.Service, req.Branch, req.Ref)
+		if err != nil {
+			return "", err
+		}
+		if stale {
+			return "", ErrSuperseded
+		}
+	}
 	id, err := r.Store.CreateRun(ctx, Run{Request: req})
 	if err != nil {
 		return "", err

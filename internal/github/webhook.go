@@ -147,8 +147,10 @@ type repoRef struct {
 func (h *Webhook) push(ctx context.Context, body []byte) (int, error) {
 	var ev struct {
 		Ref          string  `json:"ref"`
+		Before       string  `json:"before"`
 		After        string  `json:"after"`
 		Deleted      bool    `json:"deleted"`
+		Forced       bool    `json:"forced"`
 		Repository   repoRef `json:"repository"`
 		Installation struct {
 			ID int64 `json:"id"`
@@ -171,7 +173,11 @@ func (h *Webhook) push(ctx context.Context, body []byte) (int, error) {
 			continue
 		}
 		id, err := h.Runs.Start(ctx, pipeline.Request{Project: l.Project, Service: l.Service, Trigger: "push", Ref: ev.After,
-			Branch: branch, Repo: ev.Repository.FullName, Installation: ev.Installation.ID})
+			Branch: branch, Repo: ev.Repository.FullName, Installation: ev.Installation.ID, Before: ev.Before, Forced: ev.Forced})
+		if errors.Is(err, pipeline.ErrSuperseded) {
+			h.log().Info("push arrived after a newer one; nothing to run", "repo", ev.Repository.FullName, "branch", branch, "commit", ev.After)
+			continue
+		}
 		if err != nil {
 			return n, err
 		}

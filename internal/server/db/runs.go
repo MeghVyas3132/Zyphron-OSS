@@ -23,6 +23,7 @@ type Run struct {
 	Branch     string     `json:"branch,omitempty"`
 	PR         int        `json:"pr,omitempty"`
 	Repo       string     `json:"repo,omitempty"`
+	Before     string     `json:"before,omitempty"` // the commit a push replaced
 	Status     string     `json:"status"`
 	CreatedAt  time.Time  `json:"created_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
@@ -58,8 +59,8 @@ func newRunID() string {
 func (d *DB) CreateRun(ctx context.Context, r Run, steps []string) (string, error) {
 	id := newRunID()
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `insert into runs (id, project, service, trigger, ref, branch, pr, repo)
-			values ($1, $2, $3, $4, $5, $6, $7, $8)`, id, r.Project, r.Service, r.Trigger, r.Ref, r.Branch, r.PR, r.Repo); err != nil {
+		if _, err := tx.Exec(ctx, `insert into runs (id, project, service, trigger, ref, branch, pr, repo, before_sha)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, id, r.Project, r.Service, r.Trigger, r.Ref, r.Branch, r.PR, r.Repo, r.Before); err != nil {
 			return err
 		}
 		for i, s := range steps {
@@ -172,6 +173,14 @@ func (d *DB) RunLogs(ctx context.Context, id string, after int64) ([]RunLogChunk
 		err := r.Scan(&c.Seq, &c.Step, &c.Data, &c.At)
 		return c, err
 	})
+}
+
+// Superseded reports whether a run on branch was a push that replaced ref.
+func (d *DB) Superseded(ctx context.Context, project, service, branch, ref string) (bool, error) {
+	var stale bool
+	err := d.pool.QueryRow(ctx, `select exists (select 1 from runs where project = $1 and service = $2 and branch = $3
+		and before_sha = $4 and before_sha <> '')`, project, service, branch, ref).Scan(&stale)
+	return stale, err
 }
 
 // ActiveRuns returns the ids of service's unfinished production runs (pull

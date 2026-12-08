@@ -12,7 +12,12 @@ type DBStore struct{ DB *db.DB }
 // CreateRun implements Store.
 func (s DBStore) CreateRun(ctx context.Context, r Run) (string, error) {
 	return s.DB.CreateRun(ctx, db.Run{Project: r.Project, Service: r.Service, Trigger: r.Trigger, Ref: r.Ref,
-		Branch: r.Branch, PR: r.PR, Repo: r.Repo}, Steps)
+		Branch: r.Branch, PR: r.PR, Repo: r.Repo, Before: r.Before}, Steps)
+}
+
+// Superseded implements Store.
+func (s DBStore) Superseded(ctx context.Context, project, service, branch, ref string) (bool, error) {
+	return s.DB.Superseded(ctx, project, service, branch, ref)
 }
 
 // SetRun implements Store.

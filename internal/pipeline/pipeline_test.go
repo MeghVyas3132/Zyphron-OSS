@@ -45,6 +45,17 @@ func (m *memStore) CreateRun(_ context.Context, r Run) (string, error) {
 	return r.ID, nil
 }
 
+func (m *memStore) Superseded(_ context.Context, project, service, branch, ref string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.runs {
+		if r.Project == project && r.Service == service && r.Branch == branch && r.Before == ref {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (m *memStore) SetRun(_ context.Context, id, status string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -285,6 +296,36 @@ func TestNewPushCancelsSupersededRun(t *testing.T) {
 	}
 	g.r.Cancel(other)
 	g.r.Wait(other)
+}
+
+// Webhooks can arrive out of order: a push whose commit a newer push already
+// replaced (the newer one's "before") starts nothing and cancels nothing. A
+// force push back to that commit is meant, and runs.
+func TestOlderPushArrivingLateIsIgnored(t *testing.T) {
+	g := newRig(t, nodeApp)
+	g.r.Concurrency = 3
+	g.jobs.block, g.jobs.began = true, make(chan struct{}, 1)
+	newer, err := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "push", Branch: "main", Ref: "b", Before: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-g.jobs.began
+	if _, err := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "push", Branch: "main", Ref: "a", Before: "0"}); !errors.Is(err, ErrSuperseded) {
+		t.Fatalf("late older push: %v", err)
+	}
+	if st, _, _ := g.store.status(newer); st != StatusRunning {
+		t.Fatalf("the newer run is %s", st)
+	}
+	g.jobs.mu.Lock()
+	g.jobs.block = false
+	g.jobs.mu.Unlock()
+	forced, err := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "push", Branch: "main", Ref: "a", Before: "b", Forced: true})
+	if err != nil {
+		t.Fatalf("force push back: %v", err)
+	}
+	if st, _, logs := waitDone(t, g, forced); st != StatusPassed {
+		t.Fatalf("forced run: %s\n%s", st, logs)
+	}
 }
 
 func TestCancelledRunNeverReleases(t *testing.T) {

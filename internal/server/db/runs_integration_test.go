@@ -138,3 +138,17 @@ func TestActiveRuns(t *testing.T) {
 		t.Fatalf("active runs %v, %v; want [%s]", ids, err, live)
 	}
 }
+
+func TestSupersededPush(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	_, _ = d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "b", Branch: "main", Before: "a"}, pipelineSteps)
+	for _, c := range []struct {
+		branch, ref string
+		want        bool
+	}{{"main", "a", true}, {"main", "b", false}, {"dev", "a", false}, {"main", "", false}} {
+		if got, err := d.Superseded(ctx, "shop", "web", c.branch, c.ref); err != nil || got != c.want {
+			t.Fatalf("%s@%s: %v, %v", c.ref, c.branch, got, err)
+		}
+	}
+}

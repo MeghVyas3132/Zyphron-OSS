@@ -51,9 +51,10 @@ func (h *hookStore) LinksForRepo(_ context.Context, repo string) ([]Link, error)
 func (h *hookStore) WebhookSecret(context.Context) ([]byte, error) { return []byte("s3cret"), nil }
 
 type starter struct {
-	mu   sync.Mutex
-	reqs []pipeline.Request
-	fail bool
+	mu    sync.Mutex
+	reqs  []pipeline.Request
+	fail  bool
+	stale bool
 }
 
 func (s *starter) Start(_ context.Context, r pipeline.Request) (string, error) {
@@ -61,6 +62,9 @@ func (s *starter) Start(_ context.Context, r pipeline.Request) (string, error) {
 	defer s.mu.Unlock()
 	if s.fail {
 		return "", errors.New("database down")
+	}
+	if s.stale {
+		return "", pipeline.ErrSuperseded
 	}
 	s.reqs = append(s.reqs, r)
 	return "p1", nil
@@ -194,5 +198,17 @@ func TestPullRequestEvents(t *testing.T) {
 	}
 	if code := deliver(h, "ping", "ping", `{}`, sign(`{}`)); code != http.StatusOK {
 		t.Fatalf("ping: %d", code)
+	}
+}
+
+// A push older than one already run (its webhook arrived late) is not an
+// error: GitHub must not redeliver it.
+func TestLatePushIsAcknowledged(t *testing.T) {
+	h, st, _ := newHook()
+	st.stale = true
+	body := `{"ref":"refs/heads/main","before":"0000000000000000000000000000000000000000","after":"1111111111111111111111111111111111111111",
+	"repository":{"full_name":"acme/shop"},"installation":{"id":7}}`
+	if code := deliver(h, "push", "late", body, sign(body)); code != http.StatusOK {
+		t.Fatalf("late push: %d", code)
 	}
 }
