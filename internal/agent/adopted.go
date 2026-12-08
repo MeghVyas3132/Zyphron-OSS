@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/compose"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
@@ -18,11 +19,6 @@ const (
 	KindAdoptedMissing = "incident.adopted_missing"
 	KindAdoptedDrift   = "incident.adopted_drift"
 	KindAdoptedDown    = "incident.adopted_down"
-)
-
-const (
-	composeProjectLabel = "com.docker.compose.project"
-	composeServiceLabel = "com.docker.compose.service"
 )
 
 // adoptState remembers what was reported about adopted containers, so each
@@ -63,7 +59,8 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 			delete(s.missing, a.Name)
 			event(a, KindAdoptedMissing+".resolved", fmt.Sprintf("adopted container %s is back (%s)", a.Name, short(in.ID)))
 		}
-		switch down := !in.Running || in.Health == "unhealthy"; {
+		down := !in.Running || in.Health == "unhealthy"
+		switch {
 		case down && !s.down[a.Name]:
 			state := "stopped"
 			if in.Running {
@@ -73,7 +70,7 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 		case !down && s.down[a.Name]:
 			event(a, KindAdoptedDown+".resolved", fmt.Sprintf("adopted container %s is running again", a.Name))
 		}
-		s.down[a.Name] = !in.Running || in.Health == "unhealthy"
+		s.down[a.Name] = down
 		for _, n := range a.Networks {
 			if rt.EnsureNetwork(ctx, n) == nil {
 				_ = ad.Connect(ctx, n, in.ID)
@@ -85,7 +82,7 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 		}
 		spec := plan.AdoptedSpec{ImageID: in.ImageID, Env: in.Env, Mounts: in.Mounts, Ports: in.Ports}
 		seen[a.Name] = plan.ObservedAdopted{ID: in.ID, Spec: spec,
-			ComposeProject: in.Labels[composeProjectLabel], ComposeService: in.Labels[composeServiceLabel]}
+			ComposeProject: in.Labels[compose.LabelProject], ComposeService: in.Labels[compose.LabelService]}
 		if a.Spec == nil {
 			continue
 		}
@@ -114,7 +111,7 @@ func find(ctx context.Context, rt runtime.Runtime, ad runtime.Adopter, a plan.Ad
 		return runtime.Inspected{}, err
 	}
 	for _, o := range obs {
-		if a.ComposeProject != "" && o.Labels[composeProjectLabel] == a.ComposeProject && o.Labels[composeServiceLabel] == a.ComposeService {
+		if a.ComposeProject != "" && o.Labels[compose.LabelProject] == a.ComposeProject && o.Labels[compose.LabelService] == a.ComposeService {
 			return ad.Inspect(ctx, o.ID)
 		}
 	}

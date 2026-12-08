@@ -10,11 +10,12 @@
 - `internal/cli` — commands (`server` (`init`, `token create`), `agent` (`upgrade`), `plan`,
   `backup`, `projects`, `services` (`set`, `link`, `unlink`), `deploy`, `releases`,
   `promote`/`pause`/`resume`/`abort`/`rollback`, `events`, `run`, `runs`, `logs`,
-  `github setup`, `domains`, `dns`, `ballast`, `watch`, `version`)
+  `github setup`, `domains`, `dns`, `ballast`, `watch`, `adopt`, `adopted` (`list`, `forget`),
+  `import` (`compose`, `archive`), `version`)
 - `internal/plan` — the node plan: the contract between server and agent
 - `internal/runtime` — Docker access (only the agent uses it)
 - `internal/proxy` — Caddy configuration through its admin API
-- `internal/agent` — plan store, reconciler, agent loop, event queue
+- `internal/agent` — plan store, reconciler, agent loop, event queue, adopted containers, cron jobs
 - `internal/agent/metrics` — Caddy access-log tail and per-version request windows
 - `internal/agent/resources` — OOM rule, host pressure, ballast
 - `internal/release` — release state machine and analysis (runs in the agent)
@@ -31,7 +32,9 @@
 - `internal/github` — the GitHub App: auth, webhooks, tarball checkout, Check Runs, Deployments, PR comments
 - `internal/registry` — zot client and image retention
 - `internal/notify` — email (SMTP, Resend) about release decisions
-- `internal/backup` — restic backups and restore tests
+- `internal/backup` — restic backups and restore tests (Zyphron's database and adopted ones)
+- `internal/compose` — proposals for moving a running Compose project in, and archiving its directory
+- `internal/cron` — five-field cron schedules (the agent runs services' cron jobs)
 - `deploy/` — systemd units, system components, edge handover scripts
 - Legacy TypeScript: `backend/`, `cli/`, `landing/`, `helm/` (reference only)
 
