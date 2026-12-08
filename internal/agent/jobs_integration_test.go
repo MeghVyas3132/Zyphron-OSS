@@ -80,3 +80,19 @@ func TestCancelledJobStops(t *testing.T) {
 	}
 	noJobContainer(t, d, "jcancel")
 }
+
+// A project's tests cannot fork-bomb the host: test jobs have a PIDs limit,
+// and no swap beyond their memory limit.
+func TestJobLimits(t *testing.T) {
+	srv, url := newJobServer(t, plan.Job{ID: "jlimits", Image: "alpine:3.22", MemoryMB: 64,
+		Cmd: []string{"sh", "-c", "echo pids=$(cat /sys/fs/cgroup/pids.max) swap=$(cat /sys/fs/cgroup/memory.swap.max 2>/dev/null || echo none)"}})
+	dockerWorker(t, url, t.TempDir())
+	o := srv.wait(t, 3*time.Minute)
+	l := srv.log("jlimits")
+	if o.res.ExitCode != 0 || !strings.Contains(l, "pids=1024") {
+		t.Fatalf("result %+v\n%s", o.res, l)
+	}
+	if strings.Contains(l, "swap=") && !strings.Contains(l, "swap=0") && !strings.Contains(l, "swap=none") {
+		t.Fatalf("swap beyond the memory limit: %s", l)
+	}
+}

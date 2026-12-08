@@ -23,6 +23,10 @@ import (
 const LabelTestJob = "art.zyphron.test-job"
 
 // Job defaults (spec §7.5: 1 CPU, 2 GB, below live apps).
+// jobPids caps a test job's processes: generous for parallel test runners,
+// far below what would starve the host's apps.
+const jobPids = 1024
+
 const (
 	jobWorkdir   = "/src"
 	jobMemoryMB  = 2048
@@ -134,7 +138,7 @@ func (w *jobWorker) run(ctx context.Context, c Client, j plan.Job) plan.JobResul
 	}
 
 	rj := runtime.Job{Image: j.Image, Cmd: j.Cmd, Env: j.Env, Workdir: j.Workdir, MemoryMB: j.MemoryMB, CPUs: j.CPUs,
-		CPUShares: jobCPUShares, Labels: map[string]string{LabelTestJob: j.ID}, SecurityOpt: []string{"no-new-privileges:true"}}
+		CPUShares: jobCPUShares, Pids: jobPids, Labels: map[string]string{LabelTestJob: j.ID}, SecurityOpt: []string{"no-new-privileges:true"}}
 	if rj.Workdir == "" {
 		rj.Workdir = jobWorkdir
 	}

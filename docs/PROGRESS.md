@@ -287,7 +287,7 @@ Full list with costs in the Phase 1b ledger and commits.
   - retention matches kept images on the `--registry` host; spelling it
     differently from `--pull-registry` would keep nothing
   - `FROM` lines make the server fetch from any host (blind SSRF)
-  - test jobs have no PIDs or disk limit
+  - test jobs have no disk limit (Docker needs an XFS quota backend for one)
   - a service named `pr-3` (or project `pr-3-shop`) can take pull request 3's preview host
   - a newer push is decided by webhook arrival order, not commit order
   - shutting down can wait on GitHub retries during a GitHub outage
@@ -308,9 +308,7 @@ Full list with costs in the Phase 1b ledger and commits.
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the
   restore-test Postgres has no memory limit; backup images are always pulled.
 - Plan validation does not check empty names, service name characters or mount targets.
-- The end-to-end test reconciles the developer's real Docker; scope it by label.
-- `plan apply --token` puts the token in argv.
-- install.sh's cosign identity accepts any workflow; actions pinned by tag, not SHA.
+- GitHub Actions in the workflows are pinned by tag, not SHA.
 - A stale Caddy admin socket after an unclean exit is not cleaned up.
 - `Route.TLS` is unused.
 - Missing tests: malformed or hung server responses, proxy retry at agent level,

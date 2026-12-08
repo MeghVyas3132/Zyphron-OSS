@@ -29,6 +29,7 @@ type Job struct {
 	MemoryMB  int
 	CPUs      float64
 	CPUShares int64
+	Pids      int64             // most processes at once (a fork bomb stops here)
 	Labels    map[string]string // added to the job label
 	// SecurityOpt are Docker security options, e.g. no-new-privileges:true.
 	SecurityOpt []string
@@ -38,6 +39,12 @@ func (j Job) hostConfig() *container.HostConfig {
 	hc := &container.HostConfig{Binds: j.Binds, Resources: container.Resources{
 		Memory: int64(j.MemoryMB) * 1024 * 1024, NanoCPUs: int64(j.CPUs * 1e9), CPUShares: j.CPUShares,
 	}, SecurityOpt: j.SecurityOpt}
+	if j.MemoryMB > 0 {
+		hc.MemorySwap = hc.Memory // no swap beyond the limit
+	}
+	if j.Pids > 0 {
+		hc.PidsLimit = &j.Pids
+	}
 	if j.Network != "" {
 		hc.NetworkMode = container.NetworkMode(j.Network)
 	}
