@@ -142,3 +142,34 @@ func TestEnvFileOnlyForSystemComponents(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestValidateAdopted(t *testing.T) {
+	ok := minimal()
+	ok.Adopted = []Adopted{{Name: "legacy-db-1", Project: "shop", Networks: []string{"zyphron-shop"}, MemoryMB: 512, Restart: "unless-stopped"}}
+	// An adopted container can take traffic: a route may name it.
+	ok.Routes = append(ok.Routes, Route{Hosts: []string{"files.example.com"}, Upstreams: []Upstream{{Service: "legacy-db-1", Port: 9000, Weight: 1}}})
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("valid adopted container refused: %v", err)
+	}
+	for name, mutate := range map[string]func(*Adopted){
+		"no name":          func(a *Adopted) { a.Name = "" },
+		"bad name":         func(a *Adopted) { a.Name = "a b" },
+		"no project":       func(a *Adopted) { a.Project = "" },
+		"bad restart":      func(a *Adopted) { a.Restart = "sometimes" },
+		"negative limit":   func(a *Adopted) { a.MemoryMB = -1 },
+		"bad network":      func(a *Adopted) { a.Networks = []string{""} },
+		"also a container": func(a *Adopted) { a.Name = "web" },
+	} {
+		p := ok
+		p.Adopted = []Adopted{ok.Adopted[0]}
+		mutate(&p.Adopted[0])
+		if err := p.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	twice := ok
+	twice.Adopted = []Adopted{ok.Adopted[0], ok.Adopted[0]}
+	if err := twice.Validate(); err == nil {
+		t.Error("the same container adopted twice: accepted")
+	}
+}

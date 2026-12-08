@@ -10,6 +10,39 @@ type Plan struct {
 	Services []Service `json:"services,omitempty"`
 	Routes   []Route   `json:"routes"`
 	Networks []string  `json:"networks,omitempty"`
+	// Adopted are containers Zyphron did not create and never stops, restarts,
+	// recreates or removes (design §7.17).
+	Adopted []Adopted `json:"adopted,omitempty"`
+}
+
+// Adopted is a container Zyphron manages without ever restarting it: it
+// connects it to networks, sets its limits and restart policy live, routes to
+// it, and reports when it drifts from what was recorded.
+type Adopted struct {
+	// Name is the container's name: how it is found and reached on networks.
+	Name    string `json:"name"`
+	Project string `json:"project"`
+	// ID and the Compose labels find it again after Docker recreated it
+	// outside Zyphron (then its id changed: that is drift).
+	ID             string   `json:"id,omitempty"`
+	ComposeProject string   `json:"compose_project,omitempty"`
+	ComposeService string   `json:"compose_service,omitempty"`
+	Networks       []string `json:"networks,omitempty"`
+	MemoryMB       int      `json:"memory_mb,omitempty"`
+	CPUs           float64  `json:"cpus,omitempty"`
+	Restart        string   `json:"restart,omitempty"`
+	// Spec is what was recorded when it was adopted; nil until the agent has
+	// first reported it.
+	Spec *AdoptedSpec `json:"spec,omitempty"`
+}
+
+// AdoptedSpec is the part of an adopted container that only a restart could
+// change: a difference is drift.
+type AdoptedSpec struct {
+	ImageID string   `json:"image_id"`
+	Env     []string `json:"env,omitempty"`
+	Mounts  []string `json:"mounts,omitempty"`
+	Ports   []string `json:"ports,omitempty"`
 }
 
 // Container is one container the agent keeps running.

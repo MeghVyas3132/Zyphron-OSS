@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -24,6 +25,7 @@ type Fake struct {
 	crashAfter map[string]int // image -> healthy checks left before the container exits
 	images     map[string]bool
 	blockPull  map[string]chan struct{}
+	detail     map[string]*Inspected // containers seeded with AddInspected
 	Calls      []string
 }
 
@@ -218,3 +220,80 @@ func (f *Fake) Healthy(_ context.Context, id string) (bool, error) {
 
 var _ Runtime = (*Fake)(nil)
 var _ Runtime = (*Docker)(nil)
+
+// AddInspected seeds a container Zyphron did not create, with its full detail
+// (for the Adopter methods).
+func (f *Fake) AddInspected(in Inspected) string {
+	id := f.Add(Observed{ID: in.ID, Name: in.Name, Image: in.Image, Labels: in.Labels, Running: in.Running})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.detail == nil {
+		f.detail = map[string]*Inspected{}
+	}
+	in.ID = id
+	f.detail[id] = &in
+	return id
+}
+
+// SetDetail changes a seeded container's detail (drift, a restart).
+func (f *Fake) SetDetail(id string, change func(*Inspected)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d, ok := f.detail[id]; ok {
+		change(d)
+		if o, ok := f.containers[id]; ok {
+			o.Running, o.Image = d.Running, d.Image
+		}
+	}
+}
+
+// Inspect implements Adopter: by id, then by name.
+func (f *Fake) Inspect(_ context.Context, ref string) (Inspected, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, o := range f.containers {
+		if id != ref && o.Name != ref {
+			continue
+		}
+		in := Inspected{ID: id, Name: o.Name, Image: o.Image, Labels: maps.Clone(o.Labels), Running: o.Running}
+		if d, ok := f.detail[id]; ok {
+			in = *d
+			in.Labels = maps.Clone(d.Labels)
+			in.Networks = slices.Clone(d.Networks)
+		}
+		return in, nil
+	}
+	return Inspected{}, fmt.Errorf("%s: %w", ref, ErrNoContainer)
+}
+
+// Connect implements Adopter.
+func (f *Fake) Connect(_ context.Context, network, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.detail[id]
+	if !ok {
+		return fmt.Errorf("%s: %w", id, ErrNoContainer)
+	}
+	if !slices.Contains(d.Networks, network) {
+		d.Networks = append(d.Networks, network)
+		slices.Sort(d.Networks)
+		f.Calls = append(f.Calls, "connect "+network+" "+id)
+	}
+	return nil
+}
+
+// Update implements Adopter.
+func (f *Fake) Update(_ context.Context, id string, memoryMB int, cpus float64, restart string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.detail[id]
+	if !ok {
+		return fmt.Errorf("%s: %w", id, ErrNoContainer)
+	}
+	d.MemoryMB, d.CPUs = memoryMB, cpus
+	if restart != "" {
+		d.Restart = restart
+	}
+	f.Calls = append(f.Calls, "update "+id)
+	return nil
+}

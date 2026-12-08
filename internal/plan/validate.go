@@ -51,6 +51,26 @@ func (p Plan) Validate() error {
 		}
 		services[c.Service] = true
 	}
+	for _, a := range p.Adopted {
+		switch {
+		case !dockerName.MatchString(a.Name):
+			return fmt.Errorf("adopted container %q: not a container name", a.Name)
+		case services[a.Name]:
+			return fmt.Errorf("adopted container %q: the name is taken", a.Name)
+		case a.Project == "":
+			return fmt.Errorf("adopted container %q: project is required", a.Name)
+		case !restarts[a.Restart]:
+			return fmt.Errorf("adopted container %q: unknown restart policy %q", a.Name, a.Restart)
+		case a.MemoryMB < 0 || a.CPUs < 0:
+			return fmt.Errorf("adopted container %q: limits must not be negative", a.Name)
+		}
+		for _, n := range a.Networks {
+			if !dockerName.MatchString(n) {
+				return fmt.Errorf("adopted container %q: bad network %q", a.Name, n)
+			}
+		}
+		services[a.Name] = true // routes may name it
+	}
 	routed := map[string]bool{}
 	for _, r := range p.Routes {
 		for _, u := range r.Upstreams {
