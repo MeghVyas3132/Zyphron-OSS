@@ -174,7 +174,8 @@ type Model interface {
 }
 
 // RetainAll applies retention to every service's repository
-// (<registryHost>/<project>/<service>).
+// (<registryHost>/<project>/<service>), keeping the service's keep_releases
+// promoted releases, or keep when its policy does not say.
 func RetainAll(ctx context.Context, c Client, registryHost string, m Model, keep int) error {
 	snap, err := m.Snapshot(ctx)
 	if err != nil {
@@ -188,8 +189,11 @@ func RetainAll(ctx context.Context, c Client, registryHost string, m Model, keep
 				errs = append(errs, err)
 				continue
 			}
-			repo := p.Name + "/" + s.Name
-			if err := Retain(ctx, c, repo, KeepTags(recs, registryHost, repo, keep)); err != nil {
+			repo, n := p.Name+"/"+s.Name, keep
+			if s.Policy != nil && s.Policy.KeepReleases > 0 {
+				n = s.Policy.KeepReleases
+			}
+			if err := Retain(ctx, c, repo, KeepTags(recs, registryHost, repo, n)); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", repo, err))
 			}
 		}

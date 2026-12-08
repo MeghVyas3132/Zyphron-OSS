@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 )
 
@@ -137,11 +138,13 @@ func TestRetainSkipsDigestSharedWithKeptTag(t *testing.T) {
 }
 
 type fakeModel struct {
-	recs map[string][]compile.ReleaseRecord
+	recs   map[string][]compile.ReleaseRecord
+	policy map[string]*plan.ReleasePolicy // by service name
 }
 
 func (f fakeModel) Snapshot(context.Context) (compile.Snapshot, error) {
-	return compile.Snapshot{Projects: []compile.Project{{Name: "demo", Services: []compile.Service{{Name: "web"}, {Name: "api"}}}}}, nil
+	return compile.Snapshot{Projects: []compile.Project{{Name: "demo", Services: []compile.Service{
+		{Name: "web", Policy: f.policy["web"]}, {Name: "api", Policy: f.policy["api"]}}}}}, nil
 }
 
 func (f fakeModel) Releases(_ context.Context, p, s string) ([]compile.ReleaseRecord, error) {
@@ -165,6 +168,25 @@ func TestRetainAllWalksEveryService(t *testing.T) {
 	}
 	if !slices.Equal(f.deleted, []string{"demo/web:w1"}) {
 		t.Fatalf("deleted %v", f.deleted)
+	}
+}
+
+// A service's keep_releases overrides the server's default.
+func TestRetainAllUsesTheServicePolicy(t *testing.T) {
+	f := &fakeRegistry{tags: map[string]map[string]string{"demo/web": {"w1": "sha256:w1", "w2": "sha256:w2", "w3": "sha256:w3"}}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	pol := plan.DefaultReleasePolicy()
+	pol.KeepReleases = 3
+	m := fakeModel{recs: map[string][]compile.ReleaseRecord{
+		"demo/web": {rec("r3", "127.0.0.1:5000/demo/web:w3", "promoted", time.Minute), rec("r2", "127.0.0.1:5000/demo/web:w2", "promoted", time.Hour),
+			rec("r1", "127.0.0.1:5000/demo/web:w1", "promoted", 2*time.Hour)},
+	}, policy: map[string]*plan.ReleasePolicy{"web": &pol}}
+	if err := RetainAll(context.Background(), Client{Base: srv.URL}, "127.0.0.1:5000", m, 2); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.deleted) != 0 {
+		t.Fatalf("deleted %v although the service keeps 3", f.deleted)
 	}
 }
 

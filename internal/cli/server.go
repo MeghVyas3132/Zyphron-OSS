@@ -351,7 +351,7 @@ func newTokenCmd(open func(context.Context) (*db.DB, error)) *cobra.Command {
 	return cmd
 }
 
-// retention deletes images beyond the newest 5 promoted releases per service.
+// retention deletes images beyond each service's keep_releases (default 5) promoted releases.
 func retention(registryURL string, m registry.Model, log *slog.Logger) func(context.Context) {
 	if registryURL == "" {
 		return nil
