@@ -67,6 +67,27 @@ func share(t *testing.T, url, host, name string, n int) float64 {
 	return float64(hits) / float64(n)
 }
 
+// waitServing waits for host to answer 200 at url.
+func waitServing(t *testing.T, url, host string) {
+	t.Helper()
+	var last string
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			last = err.Error()
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return
+		}
+		last = resp.Status
+	}
+	t.Fatalf("%s never answered 200: %s", host, last)
+}
+
 func TestCaddyWeightedSplit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -117,6 +138,9 @@ func TestCaddyWeightedSplit(t *testing.T) {
 	if err := a.Apply(ctx, route(90, 10)); err != nil {
 		t.Fatalf("apply 90/10: %v", err)
 	}
+	// The first config opens :80; Docker's published port can drop a
+	// connection (EOF) until the container's listener is reachable.
+	waitServing(t, url, "split.test")
 	if got := share(t, url, "split.test", "b", 1000); got < 0.05 || got > 0.15 {
 		t.Fatalf("90/10 split: share of b = %.3f, want 0.05..0.15", got)
 	}
