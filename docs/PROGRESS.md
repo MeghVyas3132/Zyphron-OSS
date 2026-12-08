@@ -291,7 +291,6 @@ Full list with costs in the Phase 1b ledger and commits.
 - From the Phase 1b review:
   - test jobs have no disk limit (Docker needs an XFS quota backend for one)
 - From the Phase 1a review:
-  - after an agent restart the metrics window starts empty while step timers continue
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the
   restore-test Postgres has no memory limit; backup images are always pulled.
 - Missing tests: malformed or hung server responses, proxy retry at agent level,

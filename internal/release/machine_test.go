@@ -491,6 +491,20 @@ func TestResumeAfterRestart(t *testing.T) {
 	eq(t, h.step(s), map[string]int{"r1": 50, "r2": 50})
 }
 
+// The agent's metrics start empty after a restart: a step is not judged on
+// the few requests seen since, as if they had been gathered over the whole
+// step. The low-traffic wait counts from the restart.
+func TestRestartDoesNotJudgeOnAnEmptyWindow(t *testing.T) {
+	h, s := deployed(t, plan.StrategyCanary, 1)
+	h.met.set("r2", healthy(70)) // enough to judge, fewer than min_requests
+	h.until(s, KindStep)
+	h.clock.Advance(s.Release.LowTrafficWait.D() + time.Second) // the agent was down meanwhile
+	h.m = h.machine()
+	eq(t, h.step(s), map[string]int{"r1": 95, "r2": 5})
+	h.clock.Advance(s.Release.LowTrafficWait.D())
+	eq(t, h.step(s), map[string]int{"r1": 75, "r2": 25})
+}
+
 func TestManualPromotePauseAbort(t *testing.T) {
 	h, s := deployed(t, plan.StrategyCanary, 1)
 	h.met.set("r2", healthy(500))

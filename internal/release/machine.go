@@ -94,7 +94,9 @@ type Machine struct {
 	mu     sync.Mutex
 	states map[string]*State
 	jobs   map[string]*releaseJob // service/release -> running release command
-	bg     map[string]chan error  // pulls and stops still running
+	// started is this machine's first pass: metrics before it were never seen.
+	started time.Time
+	bg      map[string]chan error // pulls and stops still running
 }
 
 type jobResult struct {
@@ -116,6 +118,15 @@ func (m *Machine) stopJobs(service, keep string) {
 			delete(m.jobs, key)
 		}
 	}
+}
+
+// dataSince is the start of the traffic window for a period that began at
+// from: not before this machine began collecting metrics.
+func (m *Machine) dataSince(from time.Time) time.Time {
+	if from.Before(m.started) {
+		return m.started
+	}
+	return from
 }
 
 func (p *pass) commandTimeout() time.Duration {
@@ -143,6 +154,9 @@ type pass struct {
 func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []Event, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.started.IsZero() {
+		m.started = m.Now()
+	}
 	if m.states == nil {
 		m.states, m.jobs, m.bg = map[string]*State{}, map[string]*releaseJob{}, map[string]chan error{}
 	}
@@ -849,8 +863,12 @@ func (p *pass) releasing() error {
 		st.StepSince = p.now // the outage window says nothing about the candidate
 	}
 
-	stable, cand := p.stats(st.StepSince)
-	waited := p.now.Sub(st.StepSince)
+	// The hold runs from the step's start; the traffic it is judged on, from
+	// when this agent began collecting it (metrics start empty on a restart).
+	since := p.m.dataSince(st.StepSince)
+	stable, cand := p.stats(since)
+	waited := p.now.Sub(since)
+	held := p.now.Sub(st.StepSince)
 	v := Judge(p.pol, stable, cand, waited)
 	if v.Decision == Breach {
 		return p.rollback(PhaseRolledBack, v.Reason, numbers(stable, cand, map[string]float64{"weight": float64(st.Weights[st.Release])}))
@@ -858,7 +876,7 @@ func (p *pass) releasing() error {
 	if p.s.EffectiveStrategy() == plan.StrategyRolling {
 		return p.rolling()
 	}
-	if waited < p.pol.StepHold.D() {
+	if held < p.pol.StepHold.D() {
 		return nil
 	}
 	switch {
@@ -952,8 +970,9 @@ func (p *pass) watching() error {
 	if st.Stable != "" {
 		stable = p.m.Metrics.Stats(Upstreams(p.s, st.Stable), st.Started)
 	}
-	cand := p.m.Metrics.Stats(Upstreams(p.s, st.Release), st.PhaseSince)
-	if v := Judge(p.pol, stable, cand, p.now.Sub(st.PhaseSince)); v.Decision == Breach {
+	since := p.m.dataSince(st.PhaseSince)
+	cand := p.m.Metrics.Stats(Upstreams(p.s, st.Release), since)
+	if v := Judge(p.pol, stable, cand, p.now.Sub(since)); v.Decision == Breach {
 		return p.rollback(PhaseRolledBack, "post-release watch: "+v.Reason, numbers(stable, cand, map[string]float64{"weight": 100}))
 	}
 	if p.now.Sub(st.PhaseSince) < p.pol.Watch.D() {
