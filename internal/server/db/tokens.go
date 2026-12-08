@@ -60,14 +60,20 @@ func (d *DB) RevokeToken(ctx context.Context, plain string) error {
 	return err
 }
 
-// RecordAgentStatus stores the agent's latest report.
+// RecordAgentStatus stores the agent's latest report (by when it was observed).
 func (d *DB) RecordAgentStatus(ctx context.Context, s plan.Status) error {
 	body, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
+	// Reports are sent concurrently and can arrive out of order: one observed
+	// before the stored report still shows the agent is alive, but does not
+	// replace it.
 	_, err = d.pool.Exec(ctx, `insert into agent_status(id, revision, body, reported_at) values (1, $1, $2, now())
-		on conflict (id) do update set revision = excluded.revision, body = excluded.body, reported_at = now()`, s.Revision, body)
+		on conflict (id) do update set reported_at = now(),
+			revision = case when coalesce((agent_status.body->>'observed_at')::timestamptz <= $3, true) then excluded.revision else agent_status.revision end,
+			body = case when coalesce((agent_status.body->>'observed_at')::timestamptz <= $3, true) then excluded.body else agent_status.body end`,
+		s.Revision, body, s.ObservedAt)
 	return err
 }
 

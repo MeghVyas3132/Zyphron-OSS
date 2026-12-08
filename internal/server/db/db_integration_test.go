@@ -168,6 +168,14 @@ func TestDB(t *testing.T) {
 		if err != nil || got.Revision != 7 || got.Errors["api"] != "pull failed" {
 			t.Fatalf("status = %+v err=%v", got, err)
 		}
+		// A report that arrives late (sent before st) does not replace it.
+		old := plan.Status{Revision: 6, ObservedAt: st.ObservedAt.Add(-time.Second)}
+		if err := d.RecordAgentStatus(ctx, old); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := d.AgentStatus(ctx); got.Revision != 7 {
+			t.Fatalf("an older report replaced a newer one: %+v", got)
+		}
 		if err := d.Audit(ctx, "owner", "plan.put", map[string]any{"revision": 7}); err != nil {
 			t.Fatal(err)
 		}

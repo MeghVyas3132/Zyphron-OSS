@@ -301,7 +301,6 @@ Full list with costs in the Phase 1b ledger and commits.
   - `KeepReleases` in the policy is validated but unused (retention keeps 5)
   - `events --follow` can skip an event written by a concurrent transaction
   - a failed plan publish after agent events is only logged
-- Status reports can arrive out of order; an older one may overwrite a newer one.
 - The Caddy client opens a new connection pool per call.
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the
   restore-test Postgres has no memory limit; backup images are always pulled.
