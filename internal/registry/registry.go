@@ -171,6 +171,9 @@ const ZotImage = "ghcr.io/project-zot/zot:v2.1.23"
 type Model interface {
 	Snapshot(ctx context.Context) (compile.Snapshot, error)
 	Releases(ctx context.Context, project, service string) ([]compile.ReleaseRecord, error)
+	// ActiveRuns lists the service's unfinished pipeline runs: their images
+	// (tagged with the run id) may be pushed before any release names them.
+	ActiveRuns(ctx context.Context, project, service string) ([]string, error)
 }
 
 // RetainAll applies retention to every service's repository
@@ -193,7 +196,16 @@ func RetainAll(ctx context.Context, c Client, registryHost string, m Model, keep
 			if s.Policy != nil && s.Policy.KeepReleases > 0 {
 				n = s.Policy.KeepReleases
 			}
-			if err := Retain(ctx, c, repo, KeepTags(recs, registryHost, repo, n)); err != nil {
+			runs, err := m.ActiveRuns(ctx, p.Name, s.Name)
+			if err != nil {
+				errs = append(errs, err)
+				continue // never delete without knowing what runs are about to release
+			}
+			keepTags := KeepTags(recs, registryHost, repo, n)
+			for _, id := range runs {
+				keepTags[id] = true
+			}
+			if err := Retain(ctx, c, repo, keepTags); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", repo, err))
 			}
 		}

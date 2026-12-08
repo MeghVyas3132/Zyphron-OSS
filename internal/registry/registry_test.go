@@ -140,6 +140,11 @@ func TestRetainSkipsDigestSharedWithKeptTag(t *testing.T) {
 type fakeModel struct {
 	recs   map[string][]compile.ReleaseRecord
 	policy map[string]*plan.ReleasePolicy // by service name
+	active map[string][]string            // project/service -> unfinished run ids
+}
+
+func (f fakeModel) ActiveRuns(_ context.Context, p, s string) ([]string, error) {
+	return f.active[p+"/"+s], nil
 }
 
 func (f fakeModel) Snapshot(context.Context) (compile.Snapshot, error) {
@@ -167,6 +172,23 @@ func TestRetainAllWalksEveryService(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(f.deleted, []string{"demo/web:w1"}) {
+		t.Fatalf("deleted %v", f.deleted)
+	}
+}
+
+// A run pushes its image (tagged with the run id) before it creates the
+// release naming it: retention in between keeps it.
+func TestRetainAllKeepsImagesOfUnfinishedRuns(t *testing.T) {
+	f := &fakeRegistry{tags: map[string]map[string]string{"demo/web": {"w1": "sha256:w1", "w2": "sha256:w2", "run9": "sha256:r9"}}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	m := fakeModel{recs: map[string][]compile.ReleaseRecord{
+		"demo/web": {rec("r2", "127.0.0.1:5000/demo/web:w2", "promoted", time.Minute), rec("r1", "127.0.0.1:5000/demo/web:w1", "promoted", time.Hour)},
+	}, active: map[string][]string{"demo/web": {"run9"}}}
+	if err := RetainAll(context.Background(), Client{Base: srv.URL}, "127.0.0.1:5000", m, 2); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.deleted) != 0 {
 		t.Fatalf("deleted %v", f.deleted)
 	}
 }

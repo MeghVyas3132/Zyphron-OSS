@@ -174,6 +174,17 @@ func (d *DB) RunLogs(ctx context.Context, id string, after int64) ([]RunLogChunk
 	})
 }
 
+// ActiveRuns returns the ids of service's unfinished production runs (pull
+// request runs push to their own repository).
+func (d *DB) ActiveRuns(ctx context.Context, project, service string) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `select id from runs where project = $1 and service = $2 and pr = 0
+		and status in (`+activeStatuses+`)`, project, service)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // InterruptRuns marks the runs left active by a server that stopped as
 // interrupted: the running step interrupted, the steps after it skipped. It
 // is called at server start, before any new run.

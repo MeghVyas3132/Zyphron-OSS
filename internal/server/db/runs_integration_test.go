@@ -110,3 +110,19 @@ func TestRequireTests(t *testing.T) {
 		t.Fatalf("unknown service: %v", err)
 	}
 }
+
+func TestActiveRuns(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	live, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
+	done, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
+	_, _ = d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "pr", Ref: "x", PR: 4}, pipelineSteps)
+	_, _ = d.CreateRun(ctx, Run{Project: "shop", Service: "api", Trigger: "push", Ref: "main"}, pipelineSteps)
+	if err := d.SetRunStatus(ctx, done, "passed"); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := d.ActiveRuns(ctx, "shop", "web")
+	if err != nil || len(ids) != 1 || ids[0] != live {
+		t.Fatalf("active runs %v, %v; want [%s]", ids, err, live)
+	}
+}
