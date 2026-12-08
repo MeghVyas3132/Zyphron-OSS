@@ -13,6 +13,9 @@ expand-only migrations, CI green on amd64 and arm64.
 
 ## Tasks
 
+Status 2026-12-08: all ten done (commits on `go-rewrite`, each with its tests). Task 5 covers health;
+an adopted container that is routed is measured by its route, like any host.
+
 1. **Adopted containers: model and API.** A table `adopted` (name, container id,
    compose project/service, recorded spec: image digest, env, mounts, networks, ports,
    restart policy; project it belongs to). `zyphron adopt <container> --project p

@@ -9,14 +9,23 @@ Updated at the end of every work session.
   after the Phase 1c review fixes)
 - Phase 1c is done, final review included (standards + spec over `6992bea..HEAD`; fixes listed under Done).
   Tasks 2-12 are done (Task 1 was dropped by the ruling in the plan).
-- Next: Phase 1d (dashboard) starts only with the owner's design session (a gate). Meanwhile the code half of
-  Phase 2 (migration): [plans/2026-12-08-phase-2-migration.md](plans/2026-12-08-phase-2-migration.md);
-  running it on the server is a gate.
-- While waiting on the gates (2026-12-08): working down "Known small issues" with TDD. Fixed so far: host clashes,
-  release command timeout, replica trim, events queued before state, failed webhook redelivery, permanent email
-  errors + Resend idempotency, FROM-line SSRF, plan mount/name validation, out-of-order status, keep_releases,
-  Caddy connection pool, Route.TLS, actions pinned by SHA, retention vs unfinished runs and host spelling,
-  restart cancels cut-off test jobs.
+- Next: Phase 1d (dashboard) starts only with the owner's design session (a gate).
+- Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, CI green.
+  Adopted containers (adopt/list/forget; agent connects, limits live, reports gone, stopped, unhealthy and
+  drift, never restarts; routes may name them), backups and restore tests of adopted databases, services with
+  volumes, command, further networks and cron jobs (run on the agent), `zyphron import compose` (reads the
+  running containers; dry run unless `--apply`) and `import archive`, runbook [MIGRATION.md](MIGRATION.md) with
+  the k6 check `test/k6/cutover.js`. An e2e test moves a web container and its Postgres end to end.
+  Left for Phase 2 itself (gated): the edge topology decision and its rehearsal (deploy/edge-handover is not
+  ready for production), the replica-VM rehearsal of each step, and running it on the server.
+  Not built: metrics for adopted containers (a routed one is measured by its route like any host).
+- Known small issues worked down with TDD (2026-12-08): host clashes, release command timeout, replica trim,
+  events queued before state, failed webhook redelivery, permanent email errors + Resend idempotency, FROM-line
+  SSRF, plan mount/name validation, out-of-order status, keep_releases, Caddy connection pool, Route.TLS,
+  actions pinned by SHA, retention vs unfinished runs and host spelling, restart cancels cut-off test jobs,
+  late webhooks, restart metrics window, backup cancel cleanup, GitHub shutdown, per-service email workers,
+  previews not watched, one email per site change, low-traffic events, Caddy recheck, publish retry, event seq
+  order, cancelled-job container leak; tests for server faults at the agent and Caddy over a Unix socket.
 - Phase 1b is done ([plan](plans/2026-12-04-phase-1b-builds-pipelines.md)), including its final review
 
 ## Done
@@ -295,7 +304,8 @@ Full list with costs in the Phase 1b ledger and commits.
 
 ## Gates that need the owner
 These are never done automatically:
-- Any change on the production server (Phase 1 staging site file, Phase 2 migration).
+- Any change on the production server (Phase 1 staging site file, Phase 2 migration). Phase 2 also needs the
+  owner's call on the edge topology (deploy/edge-handover README) and a replica VM to rehearse on.
 - Creating the GitHub App (`zyphron github setup`, then installing it on repositories),
   moving `zyphron.art` DNS to Cloudflare, creating API tokens.
 - Giving the server a public https URL for GitHub (a DNS name and a proxy route to
