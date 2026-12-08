@@ -4,20 +4,12 @@ package proxy
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"fmt"
-	"math/big"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -25,48 +17,8 @@ import (
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/testutil"
 )
-
-const pebbleImage = "ghcr.io/letsencrypt/pebble:2.8.0"
-
-// pebbleFiles writes a self-signed certificate for Pebble's own HTTPS (the ACME
-// directory) and Pebble's config into a directory both containers mount.
-func pebbleFiles(t *testing.T, host string) string {
-	t.Helper()
-	dir := t.TempDir()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour), IsCA: true, BasicConstraintsValid: true,
-		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	kb, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := map[string][]byte{
-		"cert.pem": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		"key.pem":  pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}),
-		"pebble.json": []byte(`{"pebble":{"listenAddress":"0.0.0.0:14000","managementListenAddress":"0.0.0.0:15000",` +
-			`"certificate":"/certs/cert.pem","privateKey":"/certs/key.pem","httpPort":80,"tlsPort":443,` +
-			`"externalAccountBindingRequired":false}}`),
-	}
-	for name, b := range files {
-		// Readable by the containers' users; a throwaway test key.
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil { //nolint:gosec // test files the containers read
-			t.Fatal(err)
-		}
-	}
-	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // containers read it
-		t.Fatal(err)
-	}
-	return dir
-}
 
 // handshake connects with SNI name and returns the certificate Caddy served.
 func handshake(addr, name string) (*x509.Certificate, error) {
@@ -95,12 +47,7 @@ func TestCaddyGetsCertificateFromPebble(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
 
-	pebble := "zy-it-pebble-" + suffix
-	certs := pebbleFiles(t, pebble)
-	run(t, ctx, rt, plan.Container{Service: "pebble", Name: pebble, Image: pebbleImage, Networks: []string{netName},
-		Command: []string{"-config", "/certs/pebble.json"},
-		Env:     map[string]string{"PEBBLE_VA_ALWAYS_VALID": "1", "PEBBLE_VA_NOSLEEP": "1", "PEBBLE_WFE_NONCEREJECT": "0"},
-		Volumes: []plan.Mount{{Source: certs, Target: "/certs", ReadOnly: true}}})
+	directory, certs := testutil.StartPebble(t, ctx, rt, netName, "zy-it-pebble-"+suffix)
 	app := "zy-it-tls-app-" + suffix
 	run(t, ctx, rt, plan.Container{Service: "app", Name: app, Image: "traefik/whoami:v1.10", Networks: []string{netName}})
 
@@ -129,7 +76,7 @@ func TestCaddyGetsCertificateFromPebble(t *testing.T) {
 	a := Applier{Client: c, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
 		Options: Options{AdminListen: "0.0.0.0:2019", AdminOrigins: []string{fmt.Sprintf("127.0.0.1:%d", adminPort)},
 			HTTPPort: 80, HTTPSPort: 443, AutoHTTPS: true, AskListen: "0.0.0.0:7801",
-			ACME: ACME{CA: "https://" + pebble + ":14000/dir", Email: "ops@e2e.test", TrustedRoots: []string{"/certs/cert.pem"}}}}
+			ACME: ACME{CA: directory, Email: "ops@e2e.test", TrustedRoots: []string{"/certs/cert.pem"}}}}
 	routes := []plan.Route{{Hosts: []string{"shop.e2e.test"}, Upstreams: []plan.Upstream{{Service: app, Port: 80, Weight: 1}}}}
 	if err := a.Apply(ctx, routes); err != nil {
 		t.Fatal(err)
