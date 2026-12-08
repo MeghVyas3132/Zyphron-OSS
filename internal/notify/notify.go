@@ -4,6 +4,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -21,13 +22,22 @@ const KindEmailFailed = "notify.email_failed"
 // DefaultKinds are the events that email (spec §7.11); "x.*" matches a prefix.
 var DefaultKinds = []string{release.KindPromoted, release.KindRolledBack, release.KindFailed, "incident.*", "domain.unrouted", "resource.raised", "host.*", "cert.*"}
 
-// Message is one email.
+// Message is one email. ID, when set, identifies it across retries (the
+// event's id): a mailer that supports it sends it at most once.
 type Message struct {
+	ID      string
 	From    string
 	To      []string
 	Subject string
 	Text    string
 }
+
+// ErrPermanent marks a send error that a retry cannot fix (a rejected sender
+// or recipient, a bad key): such an email is not retried.
+var ErrPermanent = errors.New("permanent")
+
+// Permanent marks err as one a retry cannot fix.
+func Permanent(err error) error { return fmt.Errorf("%w (%w)", err, ErrPermanent) }
 
 // Mailer sends email.
 type Mailer interface {
@@ -117,7 +127,7 @@ func (n *Notifier) Run(ctx context.Context) {
 // feed to record a failure in and hands the event to the server instead.
 func (n *Notifier) Send(ctx context.Context, e release.Event) error {
 	m := Render(e, nil)
-	m.From, m.To = n.From, n.To
+	m.ID, m.From, m.To = e.ID, n.From, n.To
 	return n.Mailer.Send(ctx, m)
 }
 
@@ -130,7 +140,7 @@ func (n *Notifier) deliver(ctx context.Context, e release.Event) {
 		}
 	}
 	m := Render(e, timeline)
-	m.From, m.To = n.From, n.To
+	m.ID, m.From, m.To = e.ID, n.From, n.To
 	backoff := n.Backoff
 	if backoff == nil {
 		backoff = []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 30 * time.Minute}
@@ -143,7 +153,7 @@ func (n *Notifier) deliver(ctx context.Context, e release.Event) {
 		if err == nil {
 			return
 		}
-		if attempt >= len(backoff) || ctx.Err() != nil {
+		if attempt >= len(backoff) || ctx.Err() != nil || errors.Is(err, ErrPermanent) {
 			break
 		}
 		n.Log.Warn("email not sent; retrying", "event", e.ID, "attempt", attempt+1, "err", err)

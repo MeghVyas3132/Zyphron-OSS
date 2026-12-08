@@ -295,8 +295,7 @@ Full list with costs in the Phase 1b ledger and commits.
   - low traffic between the sample minimum and the request minimum advances a
     step without a "low traffic" event; a blue-green watch with no requests promotes silently
   - after an agent restart the metrics window starts empty while step timers continue
-  - email: one stuck message delays the others (up to ~36 min of retries);
-    permanent 4xx errors are retried; Resend calls carry no idempotency key
+  - email: one stuck message delays the others (up to ~36 min of retries)
   - `KeepReleases` in the policy is validated but unused (retention keeps 5)
   - `events --follow` can skip an event written by a concurrent transaction
   - a failed plan publish after agent events is only logged

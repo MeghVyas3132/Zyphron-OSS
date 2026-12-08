@@ -48,8 +48,8 @@ func TestRenderRollbackShowsNumbers(t *testing.T) {
 
 func TestResendRequest(t *testing.T) {
 	var got struct {
-		auth string
-		body map[string]any
+		auth, idem string
+		body       map[string]any
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/emails" {
@@ -57,6 +57,7 @@ func TestResendRequest(t *testing.T) {
 			return
 		}
 		got.auth = r.Header.Get("Authorization")
+		got.idem = r.Header.Get("Idempotency-Key")
 		b, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(b, &got.body)
 		_, _ = w.Write([]byte(`{"id":"x"}`))
@@ -65,12 +66,16 @@ func TestResendRequest(t *testing.T) {
 	key := filepath.Join(t.TempDir(), "resend.key")
 	_ = os.WriteFile(key, []byte("re_test_123\n"), 0o600)
 	r := &Resend{KeyFile: key, BaseURL: srv.URL}
-	err := r.Send(context.Background(), Message{From: "Zyphron <ops@zyphron.test>", To: []string{"owner@example.com"}, Subject: "s", Text: "t"})
+	err := r.Send(context.Background(), Message{ID: "demo-web-r2-7", From: "Zyphron <ops@zyphron.test>", To: []string{"owner@example.com"}, Subject: "s", Text: "t"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.auth != "Bearer re_test_123" {
 		t.Fatalf("auth = %q", got.auth)
+	}
+	// A retry after a lost reply must not send the email twice.
+	if got.idem != "demo-web-r2-7" {
+		t.Fatalf("Idempotency-Key = %q", got.idem)
 	}
 	if got.body["from"] != "Zyphron <ops@zyphron.test>" || got.body["subject"] != "s" || got.body["text"] != "t" {
 		t.Fatalf("body = %v", got.body)
@@ -83,20 +88,35 @@ func TestResendRequest(t *testing.T) {
 	}))
 	defer bad.Close()
 	r.BaseURL = bad.URL
-	if err := r.Send(context.Background(), Message{To: []string{"a@b"}}); err == nil || !strings.Contains(err.Error(), "domain not verified") {
-		t.Fatalf("want Resend's reason, got %v", err)
+	if err := r.Send(context.Background(), Message{To: []string{"a@b"}}); err == nil || !strings.Contains(err.Error(), "domain not verified") ||
+		!errors.Is(err, ErrPermanent) {
+		t.Fatalf("want Resend's reason, permanent, got %v", err)
+	}
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "slow down", http.StatusTooManyRequests)
+	}))
+	defer busy.Close()
+	r.BaseURL = busy.URL
+	if err := r.Send(context.Background(), Message{To: []string{"a@b"}}); err == nil || errors.Is(err, ErrPermanent) {
+		t.Fatalf("429 should be retried: %v", err)
 	}
 }
 
 type fakeMailer struct {
-	mu    sync.Mutex
-	sent  []Message
-	fails int // fail this many sends first
+	mu        sync.Mutex
+	sent      []Message
+	fails     int // fail this many sends first
+	permanent bool
+	tries     int
 }
 
 func (f *fakeMailer) Send(_ context.Context, m Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.tries++
+	if f.permanent {
+		return Permanent(errors.New("resend: 403: domain not verified"))
+	}
 	if f.fails > 0 {
 		f.fails--
 		return errors.New("smtp: 451 try later")
@@ -203,6 +223,25 @@ func TestDeliveryRetriesAndRecordsFailure(t *testing.T) {
 	if f.Kind != KindEmailFailed || f.Service != "demo-web" || f.Release != "r2" || !strings.Contains(f.Message, "451 try later") ||
 		f.ID == rollback().ID {
 		t.Fatalf("failure event = %+v", f)
+	}
+}
+
+// An error that will not change (a rejected sender) is not retried.
+func TestPermanentFailureNotRetried(t *testing.T) {
+	m := &fakeMailer{permanent: true}
+	feed := &fakeFeed{}
+	n := &Notifier{Mailer: m, To: []string{"o@e"}, Feed: feed, Backoff: []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}}
+	run(t, n)
+	n.Notify([]release.Event{rollback()})
+	waitFor(t, "failure in the feed", func() bool {
+		feed.mu.Lock()
+		defer feed.mu.Unlock()
+		return len(feed.got) == 1
+	})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tries != 1 {
+		t.Fatalf("tried %d times", m.tries)
 	}
 }
 

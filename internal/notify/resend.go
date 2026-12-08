@@ -40,6 +40,9 @@ func (r *Resend) Send(ctx context.Context, m Message) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(key)))
 	req.Header.Set("Content-Type", "application/json")
+	if m.ID != "" {
+		req.Header.Set("Idempotency-Key", m.ID) // a retry after a lost reply is not sent twice
+	}
 	hc := r.HTTP
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
@@ -51,7 +54,11 @@ func (r *Resend) Send(ctx context.Context, m Message) error {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return fmt.Errorf("resend: %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		err := fmt.Errorf("resend: %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		if c := resp.StatusCode; c/100 == 4 && c != http.StatusRequestTimeout && c != http.StatusTooManyRequests {
+			return Permanent(err)
+		}
+		return err
 	}
 	return nil
 }
