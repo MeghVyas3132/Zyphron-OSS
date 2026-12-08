@@ -7,16 +7,24 @@
 
 ## Layout
 - `cmd/zyphron` — the single binary
-- `internal/cli` — commands (`server`, `agent`, `plan`, `backup`, `projects`, `services`
-  (`set`, `link`, `unlink`), `deploy`, `releases`, `promote`/`pause`/`resume`/`abort`/`rollback`,
-  `events`, `run`, `runs`, `logs`, `github setup`, `version`)
+- `internal/cli` — commands (`server` (`init`, `token create`), `agent` (`upgrade`), `plan`,
+  `backup`, `projects`, `services` (`set`, `link`, `unlink`), `deploy`, `releases`,
+  `promote`/`pause`/`resume`/`abort`/`rollback`, `events`, `run`, `runs`, `logs`,
+  `github setup`, `domains`, `dns`, `ballast`, `watch`, `version`)
 - `internal/plan` — the node plan: the contract between server and agent
 - `internal/runtime` — Docker access (only the agent uses it)
 - `internal/proxy` — Caddy configuration through its admin API
 - `internal/agent` — plan store, reconciler, agent loop, event queue
 - `internal/agent/metrics` — Caddy access-log tail and per-version request windows
+- `internal/agent/resources` — OOM rule, host pressure, ballast
 - `internal/release` — release state machine and analysis (runs in the agent)
-- `internal/server` — API, Postgres store, plan compiler (`compile`, previews included)
+- `internal/server` — API, Postgres store, plan compiler (`compile`, previews included),
+  custom-domain verification (`domains`), silent agent/watcher incidents (`watchdog`)
+- `internal/cloudflare` — Cloudflare's IP ranges and its API for the proxy switch
+- `internal/upgrade` — agent self-upgrade: download, checksum and signature, swap
+- `internal/watch` — the outside-in watcher
+- `internal/secret` — AES-256-GCM sealing under the master key
+- `internal/testutil` — Postgres, Pebble, Mailpit and BuildKit for integration tests
 - `internal/source` — safe checkout of a commit's tarball
 - `internal/build` — build detection (`zyphron.yaml`, Dockerfile, framework rules) and BuildKit builds
 - `internal/pipeline` — runs: checkout → test (agent jobs) → build → release or preview

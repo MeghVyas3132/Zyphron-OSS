@@ -49,7 +49,8 @@ The earlier TypeScript architecture is in [legacy/TRD.md](legacy/TRD.md).
 | Databases | Postgres, MySQL/MariaDB, MongoDB, Valkey | managed services |
 | Load tests | k6 | stress testing from the dashboard |
 | Backups | restic → any S3-compatible store, SFTP or local disk | encrypted, off-server, restore-tested |
-| Outside-in checks | Gatus on a separate free instance | detects whole-server outages |
+| Outside-in checks | `zyphron watch` on another machine (Gatus was the first idea) | probes public URLs, heartbeats to the server, emails directly when the server is unreachable |
+| DNS / CDN | any `caddy-dns` provider; Cloudflare's API for the proxy switch | wildcard certificates by DNS-01; per-project orange cloud, with client IPs trusted only from Cloudflare's ranges |
 | Email | SMTP or Resend | notifications |
 | Releases / install | GoReleaser, cosign, install script | signed builds for every platform |
 
@@ -68,12 +69,28 @@ latency, compares the new version with the stable one and with absolute limits,
 and decides at each step. It also exports these as Prometheus metrics.
 
 **Custom domain.** Owner adds a hostname → Zyphron shows the DNS record → polls
-DNS → Caddy on-demand TLS issues the certificate, allowed only for registered
-hostnames.
+DNS (A/AAAA at the server's addresses, or a CNAME to the project's name) → the
+host is routed → Caddy on-demand TLS issues the certificate, allowed only for
+routed hostnames (the `ask` endpoint). A domain that stops pointing here is
+unrouted after 72 hours.
 
 **Self-deploy.** Zyphron's own repo goes through the same pipeline. The agent
-executes the blue-green switch of `zyphron server`, checks its health and reverts
-on failure.
+is the keeper of the blue-green switch of `zyphron server`: before the switch
+the new server's `/healthz` (a database ping) and `/v1/whoami` with the agent's
+token must answer 200, after it the agent's next long-poll must be answered by
+the new server, all within 60 s; otherwise it switches back and emails the
+owner itself. Migrations are expand-only (a test refuses the rest).
+
+**Outside-in.** `zyphron watch`, on a machine elsewhere, probes every routed
+URL each minute and sends heartbeats with a watch token (good for nothing
+else). The server turns a site going down into `incident.site_down`, and a
+quiet watcher or agent into an incident too; when the server itself cannot be
+reached, the watcher emails the owner directly.
+
+**Resources.** Every container has memory and CPU limits. A service OOM-killed
+three times in 30 minutes gets ×1.5 memory (up to its ceiling, once an hour,
+when the host has the headroom), otherwise an incident. Host pressure (memory,
+disk, CPU PSI) raises events with 15-minute hysteresis.
 
 **Adopting an existing container.** The agent records the running container's
 full spec and attaches to it by ID. From then on it monitors it, backs it up
@@ -94,7 +111,12 @@ system components, restore state from restic, and the agent reconciles every pro
 - Passkey login for the single owner; API tokens for the CLI.
 - Secrets AES-256-GCM encrypted at rest; master key and backup password kept offline by the owner.
 - Webhook HMAC, CSRF protection, rate-limited login, audit log of every human and automatic action.
-- Least-privilege tokens: DNS provider (one zone, DNS only), GitHub App (selected repos).
+- Least-privilege tokens: DNS provider (one zone, DNS only, sealed at rest and
+  handed to Caddy through a tmpfs env file, never in a plan), GitHub App
+  (selected repos), watch token (heartbeats and targets only).
+- Agent upgrades come only from the release URL fixed at install, checked
+  against `checksums.txt` and, with cosign, its signature by the release
+  workflow; no silent downgrade.
 - No telemetry; nothing phones home.
 
 ## 5. Resource budget
