@@ -84,6 +84,9 @@ type Machine struct {
 	Drain time.Duration
 	// Keeper guards releases of Zyphron's own server (nil: no extra checks).
 	Keeper *Keeper
+	// Outbox, when set, durably queues a pass's events before its state is
+	// saved (the agent's event queue); Step then still returns them.
+	Outbox func([]Event) error
 	// InlineWait is how long one Step waits for image pulls and container stops
 	// (default 2s); slower ones finish in the background and later ticks go on.
 	InlineWait time.Duration
@@ -181,6 +184,14 @@ func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []E
 		err = p.steady()
 	} else {
 		err = p.release()
+	}
+	if m.Outbox != nil && len(p.events) > 0 {
+		// Queued before the state that produced them is saved: a crash in
+		// between repeats the transition (same event ids) rather than losing them.
+		if oerr := m.Outbox(p.events); oerr != nil {
+			*st = before
+			return maps.Clone(st.Weights), nil, errors.Join(err, fmt.Errorf("queue events: %w", oerr))
+		}
 	}
 	if !reflect.DeepEqual(before, *st) {
 		if serr := saveState(m.StateDir, st); serr != nil {

@@ -151,6 +151,14 @@ func Run(ctx context.Context, cfg Config) error {
 	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Probe: cfg.Probe, Now: time.Now, StateDir: cfg.ReleaseDir,
 		Keeper: &release.Keeper{PolledBy: polled.by, Whoami: whoami(cfg.Probe, client)}}
 	queue := &EventQueue{Dir: cfg.EventsDir}
+	self := map[string]bool{} // services of Zyphron's own server, in the current plan
+	machine.Outbox = func(evs []release.Event) error {
+		evs = emailSelf(ctx, evs, self, cfg.Mail)
+		for _, e := range evs {
+			log.Info("release event", "service", e.Service, "release", e.Release, "kind", e.Kind, "message", e.Message)
+		}
+		return queue.Put(evs)
+	}
 	go deliverLoop(ctx, cfg, client, queue)
 	if cfg.Jobs != nil {
 		w := &jobWorker{RT: cfg.Runtime, Jobs: cfg.Jobs, Client: client, Dir: cfg.JobDir, SourceRoot: cfg.JobSourceRoot,
@@ -194,7 +202,8 @@ func Run(ctx context.Context, cfg Config) error {
 		if !have {
 			return
 		}
-		inPlan, self := map[string]bool{}, map[string]bool{}
+		inPlan := map[string]bool{}
+		clear(self)
 		for _, s := range current.Services {
 			if s.SelfDeploy {
 				self[s.ID()] = true
@@ -202,19 +211,12 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		for _, s := range current.Services {
 			inPlan[s.ID()] = true
-			w, evs, err := machine.Step(ctx, s)
-			evs = emailSelf(ctx, evs, self, cfg.Mail)
+			w, _, err := machine.Step(ctx, s) // events go through machine.Outbox
 			if err != nil {
 				log.Error("release", "service", s.ID(), "err", err)
 			}
 			if w != nil {
 				weights[s.ID()] = w
-			}
-			for _, e := range evs {
-				log.Info("release event", "service", e.Service, "release", e.Release, "kind", e.Kind, "message", e.Message)
-			}
-			if err := queue.Put(evs); err != nil {
-				log.Error("queue events", "err", err)
 			}
 		}
 		for id := range weights {

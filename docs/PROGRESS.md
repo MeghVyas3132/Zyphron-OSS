@@ -294,7 +294,6 @@ Full list with costs in the Phase 1b ledger and commits.
   - a newer push is decided by webhook arrival order, not commit order
   - shutting down can wait on GitHub retries during a GitHub outage
 - From the Phase 1a review:
-  - events can be lost if the agent crashes between saving release state and queueing them
   - low traffic between the sample minimum and the request minimum advances a
     step without a "low traffic" event; a blue-green watch with no requests promotes silently
   - after an agent restart the metrics window starts empty while step timers continue

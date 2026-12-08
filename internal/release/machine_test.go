@@ -2,8 +2,11 @@ package release
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -615,5 +618,44 @@ func TestFewerReplicasStopsTheExtraOnes(t *testing.T) {
 	}
 	if h.running("r1") != 1 || h.exists("r1") != 1 {
 		t.Fatalf("running %d, existing %d", h.running("r1"), h.exists("r1"))
+	}
+}
+
+// A pass's events reach the outbox before its state is saved: a crash in
+// between cannot lose them. When the outbox fails, the state is not saved,
+// so the next pass emits the same events (same ids) again.
+func TestEventsQueuedBeforeStateIsSaved(t *testing.T) {
+	h := newHarness(t)
+	s := svc(plan.StrategyCanary, 1)
+	s.Candidate = ver("r2", "web:2")
+	state := filepath.Join(h.dir, "demo-web.json")
+	var failed, queued []Event
+	fail := true
+	h.m.Outbox = func(evs []Event) error {
+		if _, err := os.Stat(state); err == nil && fail {
+			t.Error("the state was saved before its events were queued")
+		}
+		if fail {
+			failed = append(failed, evs...)
+			return errors.New("disk full")
+		}
+		queued = append(queued, evs...)
+		return nil
+	}
+	if _, _, err := h.m.Step(context.Background(), s); err == nil || len(failed) == 0 {
+		t.Fatalf("outbox failure: err %v, events %v", err, failed)
+	}
+	if _, err := os.Stat(state); err == nil {
+		t.Fatal("state saved although its events were not queued")
+	}
+	fail = false
+	if _, _, err := h.m.Step(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if len(queued) == 0 || queued[0].ID != failed[0].ID {
+		t.Fatalf("retried events %v, first try %v", queued, failed)
+	}
+	if _, err := os.Stat(state); err != nil {
+		t.Fatal("state not saved once its events were queued")
 	}
 }
