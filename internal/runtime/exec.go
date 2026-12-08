@@ -127,7 +127,12 @@ func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, std
 	if stdin != nil {
 		cfg.OpenStdin, cfg.StdinOnce, cfg.AttachStdin = true, true, true
 	}
-	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: j.hostConfig()})
+	// Not cancelled with ctx: Docker can finish creating the container after a
+	// cancelled call returned without its id, and nothing would remove it. A
+	// ctx already done is handled below, by removing what was created.
+	cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	created, err := d.cli.ContainerCreate(cctx, client.ContainerCreateOptions{Config: cfg, HostConfig: j.hostConfig()})
+	ccancel()
 	if err != nil {
 		return -1, fmt.Errorf("create job %s: %w", j.Image, err)
 	}
