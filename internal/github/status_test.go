@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -281,5 +282,28 @@ func TestPreviewDeploymentFollowsItsRelease(t *testing.T) {
 	}
 	if len(states) != 2 || states[0] != "in_progress" || states[1] != "failure" {
 		t.Fatalf("preview deployment states %v\n%s", states, gh.log())
+	}
+}
+
+// Shutting down during a GitHub outage does not wait out every report's
+// retries: what is queued gets one more try, within a bound.
+func TestCloseDoesNotWaitOutRetries(t *testing.T) {
+	r := &Reporter{Backoff: time.Second, Attempts: 5}
+	var tries atomic.Int32
+	failing := func(context.Context) error {
+		tries.Add(1)
+		return &APIError{Status: http.StatusBadGateway}
+	}
+	for range 3 {
+		r.enqueue(task{what: "a check", do: failing})
+	}
+	time.Sleep(50 * time.Millisecond) // the first report is retrying
+	start := time.Now()
+	r.Close()
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("Close took %s", d)
+	}
+	if n := tries.Load(); n < 3 {
+		t.Fatalf("%d tries: queued reports were not tried", n)
 	}
 }

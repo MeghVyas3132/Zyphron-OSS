@@ -55,11 +55,14 @@ type Reporter struct {
 	Backoff     time.Duration // first retry delay, doubling; default 2 s
 	Log         *slog.Logger
 
-	mu     sync.Mutex
-	queue  chan task
-	done   chan struct{}
-	closed bool
-	checks map[string]int64 // run id + check name → check run id (worker only)
+	mu       sync.Mutex
+	queue    chan task
+	done     chan struct{}
+	stopping chan struct{}      // closed by Close: no more retries
+	abort    context.CancelFunc // cancels reports still running when Close gives up
+	ctx      context.Context
+	closed   bool
+	checks   map[string]int64 // run id + check name → check run id (worker only)
 }
 
 type task struct {
@@ -86,7 +89,8 @@ func (r *Reporter) enqueue(t task) {
 		return
 	}
 	if r.queue == nil {
-		r.queue, r.done, r.checks = make(chan task, queueSize), make(chan struct{}), map[string]int64{}
+		r.queue, r.done, r.stopping, r.checks = make(chan task, queueSize), make(chan struct{}), make(chan struct{}), map[string]int64{}
+		r.ctx, r.abort = context.WithCancel(context.Background())
 		go r.work()
 	}
 	select {
@@ -96,7 +100,12 @@ func (r *Reporter) enqueue(t task) {
 	}
 }
 
-// Close sends what is queued and stops.
+// closeWait bounds how long Close waits for the queue: a GitHub outage must
+// not hold up the server's shutdown.
+const closeWait = 30 * time.Second
+
+// Close stops retrying, gives what is queued one more try, and stops; it
+// waits at most closeWait.
 func (r *Reporter) Close() {
 	r.mu.Lock()
 	if r.closed || r.queue == nil {
@@ -105,9 +114,15 @@ func (r *Reporter) Close() {
 		return
 	}
 	r.closed = true
+	close(r.stopping)
 	close(r.queue)
 	r.mu.Unlock()
-	<-r.done
+	select {
+	case <-r.done:
+	case <-time.After(closeWait):
+		r.abort()
+		r.log().Error("github status: shutting down with reports unsent")
+	}
 }
 
 func (r *Reporter) work() {
@@ -135,16 +150,23 @@ func (r *Reporter) attempt(t task) {
 	}
 	var err error
 	for i := 0; i < attempts; i++ {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		timeout := time.Minute
+		if r.isStopping() {
+			timeout = 10 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(r.ctx, timeout)
 		err = t.do(ctx)
 		cancel()
-		if err == nil || !retryable(err) {
+		if err == nil || !retryable(err) || i == attempts-1 {
 			break
 		}
-		if i < attempts-1 {
-			time.Sleep(wait)
+		select {
+		case <-time.After(wait):
 			wait *= 2
+			continue
+		case <-r.stopping: // shutting down: no more retries
 		}
+		break
 	}
 	if err == nil || errors.Is(err, ErrNotSetUp) {
 		return
@@ -159,6 +181,15 @@ func (r *Reporter) attempt(t task) {
 		Message: fmt.Sprintf("could not report %s to GitHub: %v", t.what, err), At: time.Now().UTC()}
 	if _, ferr := r.Feed.RecordEvents(context.Background(), []release.Event{ev}); ferr != nil {
 		r.log().Error("feed", "err", ferr)
+	}
+}
+
+func (r *Reporter) isStopping() bool {
+	select {
+	case <-r.stopping:
+		return true
+	default:
+		return false
 	}
 }
 

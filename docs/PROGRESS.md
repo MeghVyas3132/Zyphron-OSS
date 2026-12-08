@@ -291,7 +291,6 @@ Full list with costs in the Phase 1b ledger and commits.
 - From the Phase 1b review:
   - test jobs have no disk limit (Docker needs an XFS quota backend for one)
   - a newer push is decided by webhook arrival order, not commit order
-  - shutting down can wait on GitHub retries during a GitHub outage
 - From the Phase 1a review:
   - after an agent restart the metrics window starts empty while step timers continue
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the
