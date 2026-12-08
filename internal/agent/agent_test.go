@@ -222,3 +222,17 @@ func TestKeeperEventsEmailedByTheAgent(t *testing.T) {
 		t.Fatal("marked as emailed with no mailer")
 	}
 }
+
+// Unchanged routes are applied again every ProxyRecheck (Caddy ignores an
+// identical config), so a Caddy that lost its config gets it back; within
+// the period they are not re-sent on every pass.
+func TestAgentReappliesUnchangedRoutes(t *testing.T) {
+	rt, px := runtime.NewFake(), &recordingProxy{}
+	srv, _ := planServer(t, http.StatusOK, validPlan(4))
+	c := cfg(t, srv.URL, rt, px)
+	c.ProxyRecheck = 200 * time.Millisecond
+	runFor(t, c, 1100*time.Millisecond)
+	if n := px.calls(); n < 3 || n > 8 {
+		t.Fatalf("routes applied %d times in 1.1 s with a 200 ms recheck (passes every 30 ms)", n)
+	}
+}

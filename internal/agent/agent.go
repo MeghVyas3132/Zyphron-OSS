@@ -53,6 +53,10 @@ type Config struct {
 	ReleaseDir  string        // release state (default: <state dir>/releases)
 	EventsDir   string        // undelivered events (default: <state dir>/events)
 	ReleaseTick time.Duration // how often releases advance (default Interval/5, at least 1s)
+	// ProxyRecheck is how often unchanged routes are applied again (default
+	// 1 minute): Caddy ignores an identical config, and one that lost its
+	// config (a lost volume) gets it back.
+	ProxyRecheck time.Duration
 	// Host checks, every HostTick (default 30 s): pressure events and the
 	// optional ballast. Both nil: none.
 	Pressure *resources.Pressure
@@ -101,6 +105,9 @@ func (c *Config) defaults() {
 	}
 	if c.HostTick == 0 {
 		c.HostTick = 30 * time.Second
+	}
+	if c.ProxyRecheck == 0 {
+		c.ProxyRecheck = time.Minute
 	}
 	if c.ReleaseTick == 0 {
 		c.ReleaseTick = max(c.Interval/5, time.Second)
@@ -178,6 +185,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 
 	var routesApplied [32]byte
+	var appliedAt time.Time
 	proxyOK := false
 	applyProxy := func(ctx context.Context) error {
 		if cfg.Proxy == nil || !have { // no server plan yet: leave Caddy's config alone
@@ -188,14 +196,14 @@ func Run(ctx context.Context, cfg Config) error {
 			return err
 		}
 		h := routesHash(routes)
-		if proxyOK && h == routesApplied {
+		if proxyOK && h == routesApplied && time.Since(appliedAt) < cfg.ProxyRecheck {
 			return nil
 		}
 		if err := cfg.Proxy.Apply(ctx, routes); err != nil {
 			proxyOK = false
 			return err
 		}
-		proxyOK, routesApplied = true, h
+		proxyOK, routesApplied, appliedAt = true, h, time.Now()
 		return nil
 	}
 	tickReleases := func() {
