@@ -59,6 +59,7 @@ units both read; `zyphron server init --profile` sets it too (restart both).
    sudo zyphron server init --db-password-file /etc/zyphron/secrets/postgres-password \
      --agent-token-file /etc/zyphron/agent.token \
      --base-domain zyphron.example                    # prints the owner token once
+   # keep it in a file only you can read; the CLI reads ZYPHRON_TOKEN_FILE (or --token-file)
    sudo systemctl enable --now zyphron-server
    ```
    Dual stack? `--public-ip <v4>,<v6>`: custom domains may point at either.

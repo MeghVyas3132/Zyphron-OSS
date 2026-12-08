@@ -17,14 +17,30 @@ import (
 
 // ownerClient calls the server API with the owner token.
 type ownerClient struct {
-	server, token string
+	server, token, tokenFile string
 }
 
 func ownerFlags(cmd *cobra.Command) *ownerClient {
 	c := &ownerClient{}
 	cmd.Flags().StringVar(&c.server, "server", envOr("ZYPHRON_SERVER", "http://127.0.0.1:7800"), "server URL (or ZYPHRON_SERVER)")
-	cmd.Flags().StringVar(&c.token, "token", os.Getenv("ZYPHRON_TOKEN"), "owner token (or ZYPHRON_TOKEN)")
+	cmd.Flags().StringVar(&c.token, "token", os.Getenv("ZYPHRON_TOKEN"), "owner token (or ZYPHRON_TOKEN; prefer --token-file, argv is visible to every user)")
+	cmd.Flags().StringVar(&c.tokenFile, "token-file", os.Getenv("ZYPHRON_TOKEN_FILE"), "file holding the owner token (or ZYPHRON_TOKEN_FILE)")
 	return c
+}
+
+// ownerToken is the token given inline or the contents of file.
+func ownerToken(token, file string) (string, error) {
+	switch {
+	case token != "" && file != "":
+		return "", errors.New("give --token or --token-file, not both")
+	case file != "":
+		b, err := os.ReadFile(file) //nolint:gosec // an owner-given path
+		if err != nil {
+			return "", fmt.Errorf("owner token: %w", err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	return token, nil
 }
 
 // call sends body (nil for none) and decodes a 2xx reply into out (nil to skip).
@@ -38,11 +54,15 @@ func (c *ownerClient) call(ctx context.Context, method, path string, body, out a
 		}
 		r = bytes.NewReader(b)
 	}
+	tok, err := ownerToken(c.token, c.tokenFile)
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.server, "/")+path, r)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+tok)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

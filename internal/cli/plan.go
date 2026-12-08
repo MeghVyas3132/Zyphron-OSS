@@ -15,7 +15,7 @@ import (
 
 func newPlanCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "plan", Short: "Work with node plans"}
-	var file, server, token string
+	var file, server, token, tokenFile string
 	apply := &cobra.Command{
 		Use:   "apply",
 		Short: "Store a plan on the server as the next revision",
@@ -29,7 +29,11 @@ func newPlanCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			req.Header.Set("Authorization", "Bearer "+token)
+			tok, err := ownerToken(token, tokenFile)
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Authorization", "Bearer "+tok)
 			req.Header.Set("Content-Type", "application/json")
 			resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 			if err != nil {
@@ -50,7 +54,8 @@ func newPlanCmd() *cobra.Command {
 	}
 	apply.Flags().StringVarP(&file, "file", "f", "", "plan JSON file")
 	apply.Flags().StringVar(&server, "server", envOr("ZYPHRON_SERVER", "http://127.0.0.1:7800"), "server URL")
-	apply.Flags().StringVar(&token, "token", os.Getenv("ZYPHRON_TOKEN"), "owner token (or ZYPHRON_TOKEN)")
+	apply.Flags().StringVar(&token, "token", os.Getenv("ZYPHRON_TOKEN"), "owner token (or ZYPHRON_TOKEN; prefer --token-file)")
+	apply.Flags().StringVar(&tokenFile, "token-file", os.Getenv("ZYPHRON_TOKEN_FILE"), "file holding the owner token (or ZYPHRON_TOKEN_FILE)")
 	_ = apply.MarkFlagRequired("file")
 	cmd.AddCommand(apply)
 	return cmd
