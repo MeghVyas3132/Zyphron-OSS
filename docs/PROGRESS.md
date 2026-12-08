@@ -6,12 +6,9 @@ Updated at the end of every work session.
 ## Now
 - Phase 1c plan: [plans/2026-12-04-phase-1c-domains-selfdeploy.md](plans/2026-12-04-phase-1c-domains-selfdeploy.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1c Task 12 (install profiles, quick start, staging recipe, end-to-end HTTPS and self-deploy tests).
-- Phase 1c Tasks 2-11 are done and pushed. Task 11: `zyphron watch` (outside-in watcher), the `watch` token kind
-  (`zyphron server token create --kind watch`), `POST /v1/watch/heartbeat`, `GET /v1/watch/targets`,
-  `incident.site_down`, and `deploy/systemd/zyphron-watch.service`.
-- CI fix: the default memory ceiling (4x the limit) grew with every OOM raise; the first raise now pins it as
-  `max_memory_mb`. `TestOOMKillSeen` passed in the last CI run on both arches; watch it.
+- Current task: the Phase 1c final review (whole phase, `6992bea..HEAD`), then fix what it finds, each with a test that fails first.
+- Phase 1c Tasks 2-12 are done and pushed (Task 1 was dropped by the ruling in the plan). Next after the review:
+  Phase 1d (dashboard) starts only with the owner's design session (a gate); until then, gates listed below.
 - Phase 1b is done ([plan](plans/2026-12-04-phase-1b-builds-pipelines.md)), including its final review
 
 ## Done
@@ -170,6 +167,27 @@ Updated at the end of every work session.
   - service env is sealed at rest with the master key
   - `zyphron.yaml` settings that deploys do not apply yet are named in a warning
 - **Phase 1b done** ([plan](plans/2026-12-04-phase-1b-builds-pipelines.md)).
+- 2026-12-05, Phase 1c Tasks 2-10: domains (base, sslip.io quick start, custom domains verified by DNS), HTTPS
+  with on-demand certificates only for served names, wildcard certificates by DNS-01 with Zyphron's Caddy build,
+  per-project Cloudflare proxy switch, limits by stack and the OOM rule, host pressure events and the optional
+  ballast, certificate expiry and silent agent/watcher alerts, self-deploy with the agent as keeper, agent upgrade.
+- 2026-12-08, Phase 1c Tasks 11-12:
+  - `zyphron watch`, the outside-in watcher (its own `watch` token kind; heartbeats and targets only):
+    `incident.site_down` from the server, its own email when the server is unreachable, targets cached on disk
+  - install profiles: `lite` (Postgres and Caddy, image deploys only) and `full`; `install.sh --profile`;
+    `server init --base-domain` or `--quick-start --public-ip`, written to `/etc/zyphron/zyphron.env`
+  - staging behind an existing Caddy edge: one site file plus one global option, checked on Caddy 2.11
+    (`deploy/staging/`); the agent serves the ask check for an edge in front (`--caddy-ask-listen`)
+  - end to end: HTTPS for a custom domain only once its DNS points here (Pebble), and self-deploy (v1 hands
+    over from the host, v2 released by v1 with zero failed requests under load, v3 without its database
+    reverted by the keeper with an email naming the error)
+  - the server now listens before its database answers and says why on `/healthz` (503); the keeper quotes it
+  - fixed on the way:
+    - a rollback stopped the candidate in the same pass that moved traffic off it, before Caddy had the
+      weights: 502s under load. Versions now drain 5 s first; a promoted canary's old stable too
+    - the default memory ceiling grew with every OOM raise; the first raise pins it
+    - every e2e agent removed other tests' containers on the shared Docker (CI's `TestOOMKillSeen`);
+      each test now has its own scope label
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
@@ -207,6 +225,18 @@ Full list with costs in the Phase 1a ledger and commits.
   in the feed).
 - Image retention ("keep 5") is done in 1b with the registry; images from other
   registries are never deleted.
+
+## Decisions made without the owner (Phase 1c)
+- The default memory ceiling (4x the limit) is pinned into `max_memory_mb` at the first OOM raise.
+- Watch tokens are a third token kind; the watcher's targets are every routed host, previews included.
+- Migration 0015 drops and re-adds the tokens kind check (a widening, marked with a `-- contract:` comment).
+- The server retries its database every 2 s with `/healthz` answering 503, instead of exiting.
+- Zyphron's server container gets its database from `ZYPHRON_DB` env; its host side is configurable
+  (`--self-*` flags) so the self-deploy test runs without root.
+- Staging needs one global `on_demand_tls` option on the edge besides the site file (Caddy keeps the ask
+  endpoint global); both are removable.
+- The self-deploy e2e test builds the binary on the host into the Dockerfile's final stage; CI builds
+  `deploy/server/Dockerfile` itself in its own job.
 
 ## Decisions made without the owner (Phase 1b)
 Full list with costs in the Phase 1b ledger and commits.

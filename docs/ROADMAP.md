@@ -1,6 +1,6 @@
 # Zyphron — Roadmap
 
-Version 1 = phases 0–2. Status as of 2026-12-04: **Phase 0 done; Phase 1a (releases) next**.
+Version 1 = phases 0–2. Status as of 2026-12-08: **Phase 0, 1a, 1b and 1c done; Phase 1d (dashboard, with the owner) next**.
 
 ## Phase 0 — Foundation ✅ (2026-12-04)
 - Licence and project hygiene (CONTRIBUTING, CODE_OF_CONDUCT, SECURITY).
@@ -24,8 +24,12 @@ proven end to end under load);
 **1b** registry, builds, GitHub App, pipelines, previews (✅ 2026-12-04: a signed push
 is tested, built with rootless BuildKit and released through a canary; a push broken
 under load is rolled back with an email and a failed GitHub deployment; pull requests
-get previews, proven end to end); **1c** domains and TLS,
-dashboard, self-deploy, resource rules, outside-in check, staging.
+get previews, proven end to end); **1c** domains and TLS, self-deploy, resource
+rules, outside-in check, staging, profiles (✅ 2026-12-08: a custom domain is
+served over HTTPS only once its DNS points at the server; Zyphron releases its
+own server with zero failed requests, and a new server that cannot reach its
+database is reverted by the agent with an email naming the error); **1d** the
+dashboard (passkey login, server-rendered pages), designed with the owner.
 
 - GitHub App, webhooks, pipelines (test → build → release), previews per PR,
   Check Runs and Deployments on GitHub.

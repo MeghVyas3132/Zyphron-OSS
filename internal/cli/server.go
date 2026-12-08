@@ -82,6 +82,7 @@ func newServerCmd() *cobra.Command {
 	var mail mailSettings
 	var pipe pipelineSettings
 	var publicURL, keyFile, publicIP, dnsSettingsPath, dnsSecretPath, profile string
+	var self compile.SelfHost
 	open := func(ctx context.Context) (*db.DB, error) {
 		u, err := dbURL(rawDB, dbPasswordFile)
 		if err != nil {
@@ -152,7 +153,7 @@ func newServerCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			base.Network, base.DefaultMemoryMB = network, defaultMemMB
+			base.Network, base.DefaultMemoryMB, base.Self = network, defaultMemMB, self
 			cf, err := cloudflareFrom(dnsSettingsPath, dnsSecretPath)
 			if err != nil {
 				return err
@@ -219,7 +220,12 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&publicIP, "public-ip", os.Getenv("ZYPHRON_PUBLIC_IP"), "the server's public IP: custom domains point here; alone (no --domain), projects answer at <project>.<ip>.sslip.io (or ZYPHRON_PUBLIC_IP)")
 	cmd.Flags().StringVar(&dnsSettingsPath, "dns-settings", defaultDNSSettings, "DNS settings from `zyphron dns set`: with Cloudflare, its token runs the per-project proxy switch")
 	cmd.Flags().StringVar(&dnsSecretPath, "dns-secret", defaultDNSSecret, "the DNS provider's secret, written by `zyphron dns set`")
-	cmd.Flags().StringVar(&network, "network", "zyphron", "Docker network app containers join (the one Caddy is on)")
+	cmd.Flags().StringVar(&network, "network", envOr("ZYPHRON_NETWORK", "zyphron"), "Docker network app containers join (the one Caddy is on) (or ZYPHRON_NETWORK)")
+	cmd.Flags().StringVar(&self.ConfigDir, "self-config-dir", os.Getenv("ZYPHRON_SELF_CONFIG_DIR"), "self-deploy: the host directory mounted at /etc/zyphron in Zyphron's server container (default /etc/zyphron) (or ZYPHRON_SELF_CONFIG_DIR)")
+	cmd.Flags().StringVar(&self.SourcesDir, "self-sources-dir", os.Getenv("ZYPHRON_SELF_SOURCES_DIR"), "self-deploy: the host's checkout directory (default /var/lib/zyphron/sources) (or ZYPHRON_SELF_SOURCES_DIR)")
+	cmd.Flags().StringVar(&self.BuildKitDir, "self-buildkit-dir", os.Getenv("ZYPHRON_SELF_BUILDKIT_DIR"), "self-deploy: the host directory of BuildKit's socket (default /run/zyphron/buildkit) (or ZYPHRON_SELF_BUILDKIT_DIR)")
+	cmd.Flags().StringSliceVar(&self.Networks, "self-networks", splitEnv("ZYPHRON_SELF_NETWORKS"), "self-deploy: networks the server container joins besides --network (default zyphron-db,zyphron-build) (or ZYPHRON_SELF_NETWORKS)")
+	cmd.Flags().StringVar(&self.DB, "self-db", os.Getenv("ZYPHRON_SELF_DB"), "self-deploy: the server container's Postgres URL without the password (default the zyphron-postgres container) (or ZYPHRON_SELF_DB)")
 	cmd.Flags().IntVar(&defaultMemMB, "default-memory-mb", 256, "memory limit for services that set none")
 	cmd.Flags().StringVar(&mail.smtpURL, "smtp-url", os.Getenv("ZYPHRON_SMTP_URL"), "send email through smtp://user:pass@host:port or smtps://... (or ZYPHRON_SMTP_URL)")
 	cmd.Flags().StringVar(&mail.resendKeyFile, "resend-key-file", os.Getenv("ZYPHRON_RESEND_KEY_FILE"), "send email through Resend with the API key in this file (or ZYPHRON_RESEND_KEY_FILE)")
@@ -628,4 +634,15 @@ func recordAndNotify(d *db.DB, n api.Notifier, log *slog.Logger) func(context.Co
 		}
 		n.Notify(recorded)
 	}
+}
+
+// splitEnv is a comma-separated env var as a list (nil when unset).
+func splitEnv(k string) []string {
+	var out []string
+	for _, x := range strings.Split(os.Getenv(k), ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
 }

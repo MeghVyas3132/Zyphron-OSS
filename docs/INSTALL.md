@@ -11,7 +11,14 @@ Servers: Linux amd64 or arm64 with Docker Engine and systemd; 2 GB RAM minimum
 ```sh
 curl -fsSL https://zyphron.art/install.sh | sh
 sh install.sh --dry-run     # see every step first
+sh install.sh --profile lite   # deploys images only (no BuildKit, no registry)
 ```
+
+Two profiles: **full** (default) builds from your repositories (rootless
+BuildKit, a registry, pipelines, GitHub); **lite** runs only Postgres and Caddy
+and deploys images built elsewhere, for small hosts. The profile is
+`ZYPHRON_PROFILE` in `/etc/zyphron/zyphron.env`, which the agent and server
+units both read; `zyphron server init --profile` sets it too (restart both).
 
 ## The same steps by hand
 
@@ -50,9 +57,16 @@ sh install.sh --dry-run     # see every step first
    ```sh
    # also writes the master key /etc/zyphron/secrets/master.key: back it up with the database
    sudo zyphron server init --db-password-file /etc/zyphron/secrets/postgres-password \
-     --agent-token-file /etc/zyphron/agent.token     # prints the owner token once
+     --agent-token-file /etc/zyphron/agent.token \
+     --base-domain zyphron.example                    # prints the owner token once
    sudo systemctl enable --now zyphron-server
    ```
+   No DNS yet? `--quick-start --public-ip <this server's IP>` instead of
+   `--base-domain`: projects answer at `<project>.<ip-with-dashes>.sslip.io`,
+   which resolves without any setup, with certificates per name.
+
+   If 80/443 already belong to another Caddy on the host, run Zyphron behind it:
+   [deploy/staging/README.md](../deploy/staging/README.md).
 
 ## Names and custom domains
 
@@ -261,6 +275,31 @@ sudo systemctl restart zyphron-agent
 
 The agent keeps using `http://127.0.0.1:7800`, which Caddy now sends to
 whichever server version is current.
+
+## Watching from outside
+
+The server cannot tell you it is down. Run `zyphron watch` on another machine
+(any small VM): it probes every site Zyphron routes once a minute, sends the
+server heartbeats, keeps the list of sites on disk, and emails you itself when
+the server stops answering. The server opens `incident.site_down` when a site
+fails twice in a row from outside, and `incident.watch_silent` when the watcher
+stops reporting.
+
+```sh
+# on the Zyphron server
+sudo zyphron server token create --kind watch     # heartbeats and targets only
+# on the other machine
+sudo install -d -m 0700 /etc/zyphron
+echo '<the token>' | sudo tee /etc/zyphron/watch.token >/dev/null && sudo chmod 0600 /etc/zyphron/watch.token
+cat <<'ENV' | sudo tee /etc/zyphron/watch.env
+ZYPHRON_SERVER=https://zyphron.example
+ZYPHRON_SMTP_URL=smtps://user:pass@smtp.example:465
+ZYPHRON_MAIL_FROM=Zyphron watch <watch@example.com>
+ZYPHRON_MAIL_TO=you@example.com
+ENV
+sudo install -m 0644 deploy/systemd/zyphron-watch.service /etc/systemd/system/
+sudo systemctl enable --now zyphron-watch
+```
 
 ## Backups
 

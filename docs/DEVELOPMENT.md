@@ -45,6 +45,13 @@ from a local git repository through a fake GitHub, BuildKit and zot. Rootless
 BuildKit needs user namespaces: on Ubuntu 24.04 load
 `deploy/apparmor/zyphron-buildkit` (`sudo apparmor_parser -r ...`) and set
 `ZYPHRON_TEST_APPARMOR=zyphron-buildkit`, as CI does.
+The HTTPS end-to-end test (`test/e2e/tls_integration_test.go`) gets
+certificates from Pebble (`ghcr.io/letsencrypt/pebble`); the self-deploy one
+(`test/e2e/selfdeploy_integration_test.go`) builds Zyphron for the Docker host
+and runs it as its own project in `gcr.io/distroless/static-debian12`. Each
+end-to-end test labels its containers with its own scope
+(`runtime.Docker.Scope`), so their agents do not remove each other's
+containers when packages run in parallel.
 On macOS, the file-path part of the backup test runs only on Linux (Docker
 Desktop's file sharing breaks restic's `O_NOATIME` reads); CI covers it.
 

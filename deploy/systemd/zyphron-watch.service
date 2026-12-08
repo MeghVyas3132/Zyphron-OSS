@@ -9,7 +9,9 @@ Type=simple
 # ZYPHRON_SERVER, and email settings (ZYPHRON_SMTP_URL or ZYPHRON_RESEND_KEY_FILE,
 # ZYPHRON_MAIL_FROM, ZYPHRON_MAIL_TO), go in this file.
 EnvironmentFile=-/etc/zyphron/watch.env
-ExecStart=/usr/local/bin/zyphron watch --cache /var/lib/zyphron-watch/targets.json
+# The token stays root-only on disk; systemd hands this unit's dynamic user a copy.
+LoadCredential=watch.token:/etc/zyphron/watch.token
+ExecStart=/usr/local/bin/zyphron watch --token-file ${CREDENTIALS_DIRECTORY}/watch.token --cache /var/lib/zyphron-watch/targets.json
 Restart=always
 RestartSec=5
 DynamicUser=yes
