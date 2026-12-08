@@ -137,6 +137,26 @@ adopted still runs.`,
 		if dir == "" {
 			return fmt.Errorf("no container of %s names its directory: give --dir", args[0])
 		}
+		// Files under it must not vanish from a container still mounting them
+		// (a moved service's config): those mounts move first.
+		var users []string
+		for _, o := range obs {
+			in, err := src.Inspect(cmd.Context(), o.ID)
+			if err != nil {
+				return err
+			}
+			for _, m := range in.Mounts {
+				source, _, _ := strings.Cut(m, ":")
+				if source == dir || strings.HasPrefix(source, strings.TrimRight(dir, "/")+"/") {
+					users = append(users, in.Name)
+					break
+				}
+			}
+		}
+		if len(users) > 0 {
+			slices.Sort(users)
+			return fmt.Errorf("%s is still mounted by %s: move those files elsewhere (and the services' --volume) first", dir, strings.Join(users, ", "))
+		}
 		moved, err := compose.Archive(dir, args[0], time.Now())
 		if err != nil {
 			return err
@@ -154,8 +174,8 @@ func readCompose(ctx context.Context, src composeSource, project string) ([]comp
 	}
 	var out []compose.Found
 	for _, o := range obs {
-		if o.Labels[compose.LabelProject] != project {
-			continue
+		if o.Labels[compose.LabelProject] != project || o.Labels[compose.LabelOneOff] == "True" {
+			continue // another project, or a one-off `docker compose run`
 		}
 		in, err := src.Inspect(ctx, o.ID)
 		if err != nil {

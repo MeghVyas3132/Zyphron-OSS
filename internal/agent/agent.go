@@ -314,18 +314,37 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 			return c.RaiseMemory(ctx, service, mb, why)
 		}}
-	crons := &cronRunner{jobs: cfg.Jobs, put: queue.Put}
-	defer crons.wait() // a cancelled ctx stops them
-	cronTick := time.NewTicker(10 * time.Second)
-	defer cronTick.Stop()
+	// Cron runs off this loop, which can be busy for minutes (pulls, drains):
+	// it reads the services the loop last applied.
+	var cronServices atomic.Pointer[[]plan.Service]
+	if have {
+		cronServices.Store(&current.Services)
+	}
+	if cfg.Jobs != nil {
+		crons := newCronRunner(cfg.Jobs, queue.Put, time.Now())
+		cronDone := make(chan struct{})
+		defer func() { <-cronDone }()
+		go func() {
+			defer close(cronDone)
+			defer crons.wait() // a cancelled ctx stops the jobs
+			t := time.NewTicker(10 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case now := <-t.C:
+					if svcs := cronServices.Load(); svcs != nil {
+						crons.tick(ctx, now, *svcs)
+					}
+				}
+			}
+		}()
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case now := <-cronTick.C:
-			if have && cfg.Jobs != nil {
-				crons.tick(ctx, now, current.Services)
-			}
 		case p := <-incoming:
 			if err := p.Validate(); err != nil {
 				log.Error("ignoring invalid plan from server", "revision", p.Revision, "err", err)
@@ -341,6 +360,8 @@ func Run(ctx context.Context, cfg Config) error {
 				continue
 			}
 			current, have = p, true
+			svcs := p.Services
+			cronServices.Store(&svcs)
 			lastRev.Store(p.Revision)
 			log.Info("applying plan", "revision", p.Revision)
 			apply()

@@ -56,3 +56,23 @@ func TestArchive(t *testing.T) {
 		t.Fatal("archived a missing directory")
 	}
 }
+
+// Never a home directory, the root, or a directory with no compose file.
+func TestArchiveRefusesWrongDirectories(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "docker-compose.yml"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Archive(home, "p", now); err == nil {
+		t.Fatal("archived a home directory")
+	}
+	if _, err := Archive("/", "p", now); err == nil {
+		t.Fatal("archived /")
+	}
+	plain := t.TempDir()
+	if _, err := Archive(plain, "p", now); err == nil {
+		t.Fatal("archived a directory with no compose file")
+	}
+}

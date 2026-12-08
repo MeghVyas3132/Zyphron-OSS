@@ -29,6 +29,23 @@ func Archive(dir, project string, now time.Time) (string, error) {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("compose directory %s: not a directory (%v)", dir, err)
 	}
+	if !filepath.IsAbs(dir) || dir == "/" || filepath.Dir(dir) == "/" {
+		return "", fmt.Errorf("%s is too near the root to move: give the project's own directory (--dir)", dir)
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.Clean(home) == dir {
+		return "", fmt.Errorf("%s is a home directory: move the project into its own directory first", dir)
+	}
+	found := false
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		found = found || (!e.IsDir() && composeFile(e.Name()))
+	}
+	if !found {
+		return "", fmt.Errorf("%s has no compose file: not a Compose project's directory", dir)
+	}
 	moved := dir + ".migrated-" + now.UTC().Format("20060102")
 	if _, err := os.Lstat(moved); !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("%s exists already: move it away first", moved)
@@ -36,7 +53,7 @@ func Archive(dir, project string, now time.Time) (string, error) {
 	if err := os.Rename(dir, moved); err != nil {
 		return "", err
 	}
-	entries, err := os.ReadDir(moved)
+	entries, err = os.ReadDir(moved)
 	if err != nil {
 		return moved, err
 	}

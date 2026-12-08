@@ -122,3 +122,32 @@ func TestImportArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A container still reading files from the directory (a moved service's
+// config bind mount) stops the archive: they would vanish under it.
+func TestImportArchiveRefusesUsedDirectory(t *testing.T) {
+	dir := t.TempDir() + "/legacy"
+	if err := os.MkdirAll(dir+"/config", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/docker-compose.yml", []byte("services: {}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := runtime.NewFake()
+	rt.AddInspected(runtime.Inspected{Name: "legacy-web-1", Running: false, Labels: map[string]string{
+		"com.docker.compose.project": "legacy", "com.docker.compose.service": "web", "com.docker.compose.project.working_dir": dir}})
+	rt.AddInspected(runtime.Inspected{Name: "shop-web-r1-0", Running: true, Mounts: []string{dir + "/config:/etc/app:ro"}})
+	restore := SetComposeSource(rt)
+	t.Cleanup(restore)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"adopted":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	_, err := run(t, "import", "archive", "legacy", "--into", "shop", "--server", srv.URL, "--token", "t")
+	if err == nil || !strings.Contains(err.Error(), "shop-web-r1-0") {
+		t.Fatalf("archived a directory a container mounts: %v", err)
+	}
+	if _, err := os.Stat(dir + "/docker-compose.yml"); err != nil {
+		t.Fatal("the directory was moved")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
@@ -43,7 +44,8 @@ func TestAdoptedGetsLiveChangesOnly(t *testing.T) {
 		t.Fatalf("not applied: %+v", in)
 	}
 	// What it runs is reported, so the server can record it.
-	if o := seen["legacy-db-1"]; o.ID != id || o.Spec.ImageID != "sha256:pg16" || len(o.Spec.Mounts) != 1 {
+	if o := seen["legacy-db-1"]; o.ID != id || o.Spec.ImageID != "sha256:pg16" || len(o.Spec.Mounts) != 1 ||
+		o.Spec.Image != "postgres:16" || len(o.Spec.Networks) != 1 || o.Spec.Networks[0] != "legacy_default" {
 		t.Fatalf("observed %+v", seen)
 	}
 	// Nothing left to change: a second pass changes nothing.
@@ -166,5 +168,72 @@ func TestAdoptedDownReported(t *testing.T) {
 	rt.SetDetail(id, func(in *runtime.Inspected) { in.Running = true })
 	if evs, _ := s.pass(context.Background(), rt, rt, a); len(evs) != 1 || evs[0].Kind != KindAdoptedDown+".resolved" {
 		t.Fatalf("recovered: %+v", evs)
+	}
+}
+
+// A stopped container shows no published ports: that is "down", not drift,
+// and a spec is never recorded from a stopped container.
+func TestAdoptedStoppedIsNotDrift(t *testing.T) {
+	rt := runtime.NewFake()
+	id := legacyDB(rt)
+	rt.SetDetail(id, func(in *runtime.Inspected) { in.Ports = []string{"127.0.0.1:5432->5432/tcp"} })
+	spec := &plan.AdoptedSpec{ImageID: "sha256:pg16", Env: []string{"POSTGRES_DB=app"},
+		Mounts: []string{"pgdata:/var/lib/postgresql/data"}, Ports: []string{"127.0.0.1:5432->5432/tcp"}}
+	s := &adoptState{}
+	s.pass(context.Background(), rt, rt, []plan.Adopted{adoptedDB(id, spec)})
+	rt.SetDetail(id, func(in *runtime.Inspected) { in.Running, in.Ports = false, nil })
+	evs, seen := s.pass(context.Background(), rt, rt, []plan.Adopted{adoptedDB(id, spec)})
+	if len(evs) != 1 || evs[0].Kind != KindAdoptedDown {
+		t.Fatalf("stopped: %+v", evs)
+	}
+	if _, ok := seen["legacy-db-1"]; ok {
+		t.Fatal("a stopped container's spec was reported for recording")
+	}
+}
+
+// Found again by Compose labels: a running container wins over a stopped
+// duplicate, and a one-off (docker compose run) container is never taken.
+func TestAdoptedFindPrefersTheRealOne(t *testing.T) {
+	rt := runtime.NewFake()
+	labels := func(extra map[string]string) map[string]string {
+		l := map[string]string{"com.docker.compose.project": "legacy", "com.docker.compose.service": "db"}
+		for k, v := range extra {
+			l[k] = v
+		}
+		return l
+	}
+	rt.AddInspected(runtime.Inspected{ID: "aaa-oneoff", Name: "legacy-db-run-1", Running: true, ImageID: "sha256:x",
+		Labels: labels(map[string]string{"com.docker.compose.oneoff": "True"})})
+	rt.AddInspected(runtime.Inspected{ID: "bbb-stopped", Name: "legacy-db-old", Running: false, ImageID: "sha256:x", Labels: labels(nil)})
+	rt.AddInspected(runtime.Inspected{ID: "ccc-real", Name: "legacy-db-2", Running: true, ImageID: "sha256:x", Labels: labels(nil)})
+	a := adoptedDB("gone-id", nil)
+	a.Name = "legacy-db-1" // renamed on recreation: only the labels find it
+	for range 5 {          // map order must not matter
+		in, err := find(context.Background(), rt, rt, a)
+		if err != nil || in.ID != "ccc-real" {
+			t.Fatalf("found %q, %v", in.ID, err)
+		}
+	}
+}
+
+// Neither a reconcile pass (with an empty plan or one adopting it) nor the
+// cleanup of removed services' versions touches an adopted container.
+func TestAdoptedSurvivesReconcileAndCleanup(t *testing.T) {
+	rt := runtime.NewFake()
+	id := legacyDB(rt)
+	opts := Options{HealthTimeout: time.Second, PollEvery: 10 * time.Millisecond, StopTimeout: time.Second}
+	p := plan.Plan{Revision: 1, Adopted: []plan.Adopted{adoptedDB(id, nil)}}
+	NewReconciler(rt, opts).Pass(context.Background(), p, PassOptions{})
+	NewReconciler(rt, opts).Pass(context.Background(), plan.Plan{Revision: 2}, PassOptions{})
+	if err := removeOrphanVersions(context.Background(), rt, map[string]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range rt.Calls {
+		if strings.Contains(c, id) && !strings.HasPrefix(c, "connect ") && !strings.HasPrefix(c, "update ") {
+			t.Fatalf("touched the adopted container: %v", rt.Calls)
+		}
+	}
+	if o, ok := rt.Get(id); !ok || !o.Running {
+		t.Fatalf("adopted container gone or stopped: %+v %v", o, ok)
 	}
 }

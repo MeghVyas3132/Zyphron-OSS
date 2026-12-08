@@ -32,15 +32,34 @@ type cronRunner struct {
 	last    time.Time // the last minute handled
 	mu      sync.Mutex
 	running map[string]bool
+	skipped map[string]bool // a skip of the current run was reported
 	failing map[string]bool
 	wg      sync.WaitGroup
 }
 
-// tick starts the jobs due in now's minute, once per minute.
+// maxCatchUp bounds how far back a late tick looks for due minutes.
+const maxCatchUp = 10 * time.Minute
+
+// newCronRunner starts after started's minute: a job due in that minute may
+// have run just before a restart, so it is not run again.
+func newCronRunner(jobs release.JobRunner, put func([]release.Event) error, started time.Time) *cronRunner {
+	return &cronRunner{jobs: jobs, put: put, last: started.Truncate(time.Minute),
+		running: map[string]bool{}, skipped: map[string]bool{}, failing: map[string]bool{}}
+}
+
+// tick starts the jobs due in any minute since the last tick (a late tick
+// loses none, up to maxCatchUp); a job due in several runs once.
 func (c *cronRunner) tick(ctx context.Context, now time.Time, services []plan.Service) {
 	minute := now.Truncate(time.Minute)
 	if !minute.After(c.last) {
 		return
+	}
+	from := c.last.Add(time.Minute)
+	switch {
+	case c.last.IsZero(): // no start time: this minute only
+		from = minute
+	case minute.Sub(from) > maxCatchUp:
+		from = minute.Add(-maxCatchUp)
 	}
 	c.last = minute
 	for _, s := range services {
@@ -53,10 +72,15 @@ func (c *cronRunner) tick(ctx context.Context, now time.Time, services []plan.Se
 				continue // the plan was validated; a schedule that does not parse never runs
 			}
 			loc, err := time.LoadLocation(job.Timezone)
-			if err != nil || !sched.Match(minute.In(loc)) {
+			if err != nil {
 				continue
 			}
-			c.start(ctx, s, job)
+			for m := from; !m.After(minute); m = m.Add(time.Minute) {
+				if sched.Match(m.In(loc)) {
+					c.start(ctx, s, job)
+					break
+				}
+			}
 		}
 	}
 }
@@ -65,11 +89,16 @@ func (c *cronRunner) start(ctx context.Context, s plan.Service, job plan.CronJob
 	key := s.ID() + "/" + job.Name
 	c.mu.Lock()
 	if c.running == nil {
-		c.running, c.failing = map[string]bool{}, map[string]bool{}
+		c.running, c.skipped, c.failing = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	}
 	if c.running[key] {
+		report := !c.skipped[key] // once per long run, not every minute
+		c.skipped[key] = true
 		c.mu.Unlock()
-		c.event(s, job, KindCronSkipped, fmt.Sprintf("cron %s of %s did not start: its previous run is still going", job.Name, s.ID()))
+		if report {
+			c.event(s, job, KindCronSkipped, fmt.Sprintf("cron %s of %s did not start: its previous run is still going "+
+				"(further runs are skipped until it ends)", job.Name, s.ID()))
+		}
 		return
 	}
 	c.running[key] = true
@@ -92,6 +121,7 @@ func (c *cronRunner) start(ctx context.Context, s plan.Service, job plan.CronJob
 		failed := err != nil || code != 0
 		c.mu.Lock()
 		delete(c.running, key)
+		delete(c.skipped, key)
 		was := c.failing[key]
 		c.failing[key] = failed
 		c.mu.Unlock()

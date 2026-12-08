@@ -21,6 +21,7 @@ const (
 	LabelProject    = "com.docker.compose.project"
 	LabelService    = "com.docker.compose.service"
 	LabelWorkingDir = "com.docker.compose.project.working_dir"
+	LabelOneOff     = "com.docker.compose.oneoff"
 )
 
 // Found is a container of the Compose project and its image's own defaults.
@@ -110,12 +111,21 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 		for _, m := range c.Mounts {
 			mt := mount(m)
 			s.Volumes = append(s.Volumes, mt)
+			if wd := strings.TrimRight(c.Labels[LabelWorkingDir], "/"); wd != "" && strings.HasPrefix(mt.Source, "/") &&
+				(mt.Source == wd || strings.HasPrefix(mt.Source, wd+"/")) {
+				p.Notes = append(p.Notes, fmt.Sprintf("%s mounts %s: %s is inside the Compose directory: move it out "+
+					"before `zyphron import archive` (it refuses while it is mounted)", c.Name, mt.Source, mt.Source))
+			}
 			if !strings.HasPrefix(mt.Source, "/") && !mt.ReadOnly {
 				p.Notes = append(p.Notes, fmt.Sprintf("%s writes to volume %s: during the switch the old and new container share it "+
 					"for a moment; if the app cannot, adopt it instead (--adopt %s)", c.Name, mt.Source, svc))
 			}
 		}
 		s.Port = port(c.Exposed, c.Ports)
+		if s.Port == 0 && len(c.Exposed) == 0 {
+			p.Notes = append(p.Notes, fmt.Sprintf("%s exposes no port: it becomes a worker; if it serves HTTP, "+
+				"`zyphron services set %s/%s --port N`", c.Name, project, s.Name))
+		}
 		if s.Port == 0 && len(c.Exposed) > 1 {
 			p.Notes = append(p.Notes, fmt.Sprintf("%s exposes %v: set the port Caddy routes to with `zyphron services set <project>/<service> --port N`", c.Name, c.Exposed))
 		}
@@ -200,8 +210,10 @@ func port(exposed, published []string) int {
 	var pub []int
 	for _, b := range published {
 		_, to, _ := strings.Cut(b, "->")
-		n, _, _ := strings.Cut(to, "/")
-		if p, err := strconv.Atoi(n); err == nil && slices.Contains(tcp, p) && !slices.Contains(pub, p) {
+		n, proto, _ := strings.Cut(to, "/")
+		// Without EXPOSE any published TCP port counts; with it, only exposed ones.
+		if p, err := strconv.Atoi(n); err == nil && (proto == "" || proto == "tcp") &&
+			(len(tcp) == 0 || slices.Contains(tcp, p)) && !slices.Contains(pub, p) {
 			pub = append(pub, p)
 		}
 	}

@@ -71,6 +71,7 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 			event(a, KindAdoptedDown+".resolved", fmt.Sprintf("adopted container %s is running again", a.Name))
 		}
 		s.down[a.Name] = down
+		before := in // networks and restart policy as found, before the live changes below
 		for _, n := range a.Networks {
 			if rt.EnsureNetwork(ctx, n) == nil {
 				_ = ad.Connect(ctx, n, in.ID)
@@ -80,7 +81,11 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 		if (a.MemoryMB != 0 && in.MemoryMB != a.MemoryMB) || (a.CPUs != 0 && in.CPUs != a.CPUs) || (a.Restart != "" && a.Restart != in.Restart) {
 			_ = ad.Update(ctx, in.ID, a.MemoryMB, a.CPUs, a.Restart)
 		}
-		spec := plan.AdoptedSpec{ImageID: in.ImageID, Env: in.Env, Mounts: in.Mounts, Ports: in.Ports}
+		if down {
+			continue // a stopped container shows no ports: neither recorded nor compared
+		}
+		spec := plan.AdoptedSpec{ImageID: in.ImageID, Env: in.Env, Mounts: in.Mounts, Ports: in.Ports,
+			Image: in.Image, Command: in.Command, Entrypoint: in.Entrypoint, Networks: before.Networks, Restart: before.Restart}
 		seen[a.Name] = plan.ObservedAdopted{ID: in.ID, Spec: spec,
 			ComposeProject: in.Labels[compose.LabelProject], ComposeService: in.Labels[compose.LabelService]}
 		if a.Spec == nil {
@@ -110,10 +115,23 @@ func find(ctx context.Context, rt runtime.Runtime, ad runtime.Adopter, a plan.Ad
 	if err != nil {
 		return runtime.Inspected{}, err
 	}
+	// By Compose labels: never a one-off (docker compose run) container, and a
+	// running one before a stopped leftover.
+	var stopped string
 	for _, o := range obs {
-		if a.ComposeProject != "" && o.Labels[compose.LabelProject] == a.ComposeProject && o.Labels[compose.LabelService] == a.ComposeService {
+		if a.ComposeProject == "" || o.Labels[compose.LabelProject] != a.ComposeProject ||
+			o.Labels[compose.LabelService] != a.ComposeService || o.Labels[compose.LabelOneOff] == "True" {
+			continue
+		}
+		if o.Running {
 			return ad.Inspect(ctx, o.ID)
 		}
+		if stopped == "" || o.ID < stopped {
+			stopped = o.ID
+		}
+	}
+	if stopped != "" {
+		return ad.Inspect(ctx, stopped)
 	}
 	return ad.Inspect(ctx, a.Name)
 }

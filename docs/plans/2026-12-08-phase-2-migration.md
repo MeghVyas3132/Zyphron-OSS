@@ -13,8 +13,15 @@ expand-only migrations, CI green on amd64 and arm64.
 
 ## Tasks
 
-Status 2026-12-08: all ten done (commits on `go-rewrite`, each with its tests). Task 5 covers health;
-an adopted container that is routed is measured by its route, like any host.
+Status 2026-12-08: all ten done (commits on `go-rewrite`, each with its tests), then reviewed (standards
+and spec) and the findings fixed. Where the build differs from the text below:
+- Task 5 covers health; an adopted container that is routed is measured by its route, like any host.
+- Task 7: the import deploys the services next to the old containers but does not move hostnames; the
+  runbook moves each one with `zyphron domains add` while k6 watches, so the owner decides when.
+- Task 8 is `zyphron import archive <compose-project>` (not an `--archive` flag): it runs later, after the
+  cutover, and refuses a home directory, a directory with no compose file, or one a container still mounts.
+- Drift, missing and cron-failure state is kept in the agent's memory: after an agent restart a problem
+  still standing is reported once more (better a repeat than silence).
 
 1. **Adopted containers: model and API.** A table `adopted` (name, container id,
    compose project/service, recorded spec: image digest, env, mounts, networks, ports,

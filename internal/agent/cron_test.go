@@ -81,7 +81,7 @@ func waitCount(t *testing.T, what string, f func() int, n int) {
 // version's image, env and networks; a minute seen twice runs nothing more.
 func TestCronRunsOnSchedule(t *testing.T) {
 	jobs, log := &cronJobs{}, &eventLog{}
-	c := &cronRunner{jobs: jobs, put: log.put}
+	c := newCronRunner(jobs, log.put, time.Time{})
 	svc := []plan.Service{cronService(plan.CronJob{Name: "cleanup", Schedule: "*/5 * * * *", Command: []string{"app", "cleanup"}})}
 	ctx := context.Background()
 	base := time.Date(2026, 12, 8, 10, 4, 0, 0, time.UTC)
@@ -108,7 +108,7 @@ func TestCronRunsOnSchedule(t *testing.T) {
 // again; a run still going when the next is due is skipped, and said.
 func TestCronFailureAndOverlap(t *testing.T) {
 	jobs, log := &cronJobs{code: 1}, &eventLog{}
-	c := &cronRunner{jobs: jobs, put: log.put}
+	c := newCronRunner(jobs, log.put, time.Time{})
 	svc := []plan.Service{cronService(plan.CronJob{Name: "sync", Schedule: "* * * * *", Command: []string{"sync"}})}
 	ctx := context.Background()
 	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
@@ -143,7 +143,7 @@ func TestCronFailureAndOverlap(t *testing.T) {
 // its timezone.
 func TestCronStableOnlyAndTimezone(t *testing.T) {
 	jobs, log := &cronJobs{}, &eventLog{}
-	c := &cronRunner{jobs: jobs, put: log.put}
+	c := newCronRunner(jobs, log.put, time.Time{})
 	noStable := cronService(plan.CronJob{Name: "a", Schedule: "* * * * *", Command: []string{"a"}})
 	noStable.Stable = nil
 	ist := cronService(plan.CronJob{Name: "morning", Schedule: "30 9 * * *", Command: []string{"report"}, Timezone: "Asia/Kolkata"})
@@ -151,5 +151,51 @@ func TestCronStableOnlyAndTimezone(t *testing.T) {
 	c.wait()
 	if jobs.count() != 1 || jobs.ran[0].Cmd[0] != "report" {
 		t.Fatalf("ran %+v", jobs.ran)
+	}
+}
+
+// A tick that comes late (the loop was busy) still runs a job whose minute
+// passed meanwhile, once; a runner started inside a job's minute does not
+// run it again (it may have run just before a restart).
+func TestCronLateTickAndRestart(t *testing.T) {
+	jobs, log := &cronJobs{}, &eventLog{}
+	daily := []plan.Service{cronService(plan.CronJob{Name: "nightly", Schedule: "0 3 * * *", Command: []string{"n"}})}
+	ctx := context.Background()
+	c := newCronRunner(jobs, log.put, time.Date(2026, 12, 8, 2, 59, 55, 0, time.UTC))
+	c.tick(ctx, time.Date(2026, 12, 8, 3, 2, 5, 0, time.UTC), daily) // 03:00 passed while busy
+	c.wait()
+	if jobs.count() != 1 {
+		t.Fatalf("late tick ran %d times", jobs.count())
+	}
+	every := []plan.Service{cronService(plan.CronJob{Name: "each", Schedule: "* * * * *", Command: []string{"e"}})}
+	c.tick(ctx, time.Date(2026, 12, 8, 3, 6, 0, 0, time.UTC), every) // 4 minutes missed: one run, not four
+	c.wait()
+	if jobs.count() != 2 {
+		t.Fatalf("missed minutes ran %d times", jobs.count()-1)
+	}
+
+	restarted := newCronRunner(jobs, log.put, time.Date(2026, 12, 9, 3, 0, 20, 0, time.UTC))
+	restarted.tick(ctx, time.Date(2026, 12, 9, 3, 0, 30, 0, time.UTC), daily)
+	restarted.wait()
+	if jobs.count() != 2 {
+		t.Fatal("a runner started at 03:00 ran the 03:00 job")
+	}
+}
+
+// A run lasting several minutes of a job due every minute is reported as
+// skipped once, not every minute.
+func TestCronSkippedReportedOnce(t *testing.T) {
+	jobs, log := &cronJobs{release: make(chan struct{})}, &eventLog{}
+	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	c := newCronRunner(jobs, log.put, t0.Add(-time.Minute))
+	svc := []plan.Service{cronService(plan.CronJob{Name: "slow", Schedule: "* * * * *", Command: []string{"s"}})}
+	for i := range 5 {
+		c.tick(context.Background(), t0.Add(time.Duration(i)*time.Minute), svc)
+		waitCount(t, "runs", jobs.count, 1)
+	}
+	close(jobs.release)
+	c.wait()
+	if k := log.kinds(); len(k) != 1 || k[0] != KindCronSkipped {
+		t.Fatalf("events %v", k)
 	}
 }

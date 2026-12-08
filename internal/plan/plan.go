@@ -36,13 +36,20 @@ type Adopted struct {
 	Spec *AdoptedSpec `json:"spec,omitempty"`
 }
 
-// AdoptedSpec is the part of an adopted container that only a restart could
-// change: a difference is drift.
+// AdoptedSpec is an adopted container as it was when first seen: enough to
+// create it again (design §7.17). ImageID, Env, Mounts and Ports only a
+// restart could change, so a difference there is drift; the rest is a record
+// (Zyphron itself changes networks and the restart policy).
 type AdoptedSpec struct {
-	ImageID string   `json:"image_id"`
-	Env     []string `json:"env,omitempty"`
-	Mounts  []string `json:"mounts,omitempty"`
-	Ports   []string `json:"ports,omitempty"`
+	ImageID    string   `json:"image_id"`
+	Env        []string `json:"env,omitempty"`
+	Mounts     []string `json:"mounts,omitempty"`
+	Ports      []string `json:"ports,omitempty"`
+	Image      string   `json:"image,omitempty"` // the reference it was created from
+	Command    []string `json:"command,omitempty"`
+	Entrypoint []string `json:"entrypoint,omitempty"`
+	Networks   []string `json:"networks,omitempty"` // before Zyphron connected it
+	Restart    string   `json:"restart,omitempty"`  // before Zyphron changed it
 }
 
 // Container is one container the agent keeps running.

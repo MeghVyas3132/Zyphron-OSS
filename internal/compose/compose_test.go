@@ -36,6 +36,7 @@ func TestPropose(t *testing.T) {
 		found("Worker_1", "shop/web:latest", func(f *Found) { f.Command = []string{"worker", "--queue", "mail"} }),
 		found("grafana", "grafana/grafana:11", func(f *Found) {
 			f.Mounts = []string{"shop_grafana:/var/lib/grafana", "/srv/prov:/etc/grafana/provisioning:ro"}
+			f.Labels[LabelWorkingDir] = "/srv"
 			f.Exposed = []string{"3000/tcp"}
 		}),
 		found("old", "busybox", func(f *Found) { f.Running = false }),
@@ -64,7 +65,7 @@ func TestPropose(t *testing.T) {
 		t.Fatalf("grafana volumes %+v", g.Volumes)
 	}
 	notes := strings.Join(p.Notes, "\n")
-	for _, want := range []string{"shop-old-1", "not running", "127.0.0.1:3000", "shop_grafana"} {
+	for _, want := range []string{"shop-old-1", "not running", "127.0.0.1:3000", "shop_grafana", "/srv/prov is inside"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("notes lack %q:\n%s", want, notes)
 		}
@@ -102,5 +103,24 @@ func TestEntrypointOverrideIsAdopted(t *testing.T) {
 	})}, Overrides{})
 	if len(p.Services) != 0 || len(p.Adopt) != 1 || !strings.Contains(p.Adopt[0].Why, "entrypoint") {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// No EXPOSE in the image: the one published port is the one to route to;
+// with none at all, the proposal says it becomes a worker.
+func TestPortWithoutExpose(t *testing.T) {
+	p := Propose("shop", []Found{
+		found("api", "shop/api", func(f *Found) { f.Ports = []string{"0.0.0.0:8080->8080/tcp"} }),
+		found("bot", "shop/bot", nil),
+	}, Overrides{})
+	byName := map[string]Service{}
+	for _, s := range p.Services {
+		byName[s.Name] = s
+	}
+	if byName["api"].Port != 8080 || byName["bot"].Port != 0 {
+		t.Fatalf("ports %+v", p.Services)
+	}
+	if !strings.Contains(strings.Join(p.Notes, "\n"), "shop-bot-1 exposes no port") {
+		t.Fatalf("notes %v", p.Notes)
 	}
 }
