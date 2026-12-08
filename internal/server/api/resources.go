@@ -72,7 +72,7 @@ func (s *server) raiseMemory(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.model.SetMemory(r.Context(), project, cur.Name, b.MemoryMB); err != nil {
+	if err := s.model.SetMemory(r.Context(), project, cur.Name, b.MemoryMB, ceiling); err != nil {
 		s.fail(w, "raise memory", err)
 		return
 	}

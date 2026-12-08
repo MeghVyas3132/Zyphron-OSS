@@ -388,9 +388,20 @@ func (d *DB) SetStack(ctx context.Context, project, service, stack string) error
 	return d.setServiceColumn(ctx, project, service, "stack", stack)
 }
 
-// SetMemory sets a service's memory limit (the OOM rule's raise).
-func (d *DB) SetMemory(ctx context.Context, project, service string, mb int) error {
-	return d.setServiceColumn(ctx, project, service, "memory_mb", mb)
+// SetMemory sets a service's memory limit (the OOM rule's raise). A service
+// without its own max_memory_mb gets ceilingMB as its max, so the default
+// ceiling (4x the limit the owner set) does not grow with every raise.
+func (d *DB) SetMemory(ctx context.Context, project, service string, mb, ceilingMB int) error {
+	tag, err := d.pool.Exec(ctx, `update services s set memory_mb = $3,
+			max_memory_mb = case when s.max_memory_mb = 0 then $4 else s.max_memory_mb end
+		from projects p where s.project_id = p.id and p.name = $1 and s.name = $2`, project, service, mb, ceilingMB)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("service %s/%s: %w", project, service, ErrNotFound)
+	}
+	return nil
 }
 
 func (d *DB) setServiceColumn(ctx context.Context, project, service, column string, v any) error {

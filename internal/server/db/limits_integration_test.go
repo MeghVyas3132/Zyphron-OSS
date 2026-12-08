@@ -26,7 +26,7 @@ func TestStackAndMemoryLimits(t *testing.T) {
 	if err := d.PutService(ctx, "shop", compile.Service{Name: "web", Port: 3000, MaxMemoryMB: 2048}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.SetMemory(ctx, "shop", "web", 768); err != nil {
+	if err := d.SetMemory(ctx, "shop", "web", 768, 4096); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := d.Snapshot(ctx)
@@ -40,7 +40,7 @@ func TestStackAndMemoryLimits(t *testing.T) {
 	if err := d.SetStack(ctx, "shop", "nope", "go"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown service: %v", err)
 	}
-	if err := d.SetMemory(ctx, "shop", "nope", 512); !errors.Is(err, ErrNotFound) {
+	if err := d.SetMemory(ctx, "shop", "nope", 512, 2048); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown service: %v", err)
 	}
 }

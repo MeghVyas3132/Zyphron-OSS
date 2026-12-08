@@ -27,7 +27,7 @@ type Model interface {
 	Releases(ctx context.Context, project, service string) ([]compile.ReleaseRecord, error)
 	EventsAfter(ctx context.Context, after int64, limit int) ([]compile.StoredEvent, error)
 	LatestPlan(ctx context.Context) (plan.Plan, error)
-	SetMemory(ctx context.Context, project, service string, mb int) error
+	SetMemory(ctx context.Context, project, service string, mb, ceilingMB int) error
 }
 
 // Config configures the API.
