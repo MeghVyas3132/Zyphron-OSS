@@ -70,6 +70,12 @@ func TestRestartMarksRunsInterrupted(t *testing.T) {
 	_ = d.SetStepStatus(ctx, id, "test", "running")
 	done, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
 	_ = d.SetRunStatus(ctx, done, "passed")
+	// The cut-off run's test job: the agent is told to stop it.
+	running, _ := d.CreateJob(ctx, testJob())
+	if _, ok, err := d.ClaimJob(ctx); !ok || err != nil {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	queued, _ := d.CreateJob(ctx, testJob())
 
 	ids, err := d.InterruptRuns(ctx)
 	if err != nil || len(ids) != 1 || ids[0] != id {
@@ -87,6 +93,12 @@ func TestRestartMarksRunsInterrupted(t *testing.T) {
 	}
 	if r, _ := d.GetRun(ctx, done); r.Status != "passed" {
 		t.Fatalf("a finished run became %s", r.Status)
+	}
+	if cancelled, err := d.AppendJobLog(ctx, running, nil); err != nil || !cancelled {
+		t.Fatalf("running job not cancelled: %v, %v", cancelled, err)
+	}
+	if st, _ := d.JobStatus(ctx, queued); st.State != JobCancelled {
+		t.Fatalf("queued job is %s", st.State)
 	}
 }
 

@@ -186,8 +186,8 @@ func (d *DB) ActiveRuns(ctx context.Context, project, service string) ([]string,
 }
 
 // InterruptRuns marks the runs left active by a server that stopped as
-// interrupted: the running step interrupted, the steps after it skipped. It
-// is called at server start, before any new run.
+// interrupted: the running step interrupted, the steps after it skipped, and
+// their jobs cancelled. It is called at server start, before any new run.
 func (d *DB) InterruptRuns(ctx context.Context) ([]string, error) {
 	var ids []string
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
@@ -195,6 +195,14 @@ func (d *DB) InterruptRuns(ctx context.Context) ([]string, error) {
 			status = case when status = 'running' then 'interrupted' else 'skipped' end,
 			finished_at = now()
 			where status in (`+activeStatuses+`) and run_id in (select id from runs where status in (`+activeStatuses+`))`); err != nil {
+			return err
+		}
+		// Jobs belong to runs only, and no run is newer than this restart: every
+		// job still active is a cut-off run's. Its agent stops it on its next report.
+		if _, err := tx.Exec(ctx, `update jobs set
+			state = case when state = 'queued' then 'cancelled' else 'cancelling' end,
+			finished_at = case when state = 'queued' then now() else finished_at end
+			where state in ('queued', 'running')`); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `update runs set status = 'interrupted', finished_at = now() where status in (`+activeStatuses+`)

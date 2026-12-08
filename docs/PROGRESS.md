@@ -288,7 +288,6 @@ Full list with costs in the Phase 1b ledger and commits.
     change as an incident once heartbeats resume (two emails for one change)
   - the watcher probes every routed host, previews included
 - From the Phase 1b review:
-  - a server restart leaves the cut-off run's test container running (up to its timeout)
   - test jobs have no disk limit (Docker needs an XFS quota backend for one)
   - a newer push is decided by webhook arrival order, not commit order
   - shutting down can wait on GitHub retries during a GitHub outage
