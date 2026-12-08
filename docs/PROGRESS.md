@@ -294,7 +294,6 @@ Full list with costs in the Phase 1b ledger and commits.
   - shutting down can wait on GitHub retries during a GitHub outage
 - From the Phase 1a review:
   - after an agent restart the metrics window starts empty while step timers continue
-  - email: one stuck message delays the others (up to ~36 min of retries)
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the
   restore-test Postgres has no memory limit; backup images are always pulled.
 - Missing tests: malformed or hung server responses, proxy retry at agent level,

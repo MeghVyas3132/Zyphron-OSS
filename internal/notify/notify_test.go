@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -294,5 +295,54 @@ func TestAlreadyNotifiedNotEmailedAgain(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if got := m.subjects(); len(got) != 1 || !strings.Contains(got[0], "demo-web") {
 		t.Fatalf("emails = %q", got)
+	}
+}
+
+// stuckMailer blocks every email whose subject names stuck until released.
+type stuckMailer struct {
+	mu      sync.Mutex
+	stuck   string
+	release chan struct{}
+	sent    []string
+}
+
+func (s *stuckMailer) Send(ctx context.Context, m Message) error {
+	if strings.Contains(m.Subject, s.stuck) {
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent = append(s.sent, m.ID)
+	return nil
+}
+
+func (s *stuckMailer) got() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.sent)
+}
+
+// An email that hangs (a slow mail server, retries) holds up only its own
+// service's emails, which still go out in order.
+func TestStuckEmailDoesNotHoldUpOtherServices(t *testing.T) {
+	m := &stuckMailer{stuck: "shop-api", release: make(chan struct{})}
+	n := &Notifier{Mailer: m, To: []string{"o@e"}}
+	run(t, n)
+	ev := func(id, service string) release.Event {
+		return release.Event{ID: id, Service: service, Release: "r2", Kind: release.KindRolledBack, Message: "m", At: at}
+	}
+	n.Notify([]release.Event{ev("api-1", "shop-api"), ev("api-2", "shop-api"), ev("web-1", "demo-web")})
+	waitFor(t, "the other service's email", func() bool { return slices.Contains(m.got(), "web-1") })
+	if slices.Contains(m.got(), "api-2") {
+		t.Fatal("an email overtook the stuck one of its own service")
+	}
+	close(m.release)
+	waitFor(t, "the stuck service's emails", func() bool { return len(m.got()) == 3 })
+	if got := m.got(); !slices.Equal(got[1:], []string{"api-1", "api-2"}) {
+		t.Fatalf("order %v", got)
 	}
 }

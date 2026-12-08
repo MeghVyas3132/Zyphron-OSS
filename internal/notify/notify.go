@@ -113,12 +113,43 @@ func (n *Notifier) Run(ctx context.Context) {
 		return
 	}
 	n.init()
+	// One worker per service with emails waiting: a stuck email (retries
+	// against a slow server) holds up only its own service's, which stay in order.
+	var (
+		mu      sync.Mutex
+		pending = map[string][]release.Event{}
+		wg      sync.WaitGroup
+	)
+	defer wg.Wait()
+	work := func(service string) {
+		defer wg.Done()
+		for {
+			mu.Lock()
+			q := pending[service]
+			if len(q) == 0 || ctx.Err() != nil {
+				delete(pending, service)
+				mu.Unlock()
+				return
+			}
+			e := q[0]
+			pending[service] = q[1:]
+			mu.Unlock()
+			n.deliver(ctx, e)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case e := <-n.queue:
-			n.deliver(ctx, e)
+			mu.Lock()
+			q, busy := pending[e.Service]
+			pending[e.Service] = append(q, e)
+			mu.Unlock()
+			if !busy {
+				wg.Add(1)
+				go work(e.Service)
+			}
 		}
 	}
 }
