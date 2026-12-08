@@ -99,7 +99,7 @@ func TestCancelledBackupForgetsPartialSnapshot(t *testing.T) {
 // Postgres has a memory limit.
 func TestPresentImagesNotPulledAndRestoreDBLimited(t *testing.T) {
 	f := &fakeExec{have: map[string]bool{"postgres:17-alpine": true}}
-	_ = restoreInto(context.Background(), f, Target{Repo: "/r", PasswordFile: "/p"})
+	_ = restoreInto(context.Background(), f, Target{Repo: "/r", PasswordFile: "/p"}, zyphronSource(Sources{}))
 	if len(f.pulled) != 0 {
 		t.Fatalf("pulled %v", f.pulled)
 	}

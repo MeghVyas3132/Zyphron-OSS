@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -38,6 +39,8 @@ func LoadConfig(path string) (Config, error) {
 	return c, nil
 }
 
+var dbLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
+
 func (c Config) check() error {
 	switch {
 	case c.Target.Repo == "":
@@ -46,6 +49,18 @@ func (c Config) check() error {
 		return errors.New("target.password_file is required")
 	case c.Sources.PostgresContainer == "" || c.Sources.DBName == "" || c.Sources.DBUser == "":
 		return errors.New("sources.postgres_container, db_name and db_user are required")
+	}
+	seen := map[string]bool{}
+	for _, db := range c.Sources.Databases {
+		switch {
+		case !dbLabel.MatchString(db.Name):
+			return fmt.Errorf("sources.databases: name %q must be a lowercase DNS label", db.Name)
+		case seen[db.Name]:
+			return fmt.Errorf("sources.databases: %s is listed twice", db.Name)
+		case db.Container == "" || db.DB == "" || db.User == "":
+			return fmt.Errorf("sources.databases: %s needs container, db and user", db.Name)
+		}
+		seen[db.Name] = true
 	}
 	for _, p := range c.Sources.Paths {
 		if !filepath.IsAbs(p) {

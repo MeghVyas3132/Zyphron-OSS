@@ -330,4 +330,15 @@ sources:
   db_name: zyphron
   db_user: zyphron
   paths: [/etc/zyphron]
+  # Optional: adopted app databases, each with its own snapshots and restore test.
+  databases:
+    - name: shop                 # snapshots tagged zyphron-db-shop
+      container: legacy-db-1     # the adopted Postgres container
+      db: app
+      user: app
+      restore_image: postgres:16-alpine   # its major version or newer (default postgres:17-alpine)
 ```
+
+`zyphron backup test` restores Zyphron's database (it must have `schema_migrations` rows) and each
+listed database (it must have tables) into throwaway containers. A database that fails to back up
+or restore does not stop the others; the command fails and names it.

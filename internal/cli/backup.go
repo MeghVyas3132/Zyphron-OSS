@@ -54,7 +54,7 @@ func newBackupCmd() *cobra.Command {
 			})},
 		&cobra.Command{Use: "test", Short: "Restore the latest backup into a throwaway database and check it", Args: cobra.NoArgs,
 			RunE: with(func(cmd *cobra.Command, d *runtime.Docker, c backup.Config) error {
-				if err := backup.RestoreTest(cmd.Context(), d, c.Target); err != nil {
+				if err := backup.RestoreTest(cmd.Context(), d, c.Target, c.Sources.Databases); err != nil {
 					return err
 				}
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), "restore test passed")

@@ -19,6 +19,47 @@ type Sources struct {
 	DBName            string   `yaml:"db_name"`
 	DBUser            string   `yaml:"db_user"`
 	Paths             []string `yaml:"paths"`
+	// Databases are further Postgres databases to back up: adopted app
+	// databases. Each has its own snapshots and restore test.
+	Databases []Database `yaml:"databases"`
+}
+
+// Database is a further Postgres database, dumped with pg_dump in its container.
+type Database struct {
+	Name      string `yaml:"name"` // its snapshots' tag (zyphron-db-<name>) and dump file
+	Container string `yaml:"container"`
+	DB        string `yaml:"db"`
+	User      string `yaml:"user"`
+	// RestoreImage is the Postgres its restore test loads the dump into: the
+	// database's major version or newer (default postgres:17-alpine).
+	RestoreImage string `yaml:"restore_image"`
+}
+
+// dbSource is one database's dump: where it comes from, where it goes, and
+// what a restore of it must show.
+type dbSource struct {
+	label, tag, file    string
+	container, db, user string
+	image               string
+	checkSQL, checkWhat string
+	min                 int
+}
+
+const restoreImage = "postgres:17-alpine"
+
+func zyphronSource(src Sources) dbSource {
+	return dbSource{label: "zyphron", tag: TagDatabase, file: dumpName, container: src.PostgresContainer, db: src.DBName,
+		user: src.DBUser, image: restoreImage, checkSQL: "select count(*) from schema_migrations", checkWhat: "schema_migrations rows", min: 1}
+}
+
+func (db Database) source() dbSource {
+	image := db.RestoreImage
+	if image == "" {
+		image = restoreImage
+	}
+	return dbSource{label: db.Name, tag: TagDatabase + "-" + db.Name, file: db.Name + ".sql", container: db.Container, db: db.DB,
+		user: db.User, image: image, checkWhat: "tables",
+		checkSQL: "select count(*) from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema')", min: 1}
 }
 
 // Run streams a pg_dump into the repository (no plaintext copy on disk) and
@@ -28,9 +69,16 @@ func Run(ctx context.Context, d runtime.Execer, t Target, src Sources) (string, 
 	if err := ensureImage(ctx, d, ResticImage); err != nil {
 		return "", err
 	}
-	id, err := backupDatabase(ctx, d, t, src)
+	id, err := backupDatabase(ctx, d, t, zyphronSource(src))
 	if err != nil {
 		return "", err
+	}
+	// Every further database is attempted; the failures are reported together.
+	var errs []error
+	for _, db := range src.Databases {
+		if _, err := backupDatabase(ctx, d, t, db.source()); err != nil {
+			errs = append(errs, fmt.Errorf("database %s: %w", db.Name, err))
+		}
 	}
 	if len(src.Paths) > 0 {
 		j := t.job(append([]string{"backup", "--json", "--tag", TagFiles}, srcPaths(src.Paths)...)...)
@@ -46,10 +94,10 @@ func Run(ctx context.Context, d runtime.Execer, t Target, src Sources) (string, 
 			return id, fmt.Errorf("restic backup (files): exit %d: %s", code, lastLine(errb.String()))
 		}
 	}
-	return id, nil
+	return id, errors.Join(errs...)
 }
 
-func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src Sources) (string, error) {
+func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src dbSource) (string, error) {
 	pr, pw := io.Pipe()
 	type result struct {
 		code int
@@ -58,15 +106,15 @@ func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src Sources
 	var dumpErr strings.Builder
 	dumpDone := make(chan result, 1)
 	go func() {
-		code, err := d.Exec(ctx, src.PostgresContainer,
-			[]string{"pg_dump", "-U", src.DBUser, "-d", src.DBName, "--no-owner", "--no-privileges"}, nil, pw, &dumpErr)
+		code, err := d.Exec(ctx, src.container,
+			[]string{"pg_dump", "-U", src.user, "-d", src.db, "--no-owner", "--no-privileges"}, nil, pw, &dumpErr)
 		if err == nil && code != 0 {
 			err = fmt.Errorf("exit %d", code)
 		}
 		_ = pw.CloseWithError(err) // restic sees EOF either way; the error is handled below
 		dumpDone <- result{code, err}
 	}()
-	out, rerr := restic(ctx, d, t, eofOnError{pr}, "backup", "--json", "--tag", TagDatabase, "--stdin", "--stdin-filename", dumpName)
+	out, rerr := restic(ctx, d, t, eofOnError{pr}, "backup", "--json", "--tag", src.tag, "--stdin", "--stdin-filename", src.file)
 	_ = pr.Close()
 	dump := <-dumpDone
 	id := summaryID(out)
@@ -81,7 +129,7 @@ func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src Sources
 					dump.err, lastLine(dumpErr.String()), id, ferr)
 			}
 		}
-		return "", fmt.Errorf("pg_dump %s: %v: %s", src.DBName, dump.err, lastLine(dumpErr.String()))
+		return "", fmt.Errorf("pg_dump %s: %v: %s", src.db, dump.err, lastLine(dumpErr.String()))
 	}
 	if rerr != nil {
 		return "", rerr
@@ -128,27 +176,42 @@ func srcPaths(ps []string) []string {
 	return out
 }
 
-// RestoreTest restores the latest database snapshot into a throwaway
-// postgres:17-alpine and checks that schema_migrations has rows.
-func RestoreTest(ctx context.Context, d runtime.Execer, t Target) error {
+// RestoreTest restores the latest snapshot of Zyphron's database into a
+// throwaway Postgres and checks that schema_migrations has rows, then does the
+// same for each further database (checking it has tables). Every database is
+// tested; the failures are reported together.
+func RestoreTest(ctx context.Context, d runtime.Execer, t Target, dbs []Database) error {
 	snaps, err := Snapshots(ctx, d, t)
 	if err != nil {
 		return err
 	}
-	found := false
+	have := map[string]bool{}
 	for _, s := range snaps {
 		for _, tg := range s.Tags {
-			found = found || tg == TagDatabase
+			have[tg] = true
 		}
 	}
-	if !found {
-		return errors.New("restore test: the repository has no database snapshot")
+	srcs := []dbSource{zyphronSource(Sources{})}
+	for _, db := range dbs {
+		srcs = append(srcs, db.source())
 	}
-	return restoreInto(ctx, d, t)
+	var errs []error
+	for _, src := range srcs {
+		err := error(nil)
+		if !have[src.tag] {
+			err = errors.New("the repository has no snapshot of it")
+		} else {
+			err = restoreInto(ctx, d, t, src)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("restore test of database %s: %w", src.label, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
-func restoreInto(ctx context.Context, d runtime.Execer, t Target) error {
-	const image = "postgres:17-alpine"
+func restoreInto(ctx context.Context, d runtime.Execer, t Target, src dbSource) error {
+	image := src.image
 	if err := ensureImage(ctx, d, image); err != nil {
 		return err
 	}
@@ -181,7 +244,7 @@ func restoreInto(ctx context.Context, d runtime.Execer, t Target) error {
 	var dumpErr strings.Builder
 	dumped := make(chan error, 1)
 	go func() {
-		code, err := d.RunJob(ctx, t.job("dump", "--tag", TagDatabase, "latest", "/"+dumpName), nil, pw, &dumpErr)
+		code, err := d.RunJob(ctx, t.job("dump", "--tag", src.tag, "latest", "/"+src.file), nil, pw, &dumpErr)
 		if err == nil && code != 0 {
 			err = fmt.Errorf("restic dump: exit %d: %s", code, lastLine(dumpErr.String()))
 		}
@@ -198,13 +261,13 @@ func restoreInto(ctx context.Context, d runtime.Execer, t Target) error {
 		return fmt.Errorf("restore test: psql exit %d %v: %s", code, err, lastLine(psqlErr.String()))
 	}
 	var out strings.Builder
-	code, err = d.Exec(ctx, name, []string{"psql", "-U", "postgres", "-tAc", "select count(*) from schema_migrations"}, nil, &out, &psqlErr)
+	code, err = d.Exec(ctx, name, []string{"psql", "-U", "postgres", "-tAc", src.checkSQL}, nil, &out, &psqlErr)
 	if err != nil || code != 0 {
-		return fmt.Errorf("restore test: count schema_migrations: exit %d %v: %s", code, err, lastLine(psqlErr.String()))
+		return fmt.Errorf("restore test: count %s: exit %d %v: %s", src.checkWhat, code, err, lastLine(psqlErr.String()))
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(out.String()))
-	if err != nil || n < 1 {
-		return fmt.Errorf("restore test: schema_migrations has %q rows, want at least 1", strings.TrimSpace(out.String()))
+	if err != nil || n < src.min {
+		return fmt.Errorf("restore test: %q %s, want at least %d", strings.TrimSpace(out.String()), src.checkWhat, src.min)
 	}
 	return nil
 }
