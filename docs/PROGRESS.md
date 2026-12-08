@@ -236,6 +236,9 @@ Full list with costs in the Phase 1a ledger and commits.
   (`--self-*` flags) so the self-deploy test runs without root.
 - Staging needs one global `on_demand_tls` option on the edge besides the site file (Caddy keeps the ask
   endpoint global); both are removable.
+- OOM kills are detected from Docker's `oom` event or, since Docker on cgroup v2 sometimes sends none
+  (seen on GitHub's Ubuntu 24.04 runners), from a `die` with exit 137 that no `kill` event from Docker
+  explains. An app that itself exits with 137 would count as an OOM kill.
 - The self-deploy e2e test builds the binary on the host into the Dockerfile's final stage; CI builds
   `deploy/server/Dockerfile` itself in its own job.
 
@@ -297,9 +300,6 @@ Full list with costs in the Phase 1b ledger and commits.
   - email: one stuck message delays the others (up to ~36 min of retries);
     permanent 4xx errors are retried; Resend calls carry no idempotency key
   - secrets in argv: the client `--token` (ZYPHRON_TOKEN works; add `--token-file`); `--smtp-url` is gone (env only)
-  - Docker on cgroup v2 sometimes reports a real OOM kill as a plain exit 137 (OOMKilled false, no `oom`
-    event; seen intermittently on GitHub's Ubuntu 24.04 runners): such a kill counts as a crash, not
-    toward the OOM rule. A fallback (exit 137 the agent did not cause) is not built yet
   - `KeepReleases` in the policy is validated but unused (retention keeps 5)
   - `events --follow` can skip an event written by a concurrent transaction
   - lowering replicas leaves the extra replicas running (unrouted) until the next release

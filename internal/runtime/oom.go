@@ -17,7 +17,7 @@ type OOMKill struct {
 }
 
 // OOMKills streams OOM kills of Zyphron-managed containers until ctx ends,
-// reconnecting to Docker after an error.
+// reconnecting to Docker after an error (see oomDetector).
 func (d *Docker) OOMKills(ctx context.Context) <-chan OOMKill {
 	out := make(chan OOMKill, 16)
 	go func() {
@@ -25,7 +25,7 @@ func (d *Docker) OOMKills(ctx context.Context) <-chan OOMKill {
 		backoff := time.Second
 		for ctx.Err() == nil {
 			res := d.cli.Events(ctx, client.EventsListOptions{Filters: make(client.Filters).
-				Add("type", string(events.ContainerEventType)).Add("event", "oom").
+				Add("type", string(events.ContainerEventType)).Add("event", "oom").Add("event", "die").Add("event", "kill").
 				Add("label", LabelManaged+"=true")})
 			err := d.forward(ctx, res, out)
 			if ctx.Err() != nil {
@@ -46,6 +46,7 @@ func (d *Docker) OOMKills(ctx context.Context) <-chan OOMKill {
 }
 
 func (d *Docker) forward(ctx context.Context, res client.EventsResult, out chan<- OOMKill) error {
+	det := &oomDetector{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -61,11 +62,56 @@ func (d *Docker) forward(ctx context.Context, res client.EventsResult, out chan<
 			if m.TimeNano == 0 {
 				at = time.Unix(m.Time, 0)
 			}
+			k, ok := det.event(m.Actor.ID, string(m.Action), m.Actor.Attributes["exitCode"], svc, at)
+			if !ok {
+				continue
+			}
 			select {
-			case out <- OOMKill{Service: svc, At: at}:
+			case out <- k:
 			case <-ctx.Done():
 				return ctx.Err()
 			}
 		}
 	}
+}
+
+// oomDetector turns container events into OOM kills. Docker's oom event is
+// one; on cgroup v2 Docker sometimes sends none, and the kill shows only as a
+// die with exit code 137. A SIGKILL from Docker itself (stop, kill, rm -f)
+// is announced by a kill event; the kernel's OOM kill is not. So a die with
+// 137 and no recent kill or oom event for that container is an OOM kill.
+type oomDetector struct {
+	killed map[string]time.Time // Docker sent the container a signal
+	oomed  map[string]time.Time // Docker reported an OOM kill
+}
+
+const oomExplains = 2 * time.Minute // how long a kill or oom event explains a death
+
+func (d *oomDetector) event(id, action, exitCode, service string, at time.Time) (OOMKill, bool) {
+	if d.killed == nil {
+		d.killed, d.oomed = map[string]time.Time{}, map[string]time.Time{}
+	}
+	for _, m := range []map[string]time.Time{d.killed, d.oomed} {
+		for k, t := range m {
+			if at.Sub(t) > oomExplains {
+				delete(m, k)
+			}
+		}
+	}
+	switch action {
+	case "kill":
+		d.killed[id] = at
+	case "oom":
+		d.oomed[id] = at
+		return OOMKill{Service: service, At: at}, true
+	case "die":
+		_, killed := d.killed[id]
+		_, oomed := d.oomed[id]
+		delete(d.killed, id)
+		delete(d.oomed, id)
+		if exitCode == "137" && !killed && !oomed {
+			return OOMKill{Service: service, At: at}, true
+		}
+	}
+	return OOMKill{}, false
 }
