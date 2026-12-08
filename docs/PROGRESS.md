@@ -293,8 +293,6 @@ Full list with costs in the Phase 1b ledger and commits.
   - a newer push is decided by webhook arrival order, not commit order
   - shutting down can wait on GitHub retries during a GitHub outage
 - From the Phase 1a review:
-  - low traffic between the sample minimum and the request minimum advances a
-    step without a "low traffic" event; a blue-green watch with no requests promotes silently
   - after an agent restart the metrics window starts empty while step timers continue
   - email: one stuck message delays the others (up to ~36 min of retries)
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the

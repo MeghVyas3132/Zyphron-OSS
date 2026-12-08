@@ -864,7 +864,10 @@ func (p *pass) releasing() error {
 	switch {
 	case v.Decision == PromoteOnHealth:
 		p.emit(KindLowTraffic, v.Reason, numbers(stable, cand, nil))
-	case v.Decision == Continue && (cand.Requests >= p.pol.MinRequests || waited >= p.pol.LowTrafficWait.D()):
+	case v.Decision == Continue && cand.Requests >= p.pol.MinRequests:
+	case v.Decision == Continue && waited >= p.pol.LowTrafficWait.D():
+		p.emit(KindLowTraffic, fmt.Sprintf("%d requests in %s, fewer than the %d wanted; going on with what there is",
+			cand.Requests, waited.Round(time.Second), p.pol.MinRequests), numbers(stable, cand, nil))
 	default:
 		return nil
 	}
@@ -955,6 +958,10 @@ func (p *pass) watching() error {
 	}
 	if p.now.Sub(st.PhaseSince) < p.pol.Watch.D() {
 		return p.keepWatching()
+	}
+	if cand.Requests < p.pol.MinRequests {
+		p.emit(KindLowTraffic, fmt.Sprintf("watched %s at 100%% with %d requests, fewer than the %d wanted; promoting on health checks",
+			p.pol.Watch.D(), cand.Requests, p.pol.MinRequests), numbers(stable, cand, nil))
 	}
 	return p.promote(fmt.Sprintf("watched %s at 100%%: candidate 5xx %.1f%%, p95 %s over %d requests",
 		p.pol.Watch.D(), cand.ErrorRate*100, cand.P95.Round(time.Millisecond), cand.Requests), numbers(stable, cand, nil))

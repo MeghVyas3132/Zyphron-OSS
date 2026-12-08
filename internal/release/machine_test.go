@@ -296,6 +296,34 @@ func TestCanaryWalksStepsAndHolds(t *testing.T) {
 	}
 }
 
+// Enough requests to judge (MinSamples) but fewer than MinRequests: the step
+// advances once LowTrafficWait has passed, and says it did on low traffic.
+func TestCanaryStepOnFewRequestsSaysSo(t *testing.T) {
+	h, s := deployed(t, plan.StrategyCanary, 1)
+	h.met.set("r2", healthy(70))
+	h.until(s, KindStep)
+	h.clock.Advance(s.Release.StepHold.D())
+	eq(t, h.step(s), map[string]int{"r1": 95, "r2": 5})
+	h.clock.Advance(s.Release.LowTrafficWait.D())
+	eq(t, h.step(s), map[string]int{"r1": 75, "r2": 25})
+	if e := h.event(KindLowTraffic); !strings.Contains(e.Message, "70") {
+		t.Fatalf("low traffic event: %+v (events %v)", e, h.kinds())
+	}
+}
+
+// A blue-green watch that saw no requests promotes, but says it judged on
+// health checks alone.
+func TestBlueGreenWatchWithoutRequestsSaysSo(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	h.met.set("r2", healthy(0))
+	h.until(s, KindStep)
+	h.clock.Advance(s.Release.Watch.D() + time.Second)
+	h.until(s, KindPromoted)
+	if e := h.event(KindLowTraffic); !strings.Contains(e.Message, "0 requests") {
+		t.Fatalf("low traffic event: %+v (events %v)", e, h.kinds())
+	}
+}
+
 func TestCanaryLowTrafficPromotesOnHealth(t *testing.T) {
 	h, s := deployed(t, plan.StrategyCanary, 1)
 	h.met.set("r2", healthy(3))
