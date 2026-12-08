@@ -239,6 +239,8 @@ Full list with costs in the Phase 1a ledger and commits.
 - The base-image architecture check connects only to public addresses (checked on the dialled
   address, so DNS, redirects and token realms are covered) and ignores proxy settings; an image on a
   private registry is not checked and is left to BuildKit.
+- A stale Caddy admin socket needs no cleanup: checked on 2026-12-08 that Caddy 2.11 starts its admin
+  endpoint over a socket file left by a `kill -9`ed process.
 - Generated hosts can coincide (service `api` of project `x` and project `api-x` both make `api-x`):
   the compiler routes such a host to the first service, and the API refuses the change that would
   create the clash. Project and service names `pr-<n>[-...]` are kept for previews.
@@ -303,7 +305,6 @@ Full list with costs in the Phase 1b ledger and commits.
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the
   restore-test Postgres has no memory limit; backup images are always pulled.
 - GitHub Actions in the workflows are pinned by tag, not SHA.
-- A stale Caddy admin socket after an unclean exit is not cleaned up.
 - `Route.TLS` is unused.
 - Missing tests: malformed or hung server responses, proxy retry at agent level,
   real Caddy over the Unix socket.
