@@ -305,7 +305,6 @@ Full list with costs in the Phase 1b ledger and commits.
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the
   restore-test Postgres has no memory limit; backup images are always pulled.
 - GitHub Actions in the workflows are pinned by tag, not SHA.
-- `Route.TLS` is unused.
 - Missing tests: malformed or hung server responses, proxy retry at agent level,
   real Caddy over the Unix socket.
 - The agent re-applies Caddy only when routes change; a lost Caddy config volume

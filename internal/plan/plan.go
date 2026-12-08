@@ -85,7 +85,6 @@ type Route struct {
 	// HealthPath enables active health checks on that path (2xx = healthy);
 	// without it only failed requests mark an upstream down.
 	HealthPath string `json:"health_path,omitempty"`
-	TLS        bool   `json:"tls,omitempty"`
 	// Cloudflare marks a route of a project behind Cloudflare's proxy: clients'
 	// addresses then come from CF-Connecting-IP, trusted only from Cloudflare.
 	Cloudflare bool `json:"cloudflare,omitempty"`
