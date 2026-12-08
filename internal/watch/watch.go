@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -51,6 +52,10 @@ type Watcher struct {
 	states      map[string]Probe
 	serverFails int
 	serverDown  bool
+	// serverKnows is each target's state in the last heartbeat the server got;
+	// told is what the owner has been emailed since the server went down.
+	serverKnows map[string]bool
+	told        map[string]bool
 }
 
 // Run does a round every minute until ctx ends.
@@ -84,7 +89,6 @@ func (w *Watcher) Tick(ctx context.Context) {
 		w.fails, w.states = map[string]int{}, map[string]Probe{}
 	}
 	w.loadTargets(ctx)
-	var changed []Probe
 	probes := make([]Probe, 0, len(w.targets))
 	for _, u := range w.targets {
 		p := w.probe(ctx, u)
@@ -94,9 +98,6 @@ func (w *Watcher) Tick(ctx context.Context) {
 			w.fails[u]++
 		}
 		p.OK = w.fails[u] < 2
-		if prev, seen := w.states[u]; (seen && prev.OK != p.OK) || (!seen && !p.OK) {
-			changed = append(changed, p)
-		}
 		w.states[u] = p
 		probes = append(probes, p)
 	}
@@ -105,6 +106,10 @@ func (w *Watcher) Tick(ctx context.Context) {
 		w.logf("heartbeat", err)
 	} else {
 		w.serverFails = 0
+		w.serverKnows = map[string]bool{}
+		for _, p := range probes {
+			w.serverKnows[p.URL] = p.OK
+		}
 	}
 	switch {
 	case w.serverFails >= 2 && !w.serverDown:
@@ -115,14 +120,29 @@ func (w *Watcher) Tick(ctx context.Context) {
 		w.serverDown = false
 		w.mail(ctx, "Zyphron server reachable again", w.Server+" answers the watcher again.")
 	}
-	if w.serverDown { // otherwise the server raises (and emails) incident.site_down itself
-		for _, p := range changed {
-			state, detail := "down", fmt.Sprintf("last answer: %d %s", p.Status, p.Error)
-			if p.OK {
-				state, detail = "back up", fmt.Sprintf("answered %d in %d ms", p.Status, p.MS)
-			}
-			w.mail(ctx, fmt.Sprintf("%s is %s", p.URL, state), fmt.Sprintf("%s is %s (%s). The Zyphron server is unreachable too.", p.URL, state, detail))
+	if !w.serverDown { // the server raises (and emails) incident.site_down itself
+		w.told = nil
+		return
+	}
+	// The server is down: email every change it has not heard of, including
+	// ones from the rounds whose heartbeats were already lost.
+	if w.told == nil {
+		w.told = maps.Clone(w.serverKnows)
+		if w.told == nil {
+			w.told = map[string]bool{}
 		}
+	}
+	for _, p := range probes {
+		was, seen := w.told[p.URL]
+		if (seen && was == p.OK) || (!seen && p.OK) {
+			continue
+		}
+		w.told[p.URL] = p.OK
+		state, detail := "down", fmt.Sprintf("last answer: %d %s", p.Status, p.Error)
+		if p.OK {
+			state, detail = "back up", fmt.Sprintf("answered %d in %d ms", p.Status, p.MS)
+		}
+		w.mail(ctx, fmt.Sprintf("%s is %s", p.URL, state), fmt.Sprintf("%s is %s (%s). The Zyphron server is unreachable too.", p.URL, state, detail))
 	}
 }
 

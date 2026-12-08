@@ -161,3 +161,25 @@ func TestSiteDownReportedAndEmailedWhenServerIsDown(t *testing.T) {
 		t.Fatalf("site down with the server down: %s", mb.subjects())
 	}
 }
+
+// A site that goes down as the server stops answering: the server never got
+// the change, so the watcher must email it once it knows the server is down.
+func TestSiteDownJustAsServerGoesDownIsEmailed(t *testing.T) {
+	w, fs, site, mb := newWatcher(t)
+	ctx := context.Background()
+	w.Tick(ctx) // all up, delivered
+	site.code = 502
+	w.Tick(ctx) // first failure: still up
+	fs.mu.Lock()
+	fs.down = true
+	fs.mu.Unlock()
+	w.Tick(ctx) // site judged down; first heartbeat lost
+	w.Tick(ctx) // second heartbeat lost: server unreachable
+	if !strings.Contains(mb.subjects(), "is down") {
+		t.Fatalf("the site's change was never emailed: %s", mb.subjects())
+	}
+	w.Tick(ctx)
+	if n := strings.Count(mb.subjects(), "is down"); n != 1 {
+		t.Fatalf("emailed %d times: %s", n, mb.subjects())
+	}
+}
