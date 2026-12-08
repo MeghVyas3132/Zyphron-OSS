@@ -19,6 +19,20 @@ func TestMigrationsAreExpandOnly(t *testing.T) {
 	if err := expandOnly("0099_bad.sql", "alter table services alter column port type bigint;"); err == nil {
 		t.Fatal("type change passed")
 	}
+	// COLUMN is optional in Postgres.
+	for _, bad := range []string{"alter table services drop stack;", "ALTER TABLE t ALTER port TYPE bigint;",
+		"alter table t alter column port set data type bigint;", "drop table services;", "alter table t drop constraint c;"} {
+		if err := expandOnly("0099_bad.sql", bad); err == nil {
+			t.Errorf("%q passed", bad)
+		}
+	}
+	// Relaxing is expanding.
+	for _, ok := range []string{"alter table t alter column port drop not null;", "alter table t add column x int;",
+		"alter type kind add value 'watch';"} {
+		if err := expandOnly("0099_ok.sql", ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
 	if err := expandOnly("0099_ok.sql", "-- contract: v0.3.0\nalter table services drop column stack;"); err != nil {
 		t.Fatalf("contract comment refused: %v", err)
 	}
