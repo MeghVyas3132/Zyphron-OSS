@@ -126,6 +126,7 @@ func TestE2EReleases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rt.Scope = scope(t) // this test's agent leaves other tests' containers alone
 	suffix := time.Now().Format("150405")
 	project := "e2e" + suffix
 	host := project + ".e2e.test"

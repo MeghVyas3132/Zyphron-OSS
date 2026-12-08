@@ -165,3 +165,54 @@ func TestRemoveDeletesAnonymousVolumes(t *testing.T) {
 		t.Fatalf("volume %s was left behind", vol)
 	}
 }
+
+// A scoped runtime lists only its own containers, and an unscoped one only
+// unscoped containers: tests that run agents on a shared Docker do not
+// remove each other's containers.
+func TestScopeSeparatesContainers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	plain, err := NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped.Scope = "it-" + time.Now().Format("150405.000")
+	const image = "alpine:3.22"
+	if err := plain.Pull(ctx, image); err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{LabelManaged: "true", LabelService: "scope-it"}
+	mk := func(rt *Docker, name string) string {
+		id, err := rt.Create(ctx, plan.Container{Service: "scope-it", Name: name, Image: image, Command: []string{"sleep", "30"}}, labels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = plain.Remove(context.Background(), id) })
+		return id
+	}
+	suffix := time.Now().Format("150405")
+	inScope, outside := mk(scoped, "zyphron-scope-in-"+suffix), mk(plain, "zyphron-scope-out-"+suffix)
+	has := func(rt *Docker, id string) bool {
+		obs, err := rt.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range obs {
+			if o.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(scoped, inScope) || has(scoped, outside) || has(plain, inScope) || !has(plain, outside) {
+		t.Fatalf("scoped sees in %v out %v; plain sees in %v out %v",
+			has(scoped, inScope), has(scoped, outside), has(plain, inScope), has(plain, outside))
+	}
+	if labels[LabelScope] != "" {
+		t.Fatal("Create changed the caller's labels")
+	}
+}

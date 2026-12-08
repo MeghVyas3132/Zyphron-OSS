@@ -20,6 +20,10 @@ import (
 // Docker is a Runtime backed by the Docker Engine API.
 type Docker struct {
 	cli *client.Client
+	// Scope, when set, is put on every container this runtime creates, and
+	// List shows only containers with it (see LabelScope). Production leaves
+	// it empty.
+	Scope string
 }
 
 // NewDocker connects using the standard DOCKER_HOST environment.
@@ -41,6 +45,9 @@ func (d *Docker) List(ctx context.Context) ([]Observed, error) {
 	}
 	out := make([]Observed, 0, len(res.Items))
 	for _, s := range res.Items {
+		if s.Labels[LabelScope] != d.Scope {
+			continue
+		}
 		name := ""
 		if len(s.Names) > 0 {
 			name = strings.TrimPrefix(s.Names[0], "/")
@@ -67,6 +74,14 @@ func (d *Docker) Pull(ctx context.Context, image string) error {
 }
 
 func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string]string) (string, error) {
+	if d.Scope != "" {
+		scoped := make(map[string]string, len(labels)+1)
+		for k, v := range labels {
+			scoped[k] = v
+		}
+		scoped[LabelScope] = d.Scope
+		labels = scoped
+	}
 	cfg := &container.Config{
 		Image:  c.Image,
 		Env:    envList(c.Env),

@@ -41,6 +41,7 @@ func TestE2EPlanToContainers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rt.Scope = scope(t) // this test's agent leaves other tests' containers alone
 	suffix := time.Now().Format("150405")
 	service := "e2e-whoami-" + suffix
 	t.Cleanup(func() {
@@ -160,4 +161,10 @@ func TestE2EPlanToContainers(t *testing.T) {
 		return id != "" && id != old
 	})
 	waitFor(t, 30*time.Second, "app reachable again", reachable)
+}
+
+// scope names a test's containers apart from every other test's on the shared
+// Docker (runtime.LabelScope), so its agent does not remove theirs.
+func scope(t *testing.T) string {
+	return fmt.Sprintf("e2e-%s-%d", t.Name(), time.Now().UnixNano())
 }
