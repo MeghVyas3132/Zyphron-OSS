@@ -140,3 +140,31 @@ func TestAdoptedUnsetLimitsKept(t *testing.T) {
 		t.Fatalf("container's own settings changed: %+v", in)
 	}
 }
+
+// A stopped or unhealthy adopted container is reported once, and again when
+// it recovers; Zyphron does not start it.
+func TestAdoptedDownReported(t *testing.T) {
+	rt := runtime.NewFake()
+	id := legacyDB(rt)
+	s := &adoptState{}
+	a := []plan.Adopted{adoptedDB(id, nil)}
+	s.pass(context.Background(), rt, rt, a)
+	rt.SetDetail(id, func(in *runtime.Inspected) { in.Health = "unhealthy" })
+	evs, _ := s.pass(context.Background(), rt, rt, a)
+	if len(evs) != 1 || evs[0].Kind != KindAdoptedDown || !strings.Contains(evs[0].Message, "unhealthy") {
+		t.Fatalf("unhealthy: %+v", evs)
+	}
+	rt.SetDetail(id, func(in *runtime.Inspected) { in.Health, in.Running = "", false })
+	if evs, _ := s.pass(context.Background(), rt, rt, a); len(evs) != 0 {
+		t.Fatalf("still down, reported again: %+v", evs)
+	}
+	for _, c := range rt.Calls {
+		if strings.HasPrefix(c, "start ") {
+			t.Fatalf("started an adopted container: %v", rt.Calls)
+		}
+	}
+	rt.SetDetail(id, func(in *runtime.Inspected) { in.Running = true })
+	if evs, _ := s.pass(context.Background(), rt, rt, a); len(evs) != 1 || evs[0].Kind != KindAdoptedDown+".resolved" {
+		t.Fatalf("recovered: %+v", evs)
+	}
+}

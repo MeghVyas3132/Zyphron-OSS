@@ -17,6 +17,7 @@ import (
 const (
 	KindAdoptedMissing = "incident.adopted_missing"
 	KindAdoptedDrift   = "incident.adopted_drift"
+	KindAdoptedDown    = "incident.adopted_down"
 )
 
 const (
@@ -28,6 +29,7 @@ const (
 // change is reported once.
 type adoptState struct {
 	missing map[string]bool
+	down    map[string]bool
 	drift   map[string]string // name -> the drift last reported
 }
 
@@ -36,7 +38,7 @@ type adoptState struct {
 // starts, stops, restarts or removes a container.
 func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Adopter, adopted []plan.Adopted) ([]release.Event, map[string]plan.ObservedAdopted) {
 	if s.missing == nil {
-		s.missing, s.drift = map[string]bool{}, map[string]string{}
+		s.missing, s.down, s.drift = map[string]bool{}, map[string]bool{}, map[string]string{}
 	}
 	var evs []release.Event
 	seen := map[string]plan.ObservedAdopted{}
@@ -61,6 +63,17 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 			delete(s.missing, a.Name)
 			event(a, KindAdoptedMissing+".resolved", fmt.Sprintf("adopted container %s is back (%s)", a.Name, short(in.ID)))
 		}
+		switch down := !in.Running || in.Health == "unhealthy"; {
+		case down && !s.down[a.Name]:
+			state := "stopped"
+			if in.Running {
+				state = "unhealthy"
+			}
+			event(a, KindAdoptedDown, fmt.Sprintf("adopted container %s is %s; Zyphron never restarts it", a.Name, state))
+		case !down && s.down[a.Name]:
+			event(a, KindAdoptedDown+".resolved", fmt.Sprintf("adopted container %s is running again", a.Name))
+		}
+		s.down[a.Name] = !in.Running || in.Health == "unhealthy"
 		for _, n := range a.Networks {
 			if rt.EnsureNetwork(ctx, n) == nil {
 				_ = ad.Connect(ctx, n, in.ID)
