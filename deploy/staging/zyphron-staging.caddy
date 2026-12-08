@@ -1,0 +1,15 @@
+# Zyphron staging behind an existing Caddy edge: the one site file.
+# See deploy/staging/README.md. Removing this file (and reloading) undoes it.
+#
+# The edge terminates TLS for the base domain and every name one label under
+# it, with on-demand certificates: Zyphron's ask check (global option, see the
+# README) allows only the names Zyphron serves. Everything goes to Zyphron's
+# Caddy over the shared Docker network.
+{$ZYPHRON_BASE_DOMAIN}, *.{$ZYPHRON_BASE_DOMAIN} {
+	tls {
+		on_demand
+	}
+	reverse_proxy zyphron-caddy:80 {
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

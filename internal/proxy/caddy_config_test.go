@@ -327,6 +327,12 @@ func TestConfigRedirectsHTTP(t *testing.T) {
 	if _, ok := c.Apps.HTTP.Servers["zyphron_ask"]; ok {
 		t.Fatal("ask server without HTTPS")
 	}
+	// Behind another edge that terminates TLS (staging), an explicit
+	// AskListen still serves the ask check, for that edge to call.
+	c = buildTLS(t, basicRoutes(), Options{AskListen: ":7801"})
+	if ask, ok := c.Apps.HTTP.Servers["zyphron_ask"]; !ok || ask.Listen[0] != ":7801" || len(c.Apps.TLS.Automation.Policies) != 0 {
+		t.Fatalf("ask server for an edge in front: %+v", ask)
+	}
 }
 
 // The ask check allows exactly the hosts in the routes loaded with it (the

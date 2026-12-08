@@ -33,6 +33,7 @@ func newAgentCmd() *cobra.Command {
 	var interval time.Duration
 	var httpPort, httpsPort int
 	var autoHTTPS bool
+	var askListen string
 	var acme proxy.ACME
 	var dnsSettingsPath, dnsSecretPath string
 	var ballastFloor int
@@ -75,7 +76,7 @@ func newAgentCmd() *cobra.Command {
 					Client:       proxy.Client{Admin: caddyAdmin},
 					UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
 					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
-						AutoHTTPS: autoHTTPS, ACME: acme, Wildcard: wildcard, CloudflareRanges: cloudflareRanges(), InternalListen: internalListen, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
+						AutoHTTPS: autoHTTPS, ACME: acme, Wildcard: wildcard, CloudflareRanges: cloudflareRanges(), InternalListen: internalListen, AskListen: askListen, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
 				}
 				cfg.AccessLog = accessLog
 				if caddyProbe != "" && caddyProbeListen != "" {
@@ -115,6 +116,7 @@ func newAgentCmd() *cobra.Command {
 		"Caddy's access log, at the same path on the host and in the Caddy container (release analysis)")
 	f.StringVar(&jobSources, "job-sources", "/var/lib/zyphron/sources", `checkouts the server may hand to jobs live under this directory ("" = refuse them)`)
 	f.BoolVar(&autoHTTPS, "caddy-https", true, "let Caddy obtain certificates and redirect HTTP to HTTPS")
+	f.StringVar(&askListen, "caddy-ask-listen", "", "where Caddy answers the on-demand certificate check (default 127.0.0.1:7801 with --caddy-https); with --caddy-https=false, for an edge in front that terminates TLS")
 	f.StringVar(&dnsSettingsPath, "dns-settings", defaultDNSSettings, "DNS-01 settings written by `zyphron dns set` (missing: one certificate per name)")
 	f.StringVar(&dnsSecretPath, "dns-secret", defaultDNSSecret, "the DNS provider's secret, written by `zyphron dns set`")
 	defFloor, _ := strconv.Atoi(os.Getenv("ZYPHRON_BALLAST_FLOOR_PERCENT"))

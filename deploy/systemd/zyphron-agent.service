@@ -9,7 +9,7 @@ Requires=docker.service
 Type=simple
 EnvironmentFile=-/etc/zyphron/zyphron.env
 EnvironmentFile=-/etc/zyphron/agent.env
-ExecStart=/usr/local/bin/zyphron agent
+ExecStart=/usr/local/bin/zyphron agent $ZYPHRON_AGENT_FLAGS
 Restart=always
 RestartSec=2
 # The agent drives Docker (root-equivalent); keep the rest of the system read-only to it.

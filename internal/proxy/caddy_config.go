@@ -24,6 +24,8 @@ type Options struct {
 	ACME ACME
 	// AskListen is where Caddy answers its own ask check, inside its container
 	// (default 127.0.0.1:7801). It allows exactly the hosts of the loaded routes.
+	// Set without AutoHTTPS, it serves the check for another edge in front of
+	// this Caddy that terminates TLS (staging behind an existing proxy).
 	AskListen string
 	// Wildcard, when set, covers the base domain with one DNS-01 certificate.
 	Wildcard *Wildcard
@@ -149,6 +151,9 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 		apps["tls"] = tlsApp(o.ACME, o.Wildcard, askListen)
 	} else {
 		server["automatic_https"] = map[string]any{"disable": true}
+		if o.AskListen != "" {
+			servers["zyphron_ask"] = askServer(o.AskListen, routes)
+		}
 	}
 	cfg := map[string]any{"apps": apps}
 	if o.ProbeListen != "" {
