@@ -239,7 +239,20 @@ func Run(ctx context.Context, cfg Config) error {
 			log.Error("proxy", "err", err)
 		}
 	}
+	adopt := &adoptState{}
+	var adoptedSeen map[string]plan.ObservedAdopted
 	apply := func() {
+		// Adopted containers first: a route to one needs it on Caddy's network.
+		if ad, ok := cfg.Runtime.(runtime.Adopter); ok && have && len(current.Adopted) > 0 {
+			var evs []release.Event
+			evs, adoptedSeen = adopt.pass(ctx, cfg.Runtime, ad, current.Adopted)
+			for _, e := range evs {
+				log.Warn("adopted container", "kind", e.Kind, "message", e.Message)
+			}
+			if err := queue.Put(evs); err != nil {
+				log.Error("queue events", "err", err)
+			}
+		}
 		effective, conflicts := MergeSystem(cfg.System, current)
 		// Without a server plan only system components are touched, so an empty,
 		// missing or unreadable state file never removes apps.
@@ -253,7 +266,7 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 		}
 		st := plan.Status{Revision: current.Revision, Started: res.Started, Replaced: res.Replaced,
-			Removed: res.Removed, ObservedAt: time.Now().UTC()}
+			Removed: res.Removed, ObservedAt: time.Now().UTC(), Adopted: adoptedSeen}
 		if len(res.Errors) > 0 {
 			st.Errors = map[string]string{}
 			for k, e := range res.Errors {

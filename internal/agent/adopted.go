@@ -1,0 +1,135 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
+)
+
+// Event kinds for adopted containers (each has a ".resolved" counterpart).
+const (
+	KindAdoptedMissing = "incident.adopted_missing"
+	KindAdoptedDrift   = "incident.adopted_drift"
+)
+
+const (
+	composeProjectLabel = "com.docker.compose.project"
+	composeServiceLabel = "com.docker.compose.service"
+)
+
+// adoptState remembers what was reported about adopted containers, so each
+// change is reported once.
+type adoptState struct {
+	missing map[string]bool
+	drift   map[string]string // name -> the drift last reported
+}
+
+// pass applies the live settings of adopted containers (networks, limits,
+// restart policy) and reports missing and drifted ones. It never creates,
+// starts, stops, restarts or removes a container.
+func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Adopter, adopted []plan.Adopted) ([]release.Event, map[string]plan.ObservedAdopted) {
+	if s.missing == nil {
+		s.missing, s.drift = map[string]bool{}, map[string]string{}
+	}
+	var evs []release.Event
+	seen := map[string]plan.ObservedAdopted{}
+	now := time.Now().UTC()
+	event := func(a plan.Adopted, kind, msg string) {
+		evs = append(evs, release.Event{ID: fmt.Sprintf("adopted-%s-%s-%d", a.Name, kind, now.UnixNano()),
+			Service: a.Project + "-" + a.Name, Kind: kind, Message: msg, At: now})
+	}
+	for _, a := range adopted {
+		in, err := find(ctx, rt, ad, a)
+		if errors.Is(err, runtime.ErrNoContainer) {
+			if !s.missing[a.Name] {
+				s.missing[a.Name] = true
+				event(a, KindAdoptedMissing, fmt.Sprintf("adopted container %s is gone; Zyphron never recreates it", a.Name))
+			}
+			continue
+		}
+		if err != nil {
+			continue // Docker unreachable: try again next pass
+		}
+		if s.missing[a.Name] {
+			delete(s.missing, a.Name)
+			event(a, KindAdoptedMissing+".resolved", fmt.Sprintf("adopted container %s is back (%s)", a.Name, short(in.ID)))
+		}
+		for _, n := range a.Networks {
+			if rt.EnsureNetwork(ctx, n) == nil {
+				_ = ad.Connect(ctx, n, in.ID)
+			}
+		}
+		if in.MemoryMB != a.MemoryMB || in.CPUs != a.CPUs || (a.Restart != "" && a.Restart != in.Restart) {
+			_ = ad.Update(ctx, in.ID, a.MemoryMB, a.CPUs, a.Restart)
+		}
+		spec := plan.AdoptedSpec{ImageID: in.ImageID, Env: in.Env, Mounts: in.Mounts, Ports: in.Ports}
+		seen[a.Name] = plan.ObservedAdopted{ID: in.ID, Spec: spec}
+		if a.Spec == nil {
+			continue
+		}
+		d := drift(a, in.ID, *a.Spec, spec)
+		switch {
+		case d != "" && d != s.drift[a.Name]:
+			event(a, KindAdoptedDrift, fmt.Sprintf("adopted container %s differs from what was adopted: %s", a.Name, d))
+		case d == "" && s.drift[a.Name] != "":
+			event(a, KindAdoptedDrift+".resolved", fmt.Sprintf("adopted container %s matches what was adopted again", a.Name))
+		}
+		s.drift[a.Name] = d
+	}
+	return evs, seen
+}
+
+// find looks an adopted container up by id, then by its Compose labels, then
+// by name.
+func find(ctx context.Context, rt runtime.Runtime, ad runtime.Adopter, a plan.Adopted) (runtime.Inspected, error) {
+	if a.ID != "" {
+		if in, err := ad.Inspect(ctx, a.ID); !errors.Is(err, runtime.ErrNoContainer) {
+			return in, err
+		}
+	}
+	obs, err := rt.List(ctx)
+	if err != nil {
+		return runtime.Inspected{}, err
+	}
+	for _, o := range obs {
+		if a.ComposeProject != "" && o.Labels[composeProjectLabel] == a.ComposeProject && o.Labels[composeServiceLabel] == a.ComposeService {
+			return ad.Inspect(ctx, o.ID)
+		}
+	}
+	return ad.Inspect(ctx, a.Name)
+}
+
+// drift describes how an adopted container differs from its recorded spec.
+func drift(a plan.Adopted, id string, want, got plan.AdoptedSpec) string {
+	var d []string
+	if a.ID != "" && id != a.ID {
+		d = append(d, fmt.Sprintf("recreated outside Zyphron (%s, was %s)", short(id), short(a.ID)))
+	}
+	if got.ImageID != want.ImageID {
+		d = append(d, fmt.Sprintf("image %s, was %s", got.ImageID, want.ImageID))
+	}
+	if !slices.Equal(got.Env, want.Env) {
+		d = append(d, "environment changed")
+	}
+	if !slices.Equal(got.Mounts, want.Mounts) {
+		d = append(d, fmt.Sprintf("mounts %v, were %v", got.Mounts, want.Mounts))
+	}
+	if !slices.Equal(got.Ports, want.Ports) {
+		d = append(d, fmt.Sprintf("ports %v, were %v", got.Ports, want.Ports))
+	}
+	return strings.Join(d, "; ")
+}
+
+func short(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
