@@ -506,7 +506,7 @@ func TestAgentRaisesMemory(t *testing.T) {
 	if !found {
 		t.Fatalf("no resource.raised event in %+v", evs)
 	}
-	raise(`{"service":"demo-web","memory_mb":1088}`, http.StatusConflict)  // above the 1024 MB ceiling (4 x 256)
+	raise(`{"service":"demo-web","memory_mb":1088}`, http.StatusConflict)  // a second raise within the hour
 	raise(`{"service":"demo-web","memory_mb":256}`, http.StatusBadRequest) // not a raise
 	raise(`{"service":"demo-nope","memory_mb":512}`, http.StatusNotFound)
 	if rec := do(t, e.h, "POST", "/v1/agent/resources", e.owner, `{"service":"demo-web","memory_mb":512}`); rec.Code != http.StatusUnauthorized {
@@ -517,8 +517,9 @@ func TestAgentRaisesMemory(t *testing.T) {
 	small.setup()
 	rel, _ = small.rel.CreateRelease(ctx, "demo", "web", "web:1", "")
 	small.promote(rel)
-	if rec := do(t, small.h, "POST", "/v1/agent/resources", small.agent, `{"service":"demo-web","memory_mb":512}`); rec.Code != http.StatusConflict ||
-		!strings.Contains(rec.Body.String(), "memory") {
+	// The ceiling is capped at allocatable memory: a step past it is granted up to it.
+	if rec := do(t, small.h, "POST", "/v1/agent/resources", small.agent, `{"service":"demo-web","memory_mb":512}`); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"memory_mb":400`) {
 		t.Fatalf("over allocatable: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -531,4 +532,28 @@ func TestServerProjectSettingsRefused(t *testing.T) {
 		t.Fatalf("canary: %d %s", rec.Code, rec.Body)
 	}
 	e.call("PUT", "/v1/projects/zyphron/services/server", `{"port":7800,"health_path":"/healthz"}`, http.StatusOK)
+}
+
+// A raise past the ceiling is granted up to the ceiling (not refused), and a
+// service gets at most one raise an hour, whatever the agent remembers.
+func TestRaiseClampedToCeilingAndOncePerHour(t *testing.T) {
+	e := newEnv(t, 0)
+	e.call("POST", "/v1/projects", `{"name":"demo"}`, http.StatusCreated)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"memory_mb":960,"max_memory_mb":1024}`, http.StatusOK)
+	ctx := context.Background()
+	rel, _ := e.rel.CreateRelease(ctx, "demo", "web", "web:1", "")
+	e.promote(rel)
+	rec := do(t, e.h, "POST", "/v1/agent/resources", e.agent, `{"service":"demo-web","memory_mb":1472,"why":"OOM"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"memory_mb":1024`) {
+		t.Fatalf("raise past the ceiling: %d %s", rec.Code, rec.Body)
+	}
+	if m := e.plan().Services[0].Stable.Container.MemoryMB; m != 1024 {
+		t.Fatalf("plan memory %d", m)
+	}
+	// At the ceiling: nothing to grant.
+	e.call("PUT", "/v1/projects/demo/services/web", `{"max_memory_mb":2048}`, http.StatusOK)
+	rec = do(t, e.h, "POST", "/v1/agent/resources", e.agent, `{"service":"demo-web","memory_mb":1536,"why":"OOM"}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "hour") {
+		t.Fatalf("second raise within the hour: %d %s", rec.Code, rec.Body)
+	}
 }

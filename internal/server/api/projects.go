@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
@@ -28,6 +29,8 @@ type Model interface {
 	EventsAfter(ctx context.Context, after int64, limit int) ([]compile.StoredEvent, error)
 	LatestPlan(ctx context.Context) (plan.Plan, error)
 	SetMemory(ctx context.Context, project, service string, mb, ceilingMB int) error
+	// LastEventAt is when service last had an event of kind (ok false: never).
+	LastEventAt(ctx context.Context, service, kind string) (at time.Time, ok bool, err error)
 }
 
 // Config configures the API.

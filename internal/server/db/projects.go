@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -414,4 +415,16 @@ func (d *DB) setServiceColumn(ctx context.Context, project, service, column stri
 		return fmt.Errorf("service %s/%s: %w", project, service, ErrNotFound)
 	}
 	return nil
+}
+
+// LastEventAt is when service last had an event of kind (ok false: never).
+func (d *DB) LastEventAt(ctx context.Context, service, kind string) (time.Time, bool, error) {
+	var at *time.Time
+	if err := d.pool.QueryRow(ctx, "select max(at) from events where service = $1 and kind = $2", service, kind).Scan(&at); err != nil {
+		return time.Time{}, false, err
+	}
+	if at == nil {
+		return time.Time{}, false, nil
+	}
+	return *at, true, nil
 }

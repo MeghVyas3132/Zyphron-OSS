@@ -54,8 +54,17 @@ func (s *server) raiseMemory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("%d MB is not a raise: %s has %d MB", b.MemoryMB, b.Service, was))
 		return
 	}
-	if b.MemoryMB > ceiling {
-		writeError(w, http.StatusConflict, fmt.Sprintf("%d MB is above %s's ceiling of %d MB (max_memory_mb)", b.MemoryMB, b.Service, ceiling))
+	if was >= ceiling {
+		writeError(w, http.StatusConflict, fmt.Sprintf("%s is at its ceiling of %d MB (max_memory_mb)", b.Service, ceiling))
+		return
+	}
+	b.MemoryMB = min(b.MemoryMB, ceiling) // the last step stops at the ceiling
+	// One raise an hour, kept here rather than in the agent, which forgets on restart.
+	if at, ok, err := s.model.LastEventAt(r.Context(), b.Service, KindResourceRaised); err != nil {
+		s.fail(w, "last raise", err)
+		return
+	} else if ok && time.Since(at) < time.Hour {
+		writeError(w, http.StatusConflict, fmt.Sprintf("%s was raised at %s; at most one raise an hour", b.Service, at.UTC().Format(time.RFC3339)))
 		return
 	}
 	if s.allocMB > 0 {
