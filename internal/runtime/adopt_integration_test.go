@@ -76,6 +76,13 @@ func TestAdoptLiveChanges(t *testing.T) {
 	if kept, _ := rt.Inspect(ctx, id); kept.MemoryMB != 96 || kept.CPUs != 0.5 || kept.Restart != "unless-stopped" {
 		t.Fatalf("a zero update changed the container: %+v", kept)
 	}
+	if !slices.Equal(before.Command, []string{"sleep", "300"}) {
+		t.Fatalf("command %v", before.Command)
+	}
+	def, err := rt.ImageDefaults(ctx, before.ImageID)
+	if err != nil || !slices.Equal(def.Command, []string{"/bin/sh"}) || len(def.Env) == 0 {
+		t.Fatalf("image defaults %+v %v", def, err)
+	}
 	if !after.Started.Equal(before.Started) || !after.Running {
 		t.Fatalf("the container was restarted: started %v, then %v", before.Started, after.Started)
 	}

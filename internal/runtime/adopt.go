@@ -30,6 +30,19 @@ type Inspected struct {
 	Running  bool
 	Health   string // healthy, unhealthy, starting, or "" without a check
 	Started  time.Time
+	// Command and Entrypoint are the container's own; Exposed its exposed
+	// ports ("8080/tcp", sorted). For a Compose import.
+	Command    []string
+	Entrypoint []string
+	Exposed    []string
+}
+
+// ImageDefaults is what an image sets itself: a container's settings equal
+// to these were not chosen by whoever ran it.
+type ImageDefaults struct {
+	Command    []string
+	Entrypoint []string
+	Env        []string
 }
 
 // Adopter is what the agent needs for containers it did not create and must
@@ -56,6 +69,11 @@ func (d *Docker) Inspect(ctx context.Context, ref string) (Inspected, error) {
 	in := Inspected{ID: c.ID, Name: strings.TrimPrefix(c.Name, "/"), ImageID: c.Image}
 	if c.Config != nil {
 		in.Image, in.Env, in.Labels = c.Config.Image, slices.Sorted(slices.Values(c.Config.Env)), c.Config.Labels
+		in.Command, in.Entrypoint = c.Config.Cmd, c.Config.Entrypoint
+		for p := range c.Config.ExposedPorts {
+			in.Exposed = append(in.Exposed, p.String())
+		}
+		slices.Sort(in.Exposed)
 	}
 	for _, m := range c.Mounts {
 		src := m.Source
@@ -127,4 +145,16 @@ func (d *Docker) Update(ctx context.Context, id string, memoryMB int, cpus float
 		return fmt.Errorf("update %s: %w", id, err)
 	}
 	return nil
+}
+
+// ImageDefaults returns the command, entrypoint and env image sets.
+func (d *Docker) ImageDefaults(ctx context.Context, image string) (ImageDefaults, error) {
+	res, err := d.cli.ImageInspect(ctx, image)
+	if err != nil {
+		return ImageDefaults{}, fmt.Errorf("inspect image %s: %w", image, err)
+	}
+	if res.Config == nil {
+		return ImageDefaults{}, nil
+	}
+	return ImageDefaults{Command: res.Config.Cmd, Entrypoint: res.Config.Entrypoint, Env: res.Config.Env}, nil
 }

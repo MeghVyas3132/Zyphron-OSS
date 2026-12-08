@@ -1,0 +1,83 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
+)
+
+func composeFake() *runtime.Fake {
+	rt := runtime.NewFake()
+	labels := func(svc string) map[string]string {
+		return map[string]string{"com.docker.compose.project": "legacy", "com.docker.compose.service": svc}
+	}
+	rt.AddInspected(runtime.Inspected{Name: "legacy-web-1", Image: "legacy/web", ImageID: "sha256:web", Running: true, Labels: labels("web"),
+		Env: []string{"PATH=/bin", "DATABASE_URL=postgres://db/app"}, Exposed: []string{"3000/tcp"}, Networks: []string{"legacy_default"}})
+	rt.AddInspected(runtime.Inspected{Name: "legacy-db-1", Image: "postgres:16", ImageID: "sha256:pg", Running: true, Labels: labels("db"),
+		Mounts: []string{"legacy_pg:/var/lib/postgresql/data"}, Networks: []string{"legacy_default"}})
+	rt.AddInspected(runtime.Inspected{Name: "other-web-1", Image: "x", Running: true,
+		Labels: map[string]string{"com.docker.compose.project": "other", "com.docker.compose.service": "web"}})
+	rt.SetImageDefaults("sha256:web", runtime.ImageDefaults{Env: []string{"PATH=/bin"}})
+	return rt
+}
+
+func TestImportComposeDryRunAndApply(t *testing.T) {
+	rt := composeFake()
+	old := composeDocker
+	composeDocker = func() (composeSource, func(), error) { return rt, func() {}, nil }
+	t.Cleanup(func() { composeDocker = old })
+
+	out, err := run(t, "import", "compose", "legacy", "--into", "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"legacy-web-1", "service shop/web", "port 3000", "adopt legacy-db-1", "postgres", "dry run"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("dry run lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "other-web-1") {
+		t.Fatalf("another project's container listed:\n%s", out)
+	}
+
+	var mu sync.Mutex
+	var reqs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		reqs = append(reqs, r.Method+" "+r.URL.Path+" "+string(b))
+		mu.Unlock()
+		if r.URL.Path == "/v1/projects" {
+			w.WriteHeader(http.StatusConflict) // the project exists: fine
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "exists"})
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(srv.Close)
+	if _, err := run(t, "import", "compose", "legacy", "--into", "shop", "--apply", "--server", srv.URL, "--token", "t"); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(reqs, "\n")
+	for _, want := range []string{
+		`POST /v1/projects {"name":"shop"}`,
+		`POST /v1/projects/shop/adopted {"name":"legacy-db-1"}`,
+		`PUT /v1/projects/shop/services/web {"port":3000,"env":{"DATABASE_URL":"postgres://db/app"},"networks":["legacy_default"]}`,
+		`POST /v1/projects/shop/services/web/deploy {"image":"sha256:web"}`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("requests lack %q:\n%s", want, got)
+		}
+	}
+	// Adopted before the services are created: they may need it on the network.
+	if strings.Index(got, "/adopted") > strings.Index(got, "/services/web ") {
+		t.Fatalf("order:\n%s", got)
+	}
+}

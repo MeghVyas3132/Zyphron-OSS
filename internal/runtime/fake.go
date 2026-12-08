@@ -26,6 +26,7 @@ type Fake struct {
 	images     map[string]bool
 	blockPull  map[string]chan struct{}
 	detail     map[string]*Inspected // containers seeded with AddInspected
+	imageDefs  map[string]ImageDefaults
 	Calls      []string
 }
 
@@ -301,4 +302,21 @@ func (f *Fake) Update(_ context.Context, id string, memoryMB int, cpus float64, 
 	}
 	f.Calls = append(f.Calls, "update "+id)
 	return nil
+}
+
+// SetImageDefaults sets what ImageDefaults returns for image.
+func (f *Fake) SetImageDefaults(image string, d ImageDefaults) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.imageDefs == nil {
+		f.imageDefs = map[string]ImageDefaults{}
+	}
+	f.imageDefs[image] = d
+}
+
+// ImageDefaults returns what SetImageDefaults set (zero otherwise).
+func (f *Fake) ImageDefaults(_ context.Context, image string) (ImageDefaults, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.imageDefs[image], nil
 }

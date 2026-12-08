@@ -77,9 +77,9 @@ func (c *ownerClient) call(ctx context.Context, method, path string, body, out a
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			return fmt.Errorf("server: %s", e.Error)
+			return &serverError{Code: resp.StatusCode, msg: "server: " + e.Error}
 		}
-		return fmt.Errorf("server: %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return &serverError{Code: resp.StatusCode, msg: fmt.Sprintf("server: %s: %s", resp.Status, strings.TrimSpace(string(b)))}
 	}
 	if out == nil || len(b) == 0 {
 		return nil
@@ -99,3 +99,11 @@ func target(arg string) (project, service string, err error) {
 func servicePath(project, service string) string {
 	return "/v1/projects/" + project + "/services/" + service
 }
+
+// serverError is a reply other than 2xx.
+type serverError struct {
+	Code int
+	msg  string
+}
+
+func (e *serverError) Error() string { return e.msg }
