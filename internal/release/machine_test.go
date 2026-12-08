@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -404,6 +405,22 @@ func TestReleaseCommandRunsBeforeTraffic(t *testing.T) {
 	h.until(s, KindStep)
 	if len(h.jobs.jobs) != 1 {
 		t.Fatalf("release command ran %d times", len(h.jobs.jobs))
+	}
+}
+
+// A release command sees what the version sees: all its networks (an app
+// moved from Compose finds its database there) and its volumes.
+func TestReleaseCommandGetsNetworksAndVolumes(t *testing.T) {
+	h, s := deployed(t, plan.StrategyCanary, 1)
+	s.Candidate.ReleaseCommand = []string{"migrate"}
+	s.Candidate.Container.Networks = []string{"zyphron", "legacy_default"}
+	s.Candidate.Container.Volumes = []plan.Mount{{Source: "uploads", Target: "/data"}, {Source: "/srv/cfg", Target: "/cfg", ReadOnly: true}}
+	h.met.set("r2", healthy(500))
+	h.until(s, KindStep)
+	j := h.jobs.jobs[0]
+	if j.Network != "zyphron" || !slices.Equal(j.Networks, []string{"legacy_default"}) ||
+		!slices.Equal(j.Binds, []string{"uploads:/data", "/srv/cfg:/cfg:ro"}) {
+		t.Fatalf("job %+v", j)
 	}
 }
 

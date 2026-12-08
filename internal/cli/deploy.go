@@ -78,8 +78,9 @@ server's memory); the other settings apply with the next deploy.`,
 	var (
 		port, replicas, memory, maxMemory int
 		cpus                              float64
-		strategy, health, cmdl            string
-		env                               []string
+		strategy, health, cmdl, command   string
+		env, volumes, networks, crons     []string
+		clear                             []string
 	)
 	f := set.Flags()
 	f.IntVar(&port, "port", 0, "container port to route to (0: a worker, no route)")
@@ -91,6 +92,11 @@ server's memory); the other settings apply with the next deploy.`,
 	f.StringVar(&health, "health-path", "", "HTTP path that answers 2xx when healthy")
 	f.StringArrayVar(&env, "env", nil, "KEY=VALUE (repeatable)")
 	f.StringVar(&cmdl, "release-command", "", "command run once before each release takes traffic, e.g. migrations")
+	f.StringVar(&command, "command", "", "command the containers run instead of the image's")
+	f.StringArrayVar(&volumes, "volume", nil, "SOURCE:TARGET[:ro], a named volume or host path (repeatable; replaces the list)")
+	f.StringArrayVar(&networks, "network", nil, "a further network to join, e.g. an old Compose project's (repeatable; replaces the list)")
+	f.StringArrayVar(&crons, "cron", nil, "NAME|SCHEDULE|COMMAND[|TIMEZONE], run in the stable version (repeatable; replaces the list)")
+	f.StringSliceVar(&clear, "clear", nil, "empty these lists: volumes, networks, cron, command")
 	set.RunE = func(cmd *cobra.Command, args []string) error {
 		project, service, err := target(args[0])
 		if err != nil {
@@ -122,6 +128,46 @@ server's memory); the other settings apply with the next deploy.`,
 		}
 		if cmd.Flags().Changed("release-command") {
 			body["release_command"] = strings.Fields(cmdl)
+		}
+		if cmd.Flags().Changed("command") {
+			body["command"] = strings.Fields(command)
+		}
+		if len(volumes) > 0 {
+			var ms []plan.Mount
+			for _, v := range volumes {
+				parts := strings.Split(v, ":")
+				if len(parts) < 2 || len(parts) > 3 || (len(parts) == 3 && parts[2] != "ro") {
+					return fmt.Errorf("--volume %q: want SOURCE:TARGET[:ro]", v)
+				}
+				ms = append(ms, plan.Mount{Source: parts[0], Target: parts[1], ReadOnly: len(parts) == 3})
+			}
+			body["volumes"] = ms
+		}
+		if len(networks) > 0 {
+			body["networks"] = networks
+		}
+		if len(crons) > 0 {
+			var cs []plan.CronJob
+			for _, c := range crons {
+				parts := strings.Split(c, "|")
+				if len(parts) < 3 || len(parts) > 4 {
+					return fmt.Errorf("--cron %q: want NAME|SCHEDULE|COMMAND[|TIMEZONE]", c)
+				}
+				j := plan.CronJob{Name: parts[0], Schedule: parts[1], Command: strings.Fields(parts[2])}
+				if len(parts) == 4 {
+					j.Timezone = parts[3]
+				}
+				cs = append(cs, j)
+			}
+			body["cron"] = cs
+		}
+		for _, name := range clear {
+			switch name {
+			case "volumes", "networks", "cron", "command":
+				body[name] = []any{}
+			default:
+				return fmt.Errorf("--clear %q: volumes, networks, cron or command", name)
+			}
 		}
 		var out struct{ Revision int64 }
 		if err := c.call(cmd.Context(), "PUT", servicePath(project, service), body, &out); err != nil {

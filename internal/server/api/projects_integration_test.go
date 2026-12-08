@@ -87,6 +87,7 @@ func TestServiceMountsCheckedEarly(t *testing.T) {
 	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"volumes":[{"source":"data","target":"/"}]}`, http.StatusBadRequest)
 	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"volumes":[{"source":"a b","target":"/data"}]}`, http.StatusBadRequest)
 	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"networks":["bad net"]}`, http.StatusBadRequest)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"cron":[{"name":"x","schedule":"61 * * * *","command":["a"]}]}`, http.StatusBadRequest)
 	// Zyphron's own networks (its database, BuildKit) are never an app's.
 	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"networks":["zyphron-db"]}`, http.StatusBadRequest)
 	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"volumes":[{"source":"data","target":"/data"}]}`, http.StatusOK)
@@ -269,11 +270,12 @@ func TestPreviewLifecycle(t *testing.T) {
 	// Production secrets stay in production: a pull request runs whoever-wrote-it's code.
 	e.call("PUT", "/v1/projects/demo/services/web", `{"env":{"DATABASE_URL":"postgres://prod","MODE":"prod"}}`, http.StatusOK)
 	// Production data stays in production too: a preview gets the command, never the volumes.
-	e.call("PUT", "/v1/projects/demo/services/web", `{"volumes":[{"source":"demo-data","target":"/data"}],"command":["web","--serve"],"networks":["legacy_default"]}`, http.StatusOK)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"volumes":[{"source":"demo-data","target":"/data"}],"command":["web","--serve"],"networks":["legacy_default"],
+		"cron":[{"name":"cleanup","schedule":"@hourly","command":["web","cleanup"]}]}`, http.StatusOK)
 	e.call("PUT", "/v1/projects/demo/services/web", `{"volumes":[{"source":"demo-data","target":"/"}]}`, http.StatusBadRequest)
 	for _, s := range e.plan().Services {
 		if s.ID() == "demo-web" && (len(s.Stable.Container.Volumes) != 1 || len(s.Stable.Container.Command) != 2 ||
-			len(s.Stable.Container.Networks) != 2) {
+			len(s.Stable.Container.Networks) != 2 || len(s.Cron) != 1) {
 			t.Fatalf("production service %+v", s.Stable.Container)
 		}
 	}
@@ -294,7 +296,8 @@ func TestPreviewLifecycle(t *testing.T) {
 	}
 	if pv == nil || pv.Candidate == nil || pv.Candidate.Container.MemoryMB != 256 || pv.Candidate.Container.Env["MODE"] != "preview" ||
 		pv.Candidate.Container.Env["DATABASE_URL"] != "" || pv.Strategy != plan.StrategyBlueGreen ||
-		len(pv.Candidate.Container.Volumes) != 0 || len(pv.Candidate.Container.Command) != 2 || len(pv.Candidate.Container.Networks) != 1 {
+		len(pv.Candidate.Container.Volumes) != 0 || len(pv.Candidate.Container.Command) != 2 || len(pv.Candidate.Container.Networks) != 1 ||
+		len(pv.Cron) != 0 {
 		t.Fatalf("preview service %+v", pv)
 	}
 	for n := 2; n <= 4; n++ {

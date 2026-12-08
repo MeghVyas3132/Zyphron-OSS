@@ -108,16 +108,17 @@ type Service struct {
 	MaxMemoryMB    int     // the OOM rule raises memory up to this; 0: MaxMemory's default
 	Stack          string  // the framework its build detected ("" for a Dockerfile)
 	HealthPath     string
-	Domains        []string     // custom domains that are routed (verified, or failing in their grace)
-	ReleaseCommand []string     // runs before the candidate takes traffic
-	Volumes        []plan.Mount // mounted into every version (never into previews)
-	Command        []string     // overrides the image's command; nil keeps it
-	Networks       []string     // joined besides the app network (never by previews)
-	RequireTests   bool         // pipelines deploy only with passing tests
-	PreviewPR      int          // a pull request's preview: its number (0: not a preview)
-	PreviewOf      string       // a preview's production service
-	Stable         *Release     // last promoted release
-	Candidate      *Release     // release in progress
+	Domains        []string       // custom domains that are routed (verified, or failing in their grace)
+	ReleaseCommand []string       // runs before the candidate takes traffic
+	Volumes        []plan.Mount   // mounted into every version (never into previews)
+	Command        []string       // overrides the image's command; nil keeps it
+	Networks       []string       // joined besides the app network (never by previews)
+	Cron           []plan.CronJob // run by the agent in the stable version (never by previews)
+	RequireTests   bool           // pipelines deploy only with passing tests
+	PreviewPR      int            // a pull request's preview: its number (0: not a preview)
+	PreviewOf      string         // a preview's production service
+	Stable         *Release       // last promoted release
+	Candidate      *Release       // release in progress
 	Action         string
 	ActionRevision int64
 }
@@ -182,6 +183,9 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 			}
 			ps := plan.Service{Project: proj.Name, Name: s.Name, Port: s.Port, Replicas: s.Replicas, HealthPath: s.HealthPath,
 				Strategy: s.Strategy, Action: s.Action, ActionRevision: s.ActionRevision}
+			if s.PreviewPR == 0 {
+				ps.Cron = slices.Clone(s.Cron)
+			}
 			pol := plan.DefaultReleasePolicy()
 			if s.Policy != nil {
 				pol = *s.Policy

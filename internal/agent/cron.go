@@ -1,0 +1,143 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/cron"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+)
+
+// Cron event kinds. A failure is reported when a job starts failing (with its
+// last output) and resolved when it passes again, not on every failed run.
+const (
+	KindCronFailed  = "cron.failed"
+	KindCronSkipped = "cron.skipped"
+	// LabelCron marks a cron job's container: <service id>/<job name>.
+	LabelCron = "art.zyphron.cron"
+)
+
+const defaultCronTimeout = time.Hour
+
+// cronRunner runs services' cron jobs in their stable version. It lives on
+// the agent, so jobs keep running while the server is down, like host cron.
+type cronRunner struct {
+	jobs release.JobRunner
+	put  func([]release.Event) error
+
+	last    time.Time // the last minute handled
+	mu      sync.Mutex
+	running map[string]bool
+	failing map[string]bool
+	wg      sync.WaitGroup
+}
+
+// tick starts the jobs due in now's minute, once per minute.
+func (c *cronRunner) tick(ctx context.Context, now time.Time, services []plan.Service) {
+	minute := now.Truncate(time.Minute)
+	if !minute.After(c.last) {
+		return
+	}
+	c.last = minute
+	for _, s := range services {
+		if s.Stable == nil {
+			continue
+		}
+		for _, job := range s.Cron {
+			sched, err := cron.Parse(job.Schedule)
+			if err != nil {
+				continue // the plan was validated; a schedule that does not parse never runs
+			}
+			loc, err := time.LoadLocation(job.Timezone)
+			if err != nil || !sched.Match(minute.In(loc)) {
+				continue
+			}
+			c.start(ctx, s, job)
+		}
+	}
+}
+
+func (c *cronRunner) start(ctx context.Context, s plan.Service, job plan.CronJob) {
+	key := s.ID() + "/" + job.Name
+	c.mu.Lock()
+	if c.running == nil {
+		c.running, c.failing = map[string]bool{}, map[string]bool{}
+	}
+	if c.running[key] {
+		c.mu.Unlock()
+		c.event(s, job, KindCronSkipped, fmt.Sprintf("cron %s of %s did not start: its previous run is still going", job.Name, s.ID()))
+		return
+	}
+	c.running[key] = true
+	c.mu.Unlock()
+
+	rj := release.ContainerJob(s.Stable.Container, job.Command)
+	rj.MemoryMB, rj.CPUs = s.Stable.Container.MemoryMB, s.Stable.Container.CPUs
+	rj.Labels = map[string]string{LabelCron: key}
+	timeout := defaultCronTimeout
+	if job.TimeoutSec > 0 {
+		timeout = time.Duration(job.TimeoutSec) * time.Second
+	}
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		jctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		out := &tailBuffer{max: 2048}
+		code, err := c.jobs.RunJob(jctx, rj, nil, out, out)
+		failed := err != nil || code != 0
+		c.mu.Lock()
+		delete(c.running, key)
+		was := c.failing[key]
+		c.failing[key] = failed
+		c.mu.Unlock()
+		switch {
+		case failed && !was:
+			why := fmt.Sprintf("exit %d", code)
+			if jctx.Err() == context.DeadlineExceeded {
+				why = "stopped after " + timeout.String()
+			} else if err != nil {
+				why = err.Error()
+			}
+			c.event(s, job, KindCronFailed, fmt.Sprintf("cron %s of %s failed (%s); its last output:\n%s", job.Name, s.ID(), why, out.String()))
+		case !failed && was:
+			c.event(s, job, KindCronFailed+".resolved", fmt.Sprintf("cron %s of %s passes again", job.Name, s.ID()))
+		}
+	}()
+}
+
+func (c *cronRunner) event(s plan.Service, job plan.CronJob, kind, msg string) {
+	now := time.Now().UTC()
+	id := fmt.Sprintf("cron-%s-%s-%s-%d", s.ID(), job.Name, kind, now.UnixNano())
+	_ = c.put([]release.Event{{ID: id, Service: s.ID(), Kind: kind, Message: msg, At: now}})
+}
+
+// wait waits for the running jobs (tests, shutdown).
+func (c *cronRunner) wait() { c.wg.Wait() }
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	b   []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.b = append(t.b, p...)
+	if len(t.b) > t.max {
+		t.b = t.b[len(t.b)-t.max:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.TrimSpace(string(t.b))
+}

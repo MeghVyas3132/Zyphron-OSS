@@ -89,6 +89,13 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 	if s.Networks == nil {
 		networks = []byte("[]")
 	}
+	cronJSON, err := json.Marshal(s.Cron)
+	if err != nil {
+		return err
+	}
+	if s.Cron == nil {
+		cronJSON = []byte("[]")
+	}
 	var previewPR, previewOf any // null for production services
 	if s.PreviewPR != 0 {
 		previewPR, previewOf = s.PreviewPR, s.PreviewOf
@@ -97,17 +104,17 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 		var id int64
 		err := tx.QueryRow(ctx, `
 			insert into services (project_id, name, port, replicas, strategy, policy, env, memory_mb, cpus, health_path, release_command, require_tests,
-				preview_pr, preview_of, env_sealed, max_memory_mb, volumes, command, networks)
-			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19 from projects p where p.name = $1
+				preview_pr, preview_of, env_sealed, max_memory_mb, volumes, command, networks, cron)
+			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20 from projects p where p.name = $1
 			on conflict (project_id, name) do update set port = excluded.port, replicas = excluded.replicas,
 				strategy = excluded.strategy, policy = excluded.policy, env = excluded.env, env_sealed = excluded.env_sealed,
 				memory_mb = excluded.memory_mb,
 				cpus = excluded.cpus, health_path = excluded.health_path, release_command = excluded.release_command,
 				require_tests = excluded.require_tests, max_memory_mb = excluded.max_memory_mb,
-				volumes = excluded.volumes, command = excluded.command, networks = excluded.networks
+				volumes = excluded.volumes, command = excluded.command, networks = excluded.networks, cron = excluded.cron
 			returning id`,
 			project, s.Name, s.Port, max(s.Replicas, 1), s.Strategy, policy, envJSON, s.MemoryMB, s.CPUs, s.HealthPath, cmd,
-			s.RequireTests, previewPR, previewOf, sealed, s.MaxMemoryMB, volumes, command, networks).Scan(&id)
+			s.RequireTests, previewPR, previewOf, sealed, s.MaxMemoryMB, volumes, command, networks, cronJSON).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("project %s: %w", project, ErrNotFound)
 		}
@@ -218,7 +225,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	rows, err := d.pool.Query(ctx, `
 		select p.name, p.cloudflare_proxied, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
 			s.env_sealed is not null, s.memory_mb, s.cpus, s.max_memory_mb, s.stack,
-			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks,
+			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks, s.cron,
 			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id
 				and r.status in ('verified', 'failing')), '{}'),
 			st.id, st.image, c.id, c.image, c.strategy
@@ -243,7 +250,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			cpus                                                   *float64
 			maxMemory                                              *int
 			stack                                                  *string
-			policy, env, cmd, volumes, command, networks           []byte
+			policy, env, cmd, volumes, command, networks, cronJSON []byte
 			envSealed                                              bool
 			actionRev                                              *int64
 			requireTests                                           *bool
@@ -253,7 +260,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			stableID, stableImage, candID, candImage, candStrategy *string
 		)
 		if err := rows.Scan(&proj, &cloudflare, &sid, &name, &port, &replicas, &strategy, &policy, &env, &envSealed, &memory, &cpus, &maxMemory, &stack,
-			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
+			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &cronJSON, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
 			return snap, err
 		}
 		if n := len(snap.Projects); n == 0 || snap.Projects[n-1].Name != proj {
@@ -278,6 +285,9 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 		}
 		if err := unmarshalNonEmpty(networks, &s.Networks); err != nil {
 			return snap, fmt.Errorf("service %s/%s networks: %w", proj, s.Name, err)
+		}
+		if err := unmarshalNonEmpty(cronJSON, &s.Cron); err != nil {
+			return snap, fmt.Errorf("service %s/%s cron: %w", proj, s.Name, err)
 		}
 		if policy != nil {
 			s.Policy = &plan.ReleasePolicy{}

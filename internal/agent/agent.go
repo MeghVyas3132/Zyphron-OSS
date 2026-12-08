@@ -314,10 +314,18 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 			return c.RaiseMemory(ctx, service, mb, why)
 		}}
+	crons := &cronRunner{jobs: cfg.Jobs, put: queue.Put}
+	defer crons.wait() // a cancelled ctx stops them
+	cronTick := time.NewTicker(10 * time.Second)
+	defer cronTick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case now := <-cronTick.C:
+			if have && cfg.Jobs != nil {
+				crons.tick(ctx, now, current.Services)
+			}
 		case p := <-incoming:
 			if err := p.Validate(); err != nil {
 				log.Error("ignoring invalid plan from server", "revision", p.Revision, "err", err)

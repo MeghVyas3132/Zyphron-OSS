@@ -159,6 +159,36 @@ func TestServicesSetSendsOnlyGivenFlags(t *testing.T) {
 	}
 }
 
+func TestServicesSetVolumesNetworksCommandCron(t *testing.T) {
+	var rc recorder
+	srv := rc.server(t, http.StatusOK, `{"revision":3}`)
+	if _, err := run(t, "services", "set", "mon/grafana", "--volume", "mon_grafana:/var/lib/grafana", "--volume", "/srv/prov:/etc/prov:ro",
+		"--network", "mon_default", "--command", "grafana server", "--cron", "backup|0 3 * * *|grafana backup|Asia/Kolkata",
+		"--server", srv.URL, "--token", "t"); err != nil {
+		t.Fatal(err)
+	}
+	want := `PUT /v1/projects/mon/services/grafana Bearer t {"command":["grafana","server"],` +
+		`"cron":[{"name":"backup","schedule":"0 3 * * *","command":["grafana","backup"],"timezone":"Asia/Kolkata"}],` +
+		`"networks":["mon_default"],"volumes":[{"source":"mon_grafana","target":"/var/lib/grafana"},` +
+		`{"source":"/srv/prov","target":"/etc/prov","read_only":true}]}`
+	if len(rc.reqs) != 1 || rc.reqs[0] != want {
+		t.Fatalf("requests = %q", rc.reqs)
+	}
+	var cl recorder
+	csrv := cl.server(t, http.StatusOK, `{"revision":4}`)
+	if _, err := run(t, "services", "set", "mon/grafana", "--clear", "cron,volumes", "--server", csrv.URL, "--token", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if want := `PUT /v1/projects/mon/services/grafana Bearer t {"cron":[],"volumes":[]}`; cl.reqs[0] != want {
+		t.Fatalf("clear: %q", cl.reqs)
+	}
+	for _, bad := range [][]string{{"--volume", "nocolon"}, {"--cron", "only|two"}, {"--clear", "env"}} {
+		if _, err := run(t, append([]string{"services", "set", "mon/grafana", "--server", csrv.URL, "--token", "t"}, bad...)...); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+}
+
 func TestDomainsCommands(t *testing.T) {
 	var rc recorder
 	added := rc.server(t, http.StatusCreated, `{"host":"shop.example.com","status":"pending","why":"waiting for DNS",`+

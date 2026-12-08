@@ -117,7 +117,7 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 		}
 		s.Port = port(c.Exposed, c.Ports)
 		if s.Port == 0 && len(c.Exposed) > 1 {
-			p.Notes = append(p.Notes, fmt.Sprintf("%s exposes %v: set the port Caddy routes to with `zyphron service set`", c.Name, c.Exposed))
+			p.Notes = append(p.Notes, fmt.Sprintf("%s exposes %v: set the port Caddy routes to with `zyphron services set <project>/<service> --port N`", c.Name, c.Exposed))
 		}
 		for _, b := range c.Ports {
 			p.Notes = append(p.Notes, fmt.Sprintf("%s publishes %s on the host: the service is reached through Caddy instead; "+

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/cron"
 )
 
 // Release strategies (spec §7.4).
@@ -44,10 +46,22 @@ type Service struct {
 	// applies it once per ActionRevision.
 	Action         string `json:"action,omitempty"`
 	ActionRevision int64  `json:"action_revision,omitempty"`
+	// Cron jobs run in the stable version's image, env, networks and volumes.
+	Cron []CronJob `json:"cron,omitempty"`
 	// SelfDeploy marks Zyphron's own server (project zyphron, service server):
 	// the agent checks a new version's health and its own long-poll through it
 	// before keeping it, and switches back otherwise.
 	SelfDeploy bool `json:"self_deploy,omitempty"`
+}
+
+// CronJob is a command a service runs on a schedule.
+type CronJob struct {
+	Name     string   `json:"name"`
+	Schedule string   `json:"schedule"` // five-field cron, or @hourly, @daily, ...
+	Command  []string `json:"command"`
+	// Timezone is the IANA zone the schedule is read in ("" is UTC).
+	Timezone   string `json:"timezone,omitempty"`
+	TimeoutSec int    `json:"timeout,omitempty"` // 0: one hour
 }
 
 // ID is the service's identity in the plan and in routes: "<project>-<name>".
@@ -193,6 +207,16 @@ func validateService(s Service, routed bool) error {
 			}
 		}
 	}
+	names := map[string]bool{}
+	for _, c := range s.Cron {
+		if err := c.validate(); err != nil {
+			return fmt.Errorf("service %q: cron %q: %w", id, c.Name, err)
+		}
+		if names[c.Name] {
+			return fmt.Errorf("service %q: cron %q is listed twice", id, c.Name)
+		}
+		names[c.Name] = true
+	}
 	if s.Stable != nil && s.Candidate != nil && s.Stable.ReleaseID == s.Candidate.ReleaseID {
 		return fmt.Errorf("service %q: stable and candidate are the same release %s", id, s.Stable.ReleaseID)
 	}
@@ -220,6 +244,24 @@ func (p ReleasePolicy) validate() error {
 	}
 	if p.MaxErrorRate < 0 || p.MaxErrorRate > 1 || p.ErrorRateFactor < 0 || p.P95Factor < 0 {
 		return errors.New("release thresholds out of range")
+	}
+	return nil
+}
+
+func (c CronJob) validate() error {
+	switch {
+	case !hostLabel.MatchString(c.Name):
+		return errors.New("name must be a lowercase DNS label")
+	case len(c.Command) == 0:
+		return errors.New("command is required")
+	case c.TimeoutSec < 0:
+		return errors.New("timeout must not be negative")
+	}
+	if _, err := cron.Parse(c.Schedule); err != nil {
+		return err
+	}
+	if _, err := time.LoadLocation(c.Timezone); err != nil {
+		return fmt.Errorf("timezone: %w", err)
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -684,10 +685,7 @@ func (p *pass) ready() error {
 			}
 			ch := make(chan jobResult, 1)
 			c := p.s.Candidate.Container
-			job := runtime.Job{Image: c.Image, Cmd: p.s.Candidate.ReleaseCommand, Env: c.Env}
-			if len(c.Networks) > 0 {
-				job.Network = c.Networks[0]
-			}
+			job := ContainerJob(c, p.s.Candidate.ReleaseCommand)
 			// Stopped by its timeout, an abort, a failure or a newer release, not by this pass ending.
 			ctx, cancel := context.WithCancel(context.WithoutCancel(p.ctx))
 			p.m.jobs[key] = &releaseJob{done: ch, cancel: cancel}
@@ -1103,4 +1101,21 @@ func (p *pass) action(a string) error {
 		return p.rollback(PhaseAborted, "aborted by the owner", nil)
 	}
 	return nil
+}
+
+// ContainerJob is a one-off job that sees what container c sees: its image,
+// env, networks and volumes (a release command, a cron job).
+func ContainerJob(c plan.Container, cmd []string) runtime.Job {
+	job := runtime.Job{Image: c.Image, Cmd: cmd, Env: c.Env}
+	if len(c.Networks) > 0 {
+		job.Network, job.Networks = c.Networks[0], slices.Clone(c.Networks[1:])
+	}
+	for _, m := range c.Volumes {
+		b := m.Source + ":" + m.Target
+		if m.ReadOnly {
+			b += ":ro"
+		}
+		job.Binds = append(job.Binds, b)
+	}
+	return job
 }

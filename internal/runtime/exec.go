@@ -23,7 +23,9 @@ type Job struct {
 	Binds   []string // "host:container[:ro]"
 	User    string   // "uid:gid"; empty means the image default
 	Network string
-	Workdir string
+	// Networks are joined too, before the job starts (Network is the first).
+	Networks []string
+	Workdir  string
 	// Limits; zero means none. CPUShares is the cgroup CPU weight relative to
 	// containers' default 1024: lower yields to live apps under contention.
 	MemoryMB  int
@@ -135,6 +137,12 @@ func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, std
 	ccancel()
 	if err != nil {
 		return -1, fmt.Errorf("create job %s: %w", j.Image, err)
+	}
+	for _, n := range j.Networks {
+		if _, err := d.cli.NetworkConnect(ctx, n, client.NetworkConnectOptions{Container: created.ID}); err != nil {
+			d.removeJob(created.ID)
+			return -1, fmt.Errorf("job %s: join network %s: %w", j.Image, n, err)
+		}
 	}
 	// Reading the output blocks until the container exits: removing it is what
 	// stops a cancelled or timed-out job. The container is gone when RunJob returns.

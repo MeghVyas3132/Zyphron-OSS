@@ -52,6 +52,12 @@ func TestValidateServices(t *testing.T) {
 	if err := svcPlan().Validate(); err != nil {
 		t.Fatalf("valid service plan rejected: %v", err)
 	}
+	withCron := svcPlan()
+	withCron.Services[0].Cron = []CronJob{{Name: "cleanup", Schedule: "*/5 * * * *", Command: []string{"app", "cleanup"}},
+		{Name: "report", Schedule: "0 9 * * mon", Command: []string{"app", "report"}, Timezone: "Asia/Kolkata", TimeoutSec: 600}}
+	if err := withCron.Validate(); err != nil {
+		t.Fatalf("valid cron rejected: %v", err)
+	}
 	cases := map[string]func(p *Plan){
 		"duplicate id": func(p *Plan) { p.Services = append(p.Services, p.Services[0]) },
 		"id clashes with a container": func(p *Plan) {
@@ -80,6 +86,20 @@ func TestValidateServices(t *testing.T) {
 		"unknown action":           func(p *Plan) { p.Services[0].Action = "explode" },
 		"version mount at /": func(p *Plan) {
 			p.Services[0].Candidate.Container.Volumes = []Mount{{Source: "data", Target: "/"}}
+		},
+		"cron bad schedule": func(p *Plan) { p.Services[0].Cron = []CronJob{{Name: "x", Schedule: "* *", Command: []string{"a"}}} },
+		"cron no command":   func(p *Plan) { p.Services[0].Cron = []CronJob{{Name: "x", Schedule: "@daily"}} },
+		"cron bad name": func(p *Plan) {
+			p.Services[0].Cron = []CronJob{{Name: "X Y", Schedule: "@daily", Command: []string{"a"}}}
+		},
+		"cron bad timezone": func(p *Plan) {
+			p.Services[0].Cron = []CronJob{{Name: "x", Schedule: "@daily", Command: []string{"a"}, Timezone: "Mars/Olympus"}}
+		},
+		"cron twice": func(p *Plan) {
+			p.Services[0].Cron = []CronJob{{Name: "x", Schedule: "@daily", Command: []string{"a"}}, {Name: "x", Schedule: "@hourly", Command: []string{"b"}}}
+		},
+		"cron negative timeout": func(p *Plan) {
+			p.Services[0].Cron = []CronJob{{Name: "x", Schedule: "@daily", Command: []string{"a"}, TimeoutSec: -1}}
 		},
 		"version bad network": func(p *Plan) {
 			p.Services[0].Candidate.Container.Networks = []string{"bad net"}
