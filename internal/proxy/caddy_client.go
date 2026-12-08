@@ -130,6 +130,12 @@ type Prober struct {
 // Probe GETs path on upstream (host:port) and returns the status code; Caddy
 // answers 502 when the upstream cannot be reached.
 func (p Prober) Probe(ctx context.Context, upstream, path string) (int, error) {
+	code, _, err := p.ProbeBody(ctx, upstream, path)
+	return code, err
+}
+
+// ProbeBody is Probe plus the first 4 KiB of the answer's body.
+func (p Prober) ProbeBody(ctx context.Context, upstream, path string) (int, string, error) {
 	c := Client{Admin: p.Addr}
 	base := c.base()
 	if base == "http://caddy-admin" {
@@ -137,14 +143,15 @@ func (p Prober) Probe(ctx context.Context, upstream, path string) (int, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	req.Header.Set(ProbeHeader, upstream)
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("probe %s: %w", upstream, err)
+		return 0, "", fmt.Errorf("probe %s: %w", upstream, err)
 	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
-	return resp.StatusCode, nil
+	return resp.StatusCode, string(body), nil
 }

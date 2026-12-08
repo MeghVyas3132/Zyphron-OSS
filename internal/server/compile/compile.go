@@ -29,6 +29,35 @@ type Base struct {
 	PublicIP        netip.Addr // the server's public address (quick start without a domain)
 	Network         string     // network every app container joins
 	DefaultMemoryMB int        // memory limit for services that set none
+	Self            SelfHost   // the host side of Zyphron's own server container (zero: an install's defaults)
+}
+
+// SelfHost is where Zyphron's server container finds the host: its config
+// and secrets, checkouts, BuildKit's socket, the networks it joins besides the
+// app network, and its database. Empty fields take an install's defaults.
+type SelfHost struct {
+	ConfigDir   string   // mounted read-only at /etc/zyphron (default /etc/zyphron)
+	SourcesDir  string   // default /var/lib/zyphron/sources
+	BuildKitDir string   // default /run/zyphron/buildkit
+	Networks    []string // default zyphron-db, zyphron-build
+	DB          string   // Postgres URL without the password; the service's ZYPHRON_DB env wins
+}
+
+func (h SelfHost) withDefaults() SelfHost {
+	or := func(v, d string) string {
+		if v == "" {
+			return d
+		}
+		return v
+	}
+	h.ConfigDir = or(h.ConfigDir, "/etc/zyphron")
+	h.SourcesDir = or(h.SourcesDir, "/var/lib/zyphron/sources")
+	h.BuildKitDir = or(h.BuildKitDir, "/run/zyphron/buildkit")
+	h.DB = or(h.DB, "postgres://zyphron@zyphron-postgres:5432/zyphron?sslmode=disable")
+	if h.Networks == nil {
+		h.Networks = []string{"zyphron-db", "zyphron-build"}
+	}
+	return h
 }
 
 // Host is label one level under the base domain, or, without one, under the
@@ -135,7 +164,7 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 				ps.SelfDeploy, ps.Strategy = true, plan.StrategyBlueGreen
 				for _, v := range []*plan.Version{ps.Stable, ps.Candidate} {
 					if v != nil {
-						serverContainer(&v.Container, s.Port)
+						serverContainer(&v.Container, s.Port, base.Self)
 					}
 				}
 			}
@@ -348,14 +377,22 @@ func CheckService(project string, s Service) error {
 // and the checkout directory it shares with the agent, and /etc/zyphron (its
 // secrets and settings, read-only). Its other settings come from the
 // service's env (ZYPHRON_DOMAIN, ZYPHRON_PUBLIC_IP, mail, ...).
-func serverContainer(c *plan.Container, port int) {
-	c.Networks = append(c.Networks, "zyphron-db", "zyphron-build")
+func serverContainer(c *plan.Container, port int, h SelfHost) {
+	h = h.withDefaults()
+	c.Networks = append(c.Networks, h.Networks...)
+	// The database comes from env (ZYPHRON_DB), so it can be set per service;
+	// a running version keeps the env it started with.
+	if c.Env == nil {
+		c.Env = map[string]string{}
+	}
+	if c.Env["ZYPHRON_DB"] == "" {
+		c.Env["ZYPHRON_DB"] = h.DB
+	}
 	c.Command = []string{"--listen", fmt.Sprintf("0.0.0.0:%d", port),
-		"--db", "postgres://zyphron@zyphron-postgres:5432/zyphron?sslmode=disable",
 		"--db-password-file", "/etc/zyphron/secrets/postgres-password",
 		"--registry", "http://zyphron-registry:5000"}
 	c.Volumes = append(c.Volumes,
-		plan.Mount{Source: "/etc/zyphron", Target: "/etc/zyphron", ReadOnly: true},
-		plan.Mount{Source: "/var/lib/zyphron/sources", Target: "/var/lib/zyphron/sources"},
-		plan.Mount{Source: "/run/zyphron/buildkit", Target: "/run/zyphron/buildkit"})
+		plan.Mount{Source: h.ConfigDir, Target: "/etc/zyphron", ReadOnly: true},
+		plan.Mount{Source: h.SourcesDir, Target: "/var/lib/zyphron/sources"},
+		plan.Mount{Source: h.BuildKitDir, Target: "/run/zyphron/buildkit"})
 }

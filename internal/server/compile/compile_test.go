@@ -367,11 +367,29 @@ func TestServerProjectRunsInContainerMode(t *testing.T) {
 	p := Compile(Snapshot{Projects: []Project{{Name: SelfProject, Services: []Service{srv}}}}, base)
 	c := p.Services[0].Stable.Container
 	args := strings.Join(c.Command, " ")
-	for _, want := range []string{"--listen 0.0.0.0:7800", "zyphron-postgres:5432", "--db-password-file /etc/zyphron/secrets/postgres-password",
+	for _, want := range []string{"--listen 0.0.0.0:7800", "--db-password-file /etc/zyphron/secrets/postgres-password",
 		"--registry http://zyphron-registry:5000"} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("command %q lacks %q", args, want)
 		}
+	}
+	// The database is env, so a release can be pointed elsewhere (ZYPHRON_DB).
+	if strings.Contains(args, "--db ") || c.Env["ZYPHRON_DB"] != "postgres://zyphron@zyphron-postgres:5432/zyphron?sslmode=disable" {
+		t.Fatalf("command %q, env %v", args, c.Env)
+	}
+	srvDB := srv
+	srvDB.Env = map[string]string{"ZYPHRON_DB": "postgres://elsewhere/zyphron"}
+	if c := Compile(Snapshot{Projects: []Project{{Name: SelfProject, Services: []Service{srvDB}}}}, base).Services[0].Stable.Container; c.Env["ZYPHRON_DB"] != "postgres://elsewhere/zyphron" {
+		t.Fatalf("service env not kept: %v", c.Env)
+	}
+	// An install (or a test) can put the host side elsewhere.
+	alt := base
+	alt.Self = SelfHost{ConfigDir: "/tmp/zy/etc", SourcesDir: "/tmp/zy/src", BuildKitDir: "/tmp/zy/bk", Networks: []string{"db-x"},
+		DB: "postgres://zyphron@pg-x:5432/zyphron?sslmode=disable"}
+	ac := Compile(Snapshot{Projects: []Project{{Name: SelfProject, Services: []Service{srv}}}}, alt).Services[0].Stable.Container
+	if !slices.Equal(ac.Networks, []string{"zyphron", "db-x"}) || ac.Env["ZYPHRON_DB"] != alt.Self.DB ||
+		ac.Volumes[0].Source != "/tmp/zy/etc" || ac.Volumes[0].Target != "/etc/zyphron" {
+		t.Fatalf("custom host side: %+v", ac)
 	}
 	if !slices.Equal(c.Networks, []string{"zyphron", "zyphron-db", "zyphron-build"}) {
 		t.Fatalf("networks %v", c.Networks)

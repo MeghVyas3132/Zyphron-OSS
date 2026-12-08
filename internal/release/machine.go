@@ -58,6 +58,12 @@ type Prober interface {
 	Probe(ctx context.Context, upstream, path string) (int, error)
 }
 
+// BodyProber also returns the start of the answer's body: the keeper quotes
+// it, so a failed self-deploy says what the new server reported.
+type BodyProber interface {
+	ProbeBody(ctx context.Context, upstream, path string) (int, string, error)
+}
+
 // Machine runs the releases of plan services. Step is called on every tick for
 // each service and never waits: each call moves a release forward at most as far
 // as the clock, health and metrics allow. State survives agent restarts.

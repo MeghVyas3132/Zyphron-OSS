@@ -107,14 +107,37 @@ func newServerCmd() *cobra.Command {
 				log.Info("lite profile: image deploys only")
 				publicURL, registryURL = "", ""
 			}
-			d, err := open(ctx)
+			// Listen first: until the database answers, /healthz says why (503),
+			// which the self-deploy keeper quotes when a new server cannot start.
+			ln, err := net.Listen("tcp", listen)
+			if err != nil {
+				return err
+			}
+			boot := &bootHandler{}
+			srv := &http.Server{Handler: boot, ReadHeaderTimeout: 10 * time.Second}
+			errc := make(chan error, 1)
+			go func() { errc <- srv.Serve(ln) }()
+			defer func() {
+				shutdown, cancel := context.WithTimeout(context.Background(), 70*time.Second) // long polls last up to 60s
+				defer cancel()
+				_ = srv.Shutdown(shutdown)
+			}()
+			log.Info("zyphron server listening", "addr", ln.Addr().String())
+			d, err := retryUntil(ctx, 2*time.Second, boot, log, "open the database", func(ctx context.Context) (*db.DB, error) {
+				d, err := open(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if err := d.Migrate(ctx); err != nil {
+					d.Close()
+					return nil, err
+				}
+				return d, nil
+			})
 			if err != nil {
 				return err
 			}
 			defer d.Close()
-			if err := d.Migrate(ctx); err != nil {
-				return err
-			}
 			notifier, err := notifierFrom(mail)
 			if err != nil {
 				return err
@@ -171,19 +194,15 @@ func newServerCmd() *cobra.Command {
 			if hook != nil {
 				hook.PRs = releaser // a closed pull request's preview is removed
 			}
-			srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
-			errc := make(chan error, 1)
-			go func() { errc <- srv.ListenAndServe() }()
-			log.Info("zyphron server listening", "addr", listen)
+			boot.ready(handler)
+			log.Info("zyphron server ready")
 			select {
 			case err := <-errc:
+				if errors.Is(err, http.ErrServerClosed) {
+					return nil
+				}
 				return err
 			case <-ctx.Done():
-			}
-			shutdown, cancel := context.WithTimeout(context.Background(), 70*time.Second) // long polls last up to 60s
-			defer cancel()
-			if err := srv.Shutdown(shutdown); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				return err
 			}
 			return nil
 		},

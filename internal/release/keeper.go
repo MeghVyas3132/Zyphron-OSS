@@ -3,6 +3,7 @@ package release
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -42,7 +43,21 @@ func (p *pass) serverHealth() string {
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
 	defer cancel()
-	code, err := p.m.Probe.Probe(ctx, fmt.Sprintf("%s-%s-1:%d", p.s.ID(), p.st.Release, p.s.Port), p.healthPath())
+	upstream := fmt.Sprintf("%s-%s-1:%d", p.s.ID(), p.st.Release, p.s.Port)
+	if bp, ok := p.m.Probe.(BodyProber); ok {
+		code, body, err := bp.ProbeBody(ctx, upstream, p.healthPath())
+		if err != nil {
+			return err.Error()
+		}
+		if body = strings.TrimSpace(body); body != "" && code != 200 {
+			if len(body) > 300 {
+				body = body[:300] + "..."
+			}
+			return fmt.Sprintf("%d %s", code, body)
+		}
+		return fmt.Sprint(code)
+	}
+	code, err := p.m.Probe.Probe(ctx, upstream, p.healthPath())
 	if err != nil {
 		return err.Error()
 	}

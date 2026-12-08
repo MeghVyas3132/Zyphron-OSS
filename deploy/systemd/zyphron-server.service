@@ -2,7 +2,7 @@
 Description=Zyphron server: API and state
 Documentation=https://github.com/MeghVyas3132/Zyphron-OSS
 # Its Postgres is a system component the agent runs; until it answers, the
-# server exits and systemd retries.
+# server serves /healthz as 503 with the reason and retries every 2 s.
 After=network-online.target zyphron-agent.service
 Wants=network-online.target
 

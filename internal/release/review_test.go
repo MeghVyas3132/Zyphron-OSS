@@ -41,7 +41,18 @@ func TestPolicyChangeMidCanaryIsPinned(t *testing.T) {
 // fakeProber answers HTTP probes per release id found in the upstream name.
 type fakeProber struct {
 	status map[string]int
+	bodies map[string]string // by release: what ProbeBody answers
 	paths  []string
+}
+
+func (f *fakeProber) ProbeBody(ctx context.Context, upstream, path string) (int, string, error) {
+	code, err := f.Probe(ctx, upstream, path)
+	for rel, b := range f.bodies {
+		if strings.Contains(upstream, "-"+rel+"-") {
+			return code, b, err
+		}
+	}
+	return code, "", err
 }
 
 func (f *fakeProber) Probe(_ context.Context, upstream, path string) (int, error) {

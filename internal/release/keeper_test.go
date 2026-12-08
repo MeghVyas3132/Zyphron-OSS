@@ -27,14 +27,17 @@ func selfDeployed(t *testing.T, pr *fakeProber, pl *polls) (*harness, plan.Servi
 }
 
 func TestKeeperRevertsWhenNewServerCannotReachDB(t *testing.T) {
-	pr := &fakeProber{status: map[string]int{"r2": 503}}
+	pr := &fakeProber{status: map[string]int{"r2": 503},
+		bodies: map[string]string{"r2": `{"db":"dial tcp: lookup nowhere: no such host","ok":false}` + "\n"}}
 	h, s := selfDeployed(t, pr, &polls{ok: true})
 	for i := 0; i < 5; i++ {
 		eq(t, h.step(s), map[string]int{"r1": 100}) // never switched
 	}
 	h.clock.Advance(61 * time.Second)
 	eq(t, h.until(s, KindFailed), map[string]int{"r1": 100})
-	if ev := h.event(KindFailed); !strings.Contains(ev.Message, "503") || !strings.Contains(ev.Message, "/healthz") {
+	// The email names what the new server said: its database error.
+	if ev := h.event(KindFailed); !strings.Contains(ev.Message, "503") || !strings.Contains(ev.Message, "/healthz") ||
+		!strings.Contains(ev.Message, "lookup nowhere: no such host") {
 		t.Fatalf("failure %q", ev.Message)
 	}
 	if h.running("r1") != 1 || h.running("r2") != 0 || h.exists("r2") != 1 {
