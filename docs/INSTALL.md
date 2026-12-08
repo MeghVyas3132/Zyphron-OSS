@@ -61,6 +61,7 @@ units both read; `zyphron server init --profile` sets it too (restart both).
      --base-domain zyphron.example                    # prints the owner token once
    sudo systemctl enable --now zyphron-server
    ```
+   Dual stack? `--public-ip <v4>,<v6>`: custom domains may point at either.
    No DNS yet? `--quick-start --public-ip <this server's IP>` instead of
    `--base-domain`: projects answer at `<project>.<ip-with-dashes>.sslip.io`,
    which resolves without any setup, with certificates per name.

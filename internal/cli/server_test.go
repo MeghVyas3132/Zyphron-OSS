@@ -116,7 +116,15 @@ func TestBaseFromFlags(t *testing.T) {
 	if b, err = baseFrom("localhost", false, ""); err != nil || b.Host("shop") != "shop.localhost" {
 		t.Fatalf("local default: %q, %v", b.Host("shop"), err)
 	}
-	for _, bad := range []string{"nope", "0.0.0.0", "zyphron.art"} {
+	// Dual stack: every address counts when verifying a custom domain.
+	b, err = baseFrom("zyphron.art", true, "203.0.113.7, 2001:db8::7")
+	if err != nil || b.PublicIP.String() != "203.0.113.7" || len(b.OtherIPs) != 1 || b.OtherIPs[0].String() != "2001:db8::7" {
+		t.Fatalf("two addresses: %+v, %v", b, err)
+	}
+	if ips := b.PublicIPs(); len(ips) != 2 {
+		t.Fatalf("PublicIPs %v", ips)
+	}
+	for _, bad := range []string{"nope", "0.0.0.0", "zyphron.art", "203.0.113.7,nope"} {
 		if _, err := baseFrom("zyphron.art", true, bad); err == nil {
 			t.Fatalf("--public-ip %q accepted", bad)
 		}
@@ -192,5 +200,12 @@ func TestInitWritesSettings(t *testing.T) {
 	}
 	if _, err := run(t, "server", "init", "--quick-start", "--env-file", f); err == nil || !strings.Contains(err.Error(), "--public-ip") {
 		t.Fatalf("quick start without ip: %v", err)
+	}
+}
+
+func TestInstallSettingsDualStack(t *testing.T) {
+	kv, err := installSettings("full", "zyphron.example", false, "203.0.113.7, 2001:db8::7")
+	if err != nil || kv["ZYPHRON_PUBLIC_IP"] != "203.0.113.7,2001:db8::7" {
+		t.Fatalf("%v, %v", kv, err)
 	}
 }

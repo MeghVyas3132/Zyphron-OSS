@@ -109,3 +109,16 @@ func TestNormalize(t *testing.T) {
 		}
 	}
 }
+
+// sslip.io and nip.io names resolve to whatever IP they spell, so one "verifies"
+// for anybody, and the quick start's generated hosts live there.
+func TestNormalizeRefusesWildcardDNSServices(t *testing.T) {
+	for _, h := range []string{"shop.203-0-113-7.sslip.io", "a.203.0.113.7.nip.io", "SSLIP.IO"} {
+		if _, err := Normalize(h, ""); err == nil {
+			t.Errorf("%s accepted", h)
+		}
+	}
+	if _, err := Normalize("shop.example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -133,6 +133,11 @@ func Normalize(host, base string) (string, error) {
 			return "", fmt.Errorf("%w: %s has an empty or too long label", ErrInvalid, host)
 		}
 	}
+	for _, w := range []string{"sslip.io", "nip.io"} {
+		if a == w || strings.HasSuffix(a, "."+w) {
+			return "", fmt.Errorf("%w: %s is under %s, which resolves to any IP it spells (and holds the quick start's names)", ErrInvalid, host, w)
+		}
+	}
 	if b := strings.ToLower(base); b != "" && (a == b || strings.HasSuffix(a, "."+b)) {
 		return "", fmt.Errorf("%w: %s is under the base domain %s, whose names Zyphron assigns", ErrInvalid, host, base)
 	}

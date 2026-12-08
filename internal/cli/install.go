@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,11 +25,15 @@ func installSettings(profile, baseDomain string, quickStart bool, publicIP strin
 	}
 	kv := map[string]string{"ZYPHRON_PROFILE": profile}
 	if publicIP != "" {
-		ip, err := netip.ParseAddr(publicIP)
+		b, err := baseFrom("", false, publicIP) // the same check the server makes
 		if err != nil {
-			return nil, fmt.Errorf("--public-ip %q: want the server's public IP address", publicIP)
+			return nil, err
 		}
-		kv["ZYPHRON_PUBLIC_IP"] = ip.String()
+		ips := make([]string, 0, 2)
+		for _, ip := range b.PublicIPs() {
+			ips = append(ips, ip.String())
+		}
+		kv["ZYPHRON_PUBLIC_IP"] = strings.Join(ips, ",")
 	}
 	switch {
 	case quickStart && baseDomain != "":

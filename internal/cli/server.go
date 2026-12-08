@@ -217,7 +217,7 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:7800", "listen address")
 	cmd.Flags().StringVar(&profile, "profile", envOr("ZYPHRON_PROFILE", agent.ProfileFull), "install profile: lite (deploys images only) or full (builds too) (or ZYPHRON_PROFILE)")
 	cmd.Flags().StringVar(&domain, "domain", envOr("ZYPHRON_DOMAIN", "localhost"), "base domain: projects answer at <project>.<domain> (or ZYPHRON_DOMAIN)")
-	cmd.Flags().StringVar(&publicIP, "public-ip", os.Getenv("ZYPHRON_PUBLIC_IP"), "the server's public IP: custom domains point here; alone (no --domain), projects answer at <project>.<ip>.sslip.io (or ZYPHRON_PUBLIC_IP)")
+	cmd.Flags().StringVar(&publicIP, "public-ip", os.Getenv("ZYPHRON_PUBLIC_IP"), "the server's public IPs, comma separated (v4,v6): custom domains may point at any; alone (no --domain), projects answer at <project>.<first ip>.sslip.io (or ZYPHRON_PUBLIC_IP)")
 	cmd.Flags().StringVar(&dnsSettingsPath, "dns-settings", defaultDNSSettings, "DNS settings from `zyphron dns set`: with Cloudflare, its token runs the per-project proxy switch")
 	cmd.Flags().StringVar(&dnsSecretPath, "dns-secret", defaultDNSSecret, "the DNS provider's secret, written by `zyphron dns set`")
 	cmd.Flags().StringVar(&network, "network", envOr("ZYPHRON_NETWORK", "zyphron"), "Docker network app containers join (the one Caddy is on) (or ZYPHRON_NETWORK)")
@@ -595,14 +595,20 @@ func sealEnv(ctx context.Context, d interface {
 
 // baseFrom is the install's naming. --public-ip without a --domain of the
 // owner's own is the quick start: <project>.<ip-dashed>.sslip.io.
-func baseFrom(domain string, domainSet bool, publicIP string) (compile.Base, error) {
+func baseFrom(domain string, domainSet bool, publicIPs string) (compile.Base, error) {
 	var b compile.Base
-	if publicIP != "" {
-		ip, err := netip.ParseAddr(publicIP)
-		if err != nil || ip.IsUnspecified() {
-			return b, fmt.Errorf("--public-ip %q: want the server's public IP address", publicIP)
+	if strings.TrimSpace(publicIPs) != "" {
+		for i, f := range strings.Split(publicIPs, ",") {
+			ip, err := netip.ParseAddr(strings.TrimSpace(f))
+			if err != nil || ip.IsUnspecified() {
+				return b, fmt.Errorf("--public-ip %q: want the server's public IP addresses, comma separated", publicIPs)
+			}
+			if i == 0 {
+				b.PublicIP = ip.Unmap()
+			} else {
+				b.OtherIPs = append(b.OtherIPs, ip.Unmap())
+			}
 		}
-		b.PublicIP = ip.Unmap()
 		if !domainSet {
 			domain = ""
 		}
@@ -615,8 +621,8 @@ func baseFrom(domain string, domainSet bool, publicIP string) (compile.Base, err
 // plan when one starts or stops being routed.
 func domainPoller(base compile.Base, d *db.DB, n api.Notifier, rel api.Releaser, log *slog.Logger) *domains.Poller {
 	v := domains.Verifier{Resolver: net.DefaultResolver, Base: base.Domain, Cloudflare: cloudflare.Contains}
-	if base.PublicIP.IsValid() {
-		v.PublicIPs = []netip.Addr{base.PublicIP}
+	if ips := base.PublicIPs(); len(ips) > 0 {
+		v.PublicIPs = ips
 	} else {
 		log.Warn("no --public-ip: custom domains verify only by CNAME to <project>.<domain>")
 	}

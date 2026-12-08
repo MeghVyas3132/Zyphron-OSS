@@ -25,11 +25,12 @@ var (
 
 // Base is install-wide configuration.
 type Base struct {
-	Domain          string     // base domain, e.g. zyphron.art; "" uses sslip.io names under PublicIP
-	PublicIP        netip.Addr // the server's public address (quick start without a domain)
-	Network         string     // network every app container joins
-	DefaultMemoryMB int        // memory limit for services that set none
-	Self            SelfHost   // the host side of Zyphron's own server container (zero: an install's defaults)
+	Domain          string       // base domain, e.g. zyphron.art; "" uses sslip.io names under PublicIP
+	PublicIP        netip.Addr   // the server's public address (quick start without a domain)
+	OtherIPs        []netip.Addr // its further public addresses (dual stack): custom domains may point at any
+	Network         string       // network every app container joins
+	DefaultMemoryMB int          // memory limit for services that set none
+	Self            SelfHost     // the host side of Zyphron's own server container (zero: an install's defaults)
 }
 
 // SelfHost is where Zyphron's server container finds the host: its config
@@ -58,6 +59,14 @@ func (h SelfHost) withDefaults() SelfHost {
 		h.Networks = []string{"zyphron-db", "zyphron-build"}
 	}
 	return h
+}
+
+// PublicIPs is every public address of the server (none when unknown).
+func (b Base) PublicIPs() []netip.Addr {
+	if !b.PublicIP.IsValid() {
+		return nil
+	}
+	return append([]netip.Addr{b.PublicIP}, b.OtherIPs...)
 }
 
 // Host is label one level under the base domain, or, without one, under the
