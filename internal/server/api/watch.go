@@ -1,0 +1,119 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+)
+
+// KindSiteDown is the incident the server opens when the outside-in watcher
+// reports a site down; KindSiteDown+".resolved" closes it.
+const KindSiteDown = "incident.site_down"
+
+// WatchStore keeps the outside-in watcher's latest heartbeat. The watch
+// routes are mounted only when the Store implements it.
+type WatchStore interface {
+	// SwapWatchHeartbeat stores body as the latest heartbeat and returns the
+	// one it replaced (nil before the first), atomically.
+	SwapWatchHeartbeat(ctx context.Context, body []byte) ([]byte, error)
+}
+
+type watchProbe struct {
+	URL    string `json:"url"`
+	OK     bool   `json:"ok"`
+	Status int    `json:"status,omitempty"`
+	MS     int64  `json:"ms"`
+	Error  string `json:"error,omitempty"`
+}
+
+type watchHeartbeat struct {
+	Probes []watchProbe `json:"probes"`
+}
+
+func (s *server) mountWatch(mux *http.ServeMux, ws WatchStore) {
+	mux.Handle("POST /v1/watch/heartbeat", s.auth("watch", func(w http.ResponseWriter, r *http.Request) { s.watchHeartbeat(w, r, ws) }))
+	mux.Handle("GET /v1/watch/targets", s.auth("watch", s.watchTargets))
+}
+
+// watchTargets lists every routed public host's URL: https://<host>/, or the
+// route's health path when it has one.
+func (s *server) watchTargets(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 100*time.Millisecond) // the plan there is now, or none
+	defer cancel()
+	p, _, err := s.store.WaitForPlanAfter(ctx, 0)
+	if err != nil {
+		s.fail(w, "plan", err)
+		return
+	}
+	out := []string{}
+	for _, rt := range p.Routes {
+		path := rt.HealthPath
+		if path == "" {
+			path = "/"
+		}
+		for _, h := range rt.Hosts {
+			out = append(out, "https://"+h+path)
+		}
+	}
+	slices.Sort(out)
+	writeJSON(w, http.StatusOK, slices.Compact(out))
+}
+
+// watchHeartbeat stores the heartbeat and turns a site's change of state
+// (the watcher already needs two failed probes to call it down) into
+// incident.site_down or its resolution.
+func (s *server) watchHeartbeat(w http.ResponseWriter, r *http.Request, ws WatchStore) {
+	var hb watchHeartbeat
+	if !decode(w, r, &hb) {
+		return
+	}
+	body, err := json.Marshal(hb)
+	if err != nil {
+		s.fail(w, "heartbeat", err)
+		return
+	}
+	prevBody, err := ws.SwapWatchHeartbeat(r.Context(), body)
+	if err != nil {
+		s.fail(w, "store heartbeat", err)
+		return
+	}
+	var prev watchHeartbeat
+	if len(prevBody) > 0 {
+		_ = json.Unmarshal(prevBody, &prev) // a bad old body: every site counts as unseen
+	}
+	was := map[string]bool{}
+	for _, p := range prev.Probes {
+		was[p.URL] = p.OK
+	}
+	now := time.Now().UTC()
+	var evs []release.Event
+	for _, p := range hb.Probes {
+		ok, seen := was[p.URL]
+		switch {
+		case !p.OK && (!seen || ok):
+			detail := fmt.Sprintf("status %d", p.Status)
+			if p.Error != "" {
+				detail = p.Error
+			}
+			evs = append(evs, release.Event{ID: fmt.Sprintf("site-down-%s-%d", p.URL, now.UnixNano()), Kind: KindSiteDown, At: now,
+				Message: fmt.Sprintf("%s is down as seen from outside (%s)", p.URL, detail)})
+		case p.OK && seen && !ok:
+			evs = append(evs, release.Event{ID: fmt.Sprintf("site-up-%s-%d", p.URL, now.UnixNano()), Kind: KindSiteDown + ".resolved", At: now,
+				Message: fmt.Sprintf("%s answers again from outside (status %d in %d ms)", p.URL, p.Status, p.MS)})
+		}
+	}
+	if len(evs) > 0 {
+		fresh, err := s.store.RecordEvents(r.Context(), evs)
+		if err != nil {
+			s.log.Error("record site events", "err", err)
+		} else if s.notifier != nil {
+			s.notifier.Notify(fresh)
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

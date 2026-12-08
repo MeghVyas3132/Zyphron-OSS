@@ -6,16 +6,12 @@ Updated at the end of every work session.
 ## Now
 - Phase 1c plan: [plans/2026-12-04-phase-1c-domains-selfdeploy.md](plans/2026-12-04-phase-1c-domains-selfdeploy.md)
 - Branch: `go-rewrite` (based on the docs PR #1 branch), pushed; CI green on amd64 + arm64
-- Current task: Phase 1c Task 11 (outside-in watcher), in progress and uncommitted: `internal/watch` is written and green;
-  `internal/server/api/watch_test.go` is the failing test for the heartbeat/targets endpoints still to write
-  (then token kind `watch`, migration widening the tokens check, `zyphron watch` CLI, systemd unit). Then Task 12.
-- Phase 1c Tasks 2-10 are done and pushed (domains, HTTPS, DNS-01, Cloudflare switch, limits and OOM rule,
-  host pressure and ballast, cert and silence alerts, self-deploy keeper, agent upgrade).
-- CI is red on two integration tests, to fix first:
-  - `TestOOMKillSeen` (internal/runtime) no longer sees the OOM kill on either arch since MemorySwap = Memory
-    (commit 61e5457); it passed on 18b2de1 and was flaky on arm64 before. Investigate the event stream / cgroup.
-  - `TestAgentRaisesMemory` expected the old ceiling; fixed in the test, but the ceiling is 4x the *current*
-    limit, so it grows with each raise (capped only by allocatable). Base it on the limit before any raise.
+- Current task: Phase 1c Task 12 (install profiles, quick start, staging recipe, end-to-end HTTPS and self-deploy tests).
+- Phase 1c Tasks 2-11 are done and pushed. Task 11: `zyphron watch` (outside-in watcher), the `watch` token kind
+  (`zyphron server token create --kind watch`), `POST /v1/watch/heartbeat`, `GET /v1/watch/targets`,
+  `incident.site_down`, and `deploy/systemd/zyphron-watch.service`.
+- CI fix: the default memory ceiling (4x the limit) grew with every OOM raise; the first raise now pins it as
+  `max_memory_mb`. `TestOOMKillSeen` passed in the last CI run on both arches; watch it.
 - Phase 1b is done ([plan](plans/2026-12-04-phase-1b-builds-pipelines.md)), including its final review
 
 ## Done
@@ -228,6 +224,10 @@ Full list with costs in the Phase 1b ledger and commits.
   cannot read sealed credentials or env.
 
 ## Known small issues (deferred)
+- From Phase 1c Task 11:
+  - when the server was down and a site changed state, the watcher emails it, and the server raises the same
+    change as an incident once heartbeats resume (two emails for one change)
+  - the watcher probes every routed host, previews included
 - From the Phase 1b review:
   - a webhook delivery is recorded before it is handled; if handling fails,
     GitHub's manual redelivery is ignored as a duplicate

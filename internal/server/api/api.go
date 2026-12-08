@@ -90,6 +90,9 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 	if cfg.GitHub != nil {
 		s.mountGitHub(mux, cfg.GitHub)
 	}
+	if ws, ok := cfg.Store.(WatchStore); ok {
+		s.mountWatch(mux, ws)
+	}
 	// /healthz includes a database ping: a server that cannot reach Postgres is
 	// not healthy, and the self-deploy keeper relies on that.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

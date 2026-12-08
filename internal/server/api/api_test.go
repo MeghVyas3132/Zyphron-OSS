@@ -24,6 +24,7 @@ type fakeStore struct {
 	status plan.Status
 	audits []string
 	dbDown bool
+	watch  []byte
 }
 
 func newFake() *fakeStore {
@@ -96,6 +97,13 @@ func (f *fakeStore) RecordAgentStatus(_ context.Context, s plan.Status) error {
 	f.status = s
 	f.mu.Unlock()
 	return nil
+}
+func (f *fakeStore) SwapWatchHeartbeat(_ context.Context, body []byte) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	prev := f.watch
+	f.watch = body
+	return prev, nil
 }
 func (f *fakeStore) Audit(_ context.Context, actor, action string, _ any) error {
 	f.mu.Lock()

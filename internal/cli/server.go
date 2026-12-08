@@ -245,7 +245,45 @@ func newServerCmd() *cobra.Command {
 	initCmd.Flags().StringVar(&agentTokenFile, "agent-token-file", "", "write the agent token to this file (mode 0600) instead of printing it")
 	initCmd.Flags().StringVar(&masterKeyFile, "master-key-file", defaultMasterKey,
 		"key that seals stored credentials; created if missing, never replaced (back it up with the database)")
-	cmd.AddCommand(initCmd)
+	cmd.AddCommand(initCmd, newTokenCmd(open))
+	return cmd
+}
+
+// newTokenCmd issues tokens after init: e.g. one for the outside-in watcher.
+func newTokenCmd(open func(context.Context) (*db.DB, error)) *cobra.Command {
+	var kind, file string
+	create := &cobra.Command{
+		Use:   "create",
+		Short: "Create a token: owner, agent, or watch (the outside-in watcher: heartbeats and targets only)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if kind != db.KindOwner && kind != db.KindAgent && kind != db.KindWatch {
+				return fmt.Errorf("--kind must be owner, agent or watch, not %q", kind)
+			}
+			d, err := open(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			tok, err := d.CreateToken(cmd.Context(), kind)
+			if err != nil {
+				return err
+			}
+			if file != "" {
+				if err := writeSecret(file, tok); err != nil {
+					return fmt.Errorf("write token: %w", err)
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s token written to %s\n", kind, file)
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s token (shown once): %s\n", kind, tok)
+			return err
+		},
+	}
+	create.Flags().StringVar(&kind, "kind", "", "owner, agent or watch (required)")
+	create.Flags().StringVar(&file, "file", "", "write the token to this new file (mode 0600) instead of printing it")
+	cmd := &cobra.Command{Use: "token", Short: "Manage API tokens"}
+	cmd.AddCommand(create)
 	return cmd
 }
 

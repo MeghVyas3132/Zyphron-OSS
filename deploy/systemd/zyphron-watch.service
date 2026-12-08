@@ -1,0 +1,24 @@
+[Unit]
+Description=Zyphron outside-in watcher: probes the sites from another machine
+Documentation=https://github.com/MeghVyas3132/Zyphron-OSS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# ZYPHRON_SERVER, and email settings (ZYPHRON_SMTP_URL or ZYPHRON_RESEND_KEY_FILE,
+# ZYPHRON_MAIL_FROM, ZYPHRON_MAIL_TO), go in this file.
+EnvironmentFile=-/etc/zyphron/watch.env
+ExecStart=/usr/local/bin/zyphron watch --cache /var/lib/zyphron-watch/targets.json
+Restart=always
+RestartSec=5
+DynamicUser=yes
+StateDirectory=zyphron-watch
+ConfigurationDirectory=zyphron
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -19,12 +19,13 @@ import (
 const (
 	KindOwner = "owner"
 	KindAgent = "agent"
+	KindWatch = "watch" // the outside-in watcher: heartbeats and targets only
 )
 
 // CreateToken issues a new random token of kind and stores only its SHA-256.
 // The plain token is returned once and never again.
 func (d *DB) CreateToken(ctx context.Context, kind string) (string, error) {
-	if kind != KindOwner && kind != KindAgent {
+	if kind != KindOwner && kind != KindAgent && kind != KindWatch {
 		return "", fmt.Errorf("unknown token kind %q", kind)
 	}
 	b := make([]byte, 32)
@@ -101,11 +102,25 @@ func (d *DB) WatchLastSeen(ctx context.Context) (time.Time, bool, error) {
 	return d.lastSeen(ctx, "select received_at from watch_heartbeats where id = 1")
 }
 
-// RecordWatchHeartbeat stores the watcher's latest heartbeat (its probe results).
-func (d *DB) RecordWatchHeartbeat(ctx context.Context, body []byte) error {
-	_, err := d.pool.Exec(ctx, `insert into watch_heartbeats(id, body, received_at) values (1, $1, now())
-		on conflict (id) do update set body = excluded.body, received_at = now()`, body)
-	return err
+// SwapWatchHeartbeat stores the watcher's latest heartbeat (its probe
+// results) and returns the one it replaced (nil before the first). The old
+// row is locked, so two heartbeats at once each see the other's or the older.
+func (d *DB) SwapWatchHeartbeat(ctx context.Context, body []byte) ([]byte, error) {
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
+	var prev []byte
+	err = tx.QueryRow(ctx, "select body::text from watch_heartbeats where id = 1 for update").Scan(&prev)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `insert into watch_heartbeats(id, body, received_at) values (1, $1, now())
+		on conflict (id) do update set body = excluded.body, received_at = now()`, body); err != nil {
+		return nil, err
+	}
+	return prev, tx.Commit(ctx)
 }
 
 func (d *DB) lastSeen(ctx context.Context, q string) (time.Time, bool, error) {

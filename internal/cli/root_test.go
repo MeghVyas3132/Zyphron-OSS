@@ -46,3 +46,20 @@ func TestAgentUpgradeNeedsAVersion(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestWatchNeedsServerAndToken(t *testing.T) {
+	t.Setenv("ZYPHRON_SERVER", "")
+	if _, err := run(t, "watch", "--token-file", "/nonexistent"); err == nil || !strings.Contains(err.Error(), "--server") {
+		t.Fatalf("no server: %v", err)
+	}
+	if _, err := run(t, "watch", "--server", "https://zyphron.example", "--token-file", "/nonexistent"); err == nil ||
+		!strings.Contains(err.Error(), "--kind watch") {
+		t.Fatalf("no token: %v", err)
+	}
+}
+
+func TestTokenCreateRefusesUnknownKind(t *testing.T) {
+	if _, err := run(t, "server", "token", "create", "--kind", "admin"); err == nil || !strings.Contains(err.Error(), "owner, agent or watch") {
+		t.Fatalf("unknown kind: %v", err)
+	}
+}
