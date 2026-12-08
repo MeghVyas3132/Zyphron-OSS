@@ -8,16 +8,22 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
-type polls struct{ ok bool }
+// polls fakes the agent's long-polls: by is the release that answers them.
+type polls struct {
+	ok bool
+	by string // "" with ok: the new release
+}
 
-func (p *polls) since(time.Time) bool { return p.ok }
+func (p *polls) polledBy(release string, _ time.Time) bool {
+	return p.ok && (p.by == "" || p.by == release)
+}
 
 // selfDeployed is Zyphron's own server with r1 serving and r2 to release.
 func selfDeployed(t *testing.T, pr *fakeProber, pl *polls) (*harness, plan.Service) {
 	t.Helper()
 	h := newHarness(t)
 	h.m.Probe = pr
-	h.m.Keeper = &Keeper{Timeout: time.Minute, PolledSince: pl.since}
+	h.m.Keeper = &Keeper{Timeout: time.Minute, PolledBy: pl.polledBy}
 	s := plan.Service{Project: "zyphron", Name: "server", Port: 7800, HealthPath: "/healthz", SelfDeploy: true,
 		Strategy: plan.StrategyBlueGreen, Stable: ver("r1", "zyphron:1"), Release: policy()}
 	eq(t, h.step(s), map[string]int{"r1": 100})
@@ -90,5 +96,33 @@ func TestKeeperPromotesWhenAllChecksPass(t *testing.T) {
 	eq(t, h.until(s, KindPromoted), map[string]int{"r2": 100})
 	if h.has(KindRolledBack) {
 		t.Fatalf("events %v", h.kinds())
+	}
+}
+
+// A poll the old server answered (Caddy did not have the new weights yet)
+// proves nothing about the new one.
+func TestKeeperIgnoresPollsTheOldServerAnswered(t *testing.T) {
+	pl := &polls{ok: true, by: "r1"}
+	h, s := selfDeployed(t, &fakeProber{}, pl)
+	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
+	h.clock.Advance(61 * time.Second)
+	eq(t, h.until(s, KindRolledBack), map[string]int{"r1": 100})
+	if h.has(KindPromoted) {
+		t.Fatalf("promoted on the old server's poll: %v", h.kinds())
+	}
+}
+
+// Without a readiness probe the keeper cannot see the new server's health:
+// it must not take that as healthy.
+func TestKeeperNeedsAProbe(t *testing.T) {
+	h, s := selfDeployed(t, &fakeProber{}, &polls{ok: true})
+	h.m.Probe = nil
+	for i := 0; i < 5; i++ {
+		eq(t, h.step(s), map[string]int{"r1": 100})
+	}
+	h.clock.Advance(61 * time.Second)
+	h.until(s, KindFailed)
+	if e := h.event(KindFailed); !strings.Contains(e.Message, "probe") {
+		t.Fatalf("failure %q", e.Message)
 	}
 }

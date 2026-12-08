@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
 )
 
 // bootHandler answers while the server waits for its database: /healthz says
@@ -16,9 +18,15 @@ type bootHandler struct {
 	mu    sync.RWMutex
 	next  http.Handler
 	dbErr string
+	// release, when this server was deployed by Zyphron itself
+	// (ZYPHRON_SELF_RELEASE), stamps every answer for the self-deploy keeper.
+	release string
 }
 
 func (b *bootHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if b.release != "" {
+		w.Header().Set(agent.ReleaseHeader, b.release)
+	}
 	b.mu.RLock()
 	next, dbErr := b.next, b.dbErr
 	b.mu.RUnlock()

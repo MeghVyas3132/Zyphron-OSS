@@ -373,6 +373,9 @@ func TestServerProjectRunsInContainerMode(t *testing.T) {
 			t.Fatalf("command %q lacks %q", args, want)
 		}
 	}
+	if c.Env["ZYPHRON_SELF_RELEASE"] != "r1" {
+		t.Fatalf("release stamp env %v", c.Env)
+	}
 	// The database is env, so a release can be pointed elsewhere (ZYPHRON_DB).
 	if strings.Contains(args, "--db ") || c.Env["ZYPHRON_DB"] != "postgres://zyphron@zyphron-postgres:5432/zyphron?sslmode=disable" {
 		t.Fatalf("command %q, env %v", args, c.Env)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -131,8 +132,8 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 
 	incoming := make(chan plan.Plan, 1)
-	var polled atomic.Int64
-	go fetchLoop(ctx, cfg, client, &lastRev, &polled, incoming)
+	polled := &pollRecord{}
+	go fetchLoop(ctx, cfg, client, &lastRev, polled, incoming)
 
 	rec := NewReconciler(cfg.Runtime, cfg.Reconcile)
 	stats := cfg.Metrics
@@ -144,7 +145,7 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Probe: cfg.Probe, Now: time.Now, StateDir: cfg.ReleaseDir,
-		Keeper: &release.Keeper{PolledSince: func(t time.Time) bool { return polled.Load() > t.UnixNano() }}}
+		Keeper: &release.Keeper{PolledBy: polled.by}}
 	queue := &EventQueue{Dir: cfg.EventsDir}
 	go deliverLoop(ctx, cfg, client, queue)
 	if cfg.Jobs != nil {
@@ -364,10 +365,31 @@ func hostHeadroomMB() int {
 	return headroomMB(f)
 }
 
-// fetchLoop long-polls for plans. polled holds when the last successful poll
-// started (Unix ns): the self-deploy keeper counts only polls begun after its
-// switch, which the new server answered.
-func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), lastRev, polled *atomic.Int64, out chan<- plan.Plan) {
+// pollRecord is the last successful long-poll: when it began and which
+// release of Zyphron's server answered it.
+type pollRecord struct {
+	mu       sync.Mutex
+	began    time.Time
+	servedBy string
+}
+
+func (r *pollRecord) set(began time.Time, servedBy string) {
+	r.mu.Lock()
+	r.began, r.servedBy = began, servedBy
+	r.mu.Unlock()
+}
+
+// by reports whether a poll begun after since was answered by release.
+func (r *pollRecord) by(release string, since time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.servedBy == release && r.began.After(since)
+}
+
+// fetchLoop long-polls for plans. polled records each successful poll: the
+// self-deploy keeper counts only a poll begun after its switch and answered
+// by the new server.
+func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), lastRev *atomic.Int64, polled *pollRecord, out chan<- plan.Plan) {
 	backoff := cfg.RetryMin
 	warnedNoToken := false
 	for ctx.Err() == nil {
@@ -382,9 +404,9 @@ func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), la
 		}
 		after := lastRev.Load()
 		began := time.Now()
-		p, ok, err := c.FetchPlan(ctx, after, cfg.LongPoll)
+		p, ok, servedBy, err := c.FetchPlanServed(ctx, after, cfg.LongPoll)
 		if err == nil {
-			polled.Store(began.UnixNano())
+			polled.set(began, servedBy)
 		}
 		if err != nil {
 			if ctx.Err() != nil {

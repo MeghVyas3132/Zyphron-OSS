@@ -114,7 +114,7 @@ func newServerCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			boot := &bootHandler{}
+			boot := &bootHandler{release: os.Getenv("ZYPHRON_SELF_RELEASE")}
 			srv := &http.Server{Handler: boot, ReadHeaderTimeout: 10 * time.Second}
 			errc := make(chan error, 1)
 			go func() { errc <- srv.Serve(ln) }()

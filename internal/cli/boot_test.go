@@ -59,3 +59,13 @@ func TestRetryUntilStopsWithContext(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestBootHandlerStampsRelease(t *testing.T) {
+	b := &bootHandler{release: "r7"}
+	b.ready(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/agent/plan", nil))
+	if rec.Header().Get("X-Zyphron-Release") != "r7" {
+		t.Fatalf("headers %v", rec.Header())
+	}
+}

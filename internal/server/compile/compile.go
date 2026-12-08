@@ -164,7 +164,7 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 				ps.SelfDeploy, ps.Strategy = true, plan.StrategyBlueGreen
 				for _, v := range []*plan.Version{ps.Stable, ps.Candidate} {
 					if v != nil {
-						serverContainer(&v.Container, s.Port, base.Self)
+						serverContainer(&v.Container, v.ReleaseID, s.Port, base.Self)
 					}
 				}
 			}
@@ -377,7 +377,7 @@ func CheckService(project string, s Service) error {
 // and the checkout directory it shares with the agent, and /etc/zyphron (its
 // secrets and settings, read-only). Its other settings come from the
 // service's env (ZYPHRON_DOMAIN, ZYPHRON_PUBLIC_IP, mail, ...).
-func serverContainer(c *plan.Container, port int, h SelfHost) {
+func serverContainer(c *plan.Container, releaseID string, port int, h SelfHost) {
 	h = h.withDefaults()
 	c.Networks = append(c.Networks, h.Networks...)
 	// The database comes from env (ZYPHRON_DB), so it can be set per service;
@@ -388,6 +388,9 @@ func serverContainer(c *plan.Container, port int, h SelfHost) {
 	if c.Env["ZYPHRON_DB"] == "" {
 		c.Env["ZYPHRON_DB"] = h.DB
 	}
+	// The server stamps its answers with its release, so the keeper knows a
+	// long-poll was answered by the new server and not the previous one.
+	c.Env["ZYPHRON_SELF_RELEASE"] = releaseID
 	c.Command = []string{"--listen", fmt.Sprintf("0.0.0.0:%d", port),
 		"--db-password-file", "/etc/zyphron/secrets/postgres-password",
 		"--registry", "http://zyphron-registry:5000"}

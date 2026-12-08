@@ -15,8 +15,9 @@ import (
 // until then; the failed ones are stopped and kept for inspection.
 type Keeper struct {
 	Timeout time.Duration // default 60 s
-	// PolledSince reports whether the agent has fetched from the server since t.
-	PolledSince func(t time.Time) bool
+	// PolledBy reports whether a long-poll the agent began after since was
+	// answered by the server of release (servers stamp their release on answers).
+	PolledBy func(release string, since time.Time) bool
 }
 
 func (k *Keeper) timeout() time.Duration {
@@ -39,7 +40,7 @@ func (p *pass) healthPath() string {
 // "503", or the error).
 func (p *pass) serverHealth() string {
 	if p.m.Probe == nil {
-		return "200"
+		return "unknown: the agent has no readiness probe (--caddy-probe), so the keeper cannot check the new server"
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
 	defer cancel()
@@ -98,7 +99,7 @@ func (p *pass) keeperAfterSwitch() (hold bool, err error) {
 	if !p.keeping() || st.KeeperPolled {
 		return false, nil
 	}
-	if p.m.Keeper.PolledSince != nil && p.m.Keeper.PolledSince(st.PhaseSince) {
+	if p.m.Keeper.PolledBy != nil && p.m.Keeper.PolledBy(st.Release, st.PhaseSince) {
 		st.KeeperPolled = true
 		return false, nil
 	}

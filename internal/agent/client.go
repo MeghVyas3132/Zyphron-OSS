@@ -58,12 +58,28 @@ func (c Client) do(ctx context.Context, method, path string, body any, timeout t
 // FetchPlan long-polls for a plan newer than after. ok is false when the server
 // had nothing newer within wait.
 func (c Client) FetchPlan(ctx context.Context, after int64, wait time.Duration) (p plan.Plan, ok bool, err error) {
+	p, ok, _, err = c.FetchPlanServed(ctx, after, wait)
+	return p, ok, err
+}
+
+// ReleaseHeader names the release of Zyphron's own server that answered (self-deploy).
+const ReleaseHeader = "X-Zyphron-Release"
+
+// FetchPlanServed is FetchPlan plus the release of the server that answered
+// ("" for a server not deployed by Zyphron itself).
+func (c Client) FetchPlanServed(ctx context.Context, after int64, wait time.Duration) (p plan.Plan, ok bool, servedBy string, err error) {
 	path := fmt.Sprintf("/v1/agent/plan?after=%d&wait=%d", after, int(wait.Seconds()))
 	resp, err := c.do(ctx, http.MethodGet, path, nil, wait+10*time.Second)
 	if err != nil {
-		return p, false, fmt.Errorf("fetch plan: %w", err)
+		return p, false, "", fmt.Errorf("fetch plan: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	servedBy = resp.Header.Get(ReleaseHeader)
+	p, ok, err = decodePlan(resp)
+	return p, ok, servedBy, err
+}
+
+func decodePlan(resp *http.Response) (p plan.Plan, ok bool, err error) {
 	switch resp.StatusCode {
 	case http.StatusNoContent:
 		return p, false, nil
