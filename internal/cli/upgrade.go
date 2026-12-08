@@ -14,11 +14,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/upgrade"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/version"
 )
 
 func newAgentUpgradeCmd() *cobra.Command {
-	var ver, server, tokenFile, releaseURL, binary string
-	var requireSig bool
+	var ver, server, tokenFile, binary, envFile string
+	var requireSig, allowDowngrade bool
 	cmd := &cobra.Command{
 		Use:   "upgrade",
 		Short: "Install a release of zyphron on this host and restart the agent (containers keep running)",
@@ -38,7 +39,12 @@ Without --version it installs the version the server runs.`,
 			if ver == "dev" {
 				return errors.New("the server is a development build: give --version vX.Y.Z")
 			}
-			u := &upgrade.Upgrader{BaseURL: releaseURL, Binary: binary, RequireSignature: requireSig,
+			set, err := upgradeSettings(envFile, requireSig)
+			if err != nil {
+				return err
+			}
+			u := &upgrade.Upgrader{BaseURL: set.releaseURL, Binary: binary, RequireSignature: set.requireSig,
+				Current: version.Version, AllowDowngrade: allowDowngrade,
 				Restart: func(ctx context.Context) error {
 					out, err := exec.CommandContext(ctx, "systemctl", "restart", "zyphron-agent").CombinedOutput()
 					if err != nil {
@@ -52,7 +58,7 @@ Without --version it installs the version the server runs.`,
 			if err := u.Run(cmd.Context(), ver); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "zyphron %s installed at %s (previous: %s.prev); the agent restarted\n", ver, binary, binary)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "zyphron %s installed at %s (previous: %s.prev); the agent restarted\n", ver, binary, binary)
 			return err
 		},
 	}
@@ -60,10 +66,31 @@ Without --version it installs the version the server runs.`,
 	f.StringVar(&ver, "version", "", "release to install, e.g. v0.2.0 (default: the server's)")
 	f.StringVar(&server, "server", "http://127.0.0.1:7800", "server URL")
 	f.StringVar(&tokenFile, "token-file", "/etc/zyphron/agent.token", "agent token, to ask the server its version")
-	f.StringVar(&releaseURL, "release-url", envOr("ZYPHRON_RELEASE_URL", upgrade.DefaultBaseURL), "where releases are downloaded from (or ZYPHRON_RELEASE_URL)")
+	f.StringVar(&envFile, "env-file", defaultEnvFile, "the install's settings: ZYPHRON_RELEASE_URL and ZYPHRON_REQUIRE_SIGNATURE, set by install.sh")
 	f.StringVar(&binary, "binary", "/usr/local/bin/zyphron", "the installed binary to replace")
-	f.BoolVar(&requireSig, "require-signature", os.Getenv("ZYPHRON_REQUIRE_SIGNATURE") == "1", "refuse a release whose checksums are not signed and verified by cosign (or ZYPHRON_REQUIRE_SIGNATURE=1)")
+	f.BoolVar(&requireSig, "require-signature", false, "refuse a release whose checksums are not signed and verified by cosign (installs made with install.sh --require-signature always do)")
+	f.BoolVar(&allowDowngrade, "allow-downgrade", false, "install a release older than this binary")
 	return cmd
+}
+
+type upgradeFrom struct {
+	releaseURL string
+	requireSig bool
+}
+
+// upgradeSettings are where releases come from and whether they must be
+// signed: fixed at install in the settings file (root-owned), not taken from
+// the caller's environment, and a flag can only add the signature requirement.
+func upgradeSettings(envFile string, requireSig bool) (upgradeFrom, error) {
+	kv, err := readEnvFile(envFile)
+	if err != nil {
+		return upgradeFrom{}, err
+	}
+	s := upgradeFrom{releaseURL: upgrade.DefaultBaseURL, requireSig: requireSig || kv["ZYPHRON_REQUIRE_SIGNATURE"] == "1"}
+	if u := kv["ZYPHRON_RELEASE_URL"]; u != "" {
+		s.releaseURL = u
+	}
+	return s, nil
 }
 
 func serverVersion(ctx context.Context, server, tokenFile string) (string, error) {
@@ -109,7 +136,8 @@ func cosignVerify(cosign string) func(ctx context.Context, sums, bundle []byte) 
 			return err
 		}
 		out, err := exec.CommandContext(ctx, cosign, "verify-blob", "--bundle", b, s, //nolint:gosec // cosign from PATH, fixed arguments
-			"--certificate-identity-regexp", "^https://github.com/MeghVyas3132/Zyphron-OSS/",
+			// Only the release workflow, run for a v* tag, signs releases.
+			"--certificate-identity-regexp", `^https://github\.com/MeghVyas3132/Zyphron-OSS/\.github/workflows/release\.yml@refs/tags/v`,
 			"--certificate-oidc-issuer", "https://token.actions.githubusercontent.com").CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("cosign: %w: %s", err, strings.TrimSpace(string(out)))

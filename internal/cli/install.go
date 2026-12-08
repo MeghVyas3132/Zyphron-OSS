@@ -113,3 +113,22 @@ func setEnvFile(path string, kv map[string]string) error {
 	}
 	return os.Rename(tmp, path)
 }
+
+// readEnvFile reads KEY=VALUE lines (a missing file is empty).
+func readEnvFile(path string) (map[string]string, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // an owner-given path
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	kv := map[string]string{}
+	for _, line := range strings.Split(string(b), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && !strings.HasPrefix(k, "#") {
+			kv[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
+		}
+	}
+	return kv, nil
+}

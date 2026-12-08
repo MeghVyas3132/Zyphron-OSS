@@ -5,7 +5,8 @@
 #   sh install.sh --dry-run            # print every step, change nothing
 #   sh install.sh --version v0.1.0     # a specific release
 #   sh install.sh --profile lite       # deploys images only: no BuildKit, no registry (default: full)
-#   ZYPHRON_DOWNLOAD_BASE=<url>        # a mirror holding the release files
+#   sh install.sh --require-signature  # refuse unsigned releases now and on every agent upgrade (needs cosign)
+#   sh install.sh --release-url <url>  # a mirror: releases at <url>/<version>/<file>, also used by upgrades
 #
 # Linux (amd64/arm64): installs the binary, the agent's systemd unit and
 # /etc/zyphron. macOS and other systems: installs the CLI only.
@@ -18,6 +19,8 @@ VERSION=""
 DRY_RUN=0
 PREFIX="/usr/local/bin"
 PROFILE="full"
+REQUIRE_SIG=0
+RELEASE_URL="${ZYPHRON_RELEASE_URL:-https://github.com/$REPO/releases/download}"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -35,6 +38,8 @@ while [ $# -gt 0 ]; do
     --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION=$2; shift ;;
     --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX=$2; shift ;;
     --profile) [ $# -ge 2 ] || die "--profile needs a value"; PROFILE=$2; shift ;;
+    --require-signature) REQUIRE_SIG=1 ;;
+    --release-url) [ $# -ge 2 ] || die "--release-url needs a value"; RELEASE_URL=${2%/}; shift ;;
     -h | --help) sed -n '2,15p' "$0"; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -89,7 +94,14 @@ else
 fi
 num=${VERSION#v}
 archive="zyphron_${num}_${os}_${arch}.tar.gz"
-base=${ZYPHRON_DOWNLOAD_BASE:-"https://github.com/$REPO/releases/download/$VERSION"}
+case "$RELEASE_URL" in
+  https://*) ;;
+  *) die "--release-url must be https://, not $RELEASE_URL" ;;
+esac
+base="$RELEASE_URL/$VERSION"
+if [ "$REQUIRE_SIG" -eq 1 ] && ! command -v cosign >/dev/null 2>&1; then
+  die "--require-signature needs cosign on the PATH: https://docs.sigstore.dev/cosign/system_config/installation/"
+fi
 
 # 3. Download and verify.
 tmp=$(mktemp -d)
@@ -111,7 +123,7 @@ if [ "$DRY_RUN" -eq 0 ]; then
   if command -v cosign >/dev/null 2>&1; then
     fetch "$base/checksums.txt.sigstore.json" "$tmp/checksums.txt.sigstore.json"
     cosign verify-blob --bundle "$tmp/checksums.txt.sigstore.json" \
-      --certificate-identity-regexp "^https://github.com/$REPO/" \
+      --certificate-identity-regexp "^https://github\\.com/$REPO/\\.github/workflows/release\\.yml@refs/tags/v" \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
       "$tmp/checksums.txt" >/dev/null 2>&1 || die "signature check failed for checksums.txt"
     say "   signature verified with cosign"
@@ -155,11 +167,21 @@ elif [ ! -f /etc/zyphron/secrets/postgres-password ]; then
   (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' |
     $sudo tee /etc/zyphron/secrets/postgres-password >/dev/null)
 fi
-# The profile goes in the settings file both units read (an existing one keeps its other lines).
+# The profile and where upgrades come from go in the settings file both units
+# (and `zyphron agent upgrade`) read; an existing one keeps its other lines.
+# A signature requirement, once set, is never dropped by a later run.
 if [ "$DRY_RUN" -eq 1 ]; then
-  say "  would run: set ZYPHRON_PROFILE=$PROFILE in /etc/zyphron/zyphron.env"
+  say "  would run: set ZYPHRON_PROFILE=$PROFILE ZYPHRON_RELEASE_URL=$RELEASE_URL in /etc/zyphron/zyphron.env"
+  [ "$REQUIRE_SIG" -eq 0 ] || say "  would run: set ZYPHRON_REQUIRE_SIGNATURE=1 in /etc/zyphron/zyphron.env"
 else
-  { $sudo grep -v '^ZYPHRON_PROFILE=' /etc/zyphron/zyphron.env 2>/dev/null || true; echo "ZYPHRON_PROFILE=$PROFILE"; } >"$tmp/zyphron.env"
+  {
+    $sudo grep -v -e '^ZYPHRON_PROFILE=' -e '^ZYPHRON_RELEASE_URL=' /etc/zyphron/zyphron.env 2>/dev/null || true
+    echo "ZYPHRON_PROFILE=$PROFILE"
+    echo "ZYPHRON_RELEASE_URL=$RELEASE_URL"
+    if [ "$REQUIRE_SIG" -eq 1 ] && ! $sudo grep -q '^ZYPHRON_REQUIRE_SIGNATURE=1$' /etc/zyphron/zyphron.env 2>/dev/null; then
+      echo "ZYPHRON_REQUIRE_SIGNATURE=1"
+    fi
+  } >"$tmp/zyphron.env"
   $sudo install -m 0600 "$tmp/zyphron.env" /etc/zyphron/zyphron.env
 fi
 run $sudo install -m 0644 "$tmp/deploy/tmpfiles.d/zyphron.conf" /etc/tmpfiles.d/zyphron.conf

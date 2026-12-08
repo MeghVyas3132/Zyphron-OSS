@@ -185,3 +185,32 @@ func TestRestartFailureKeepsNewBinaryAndSaysHowToRollBack(t *testing.T) {
 		t.Fatal("new binary not kept")
 	}
 }
+
+// An older release (a rollback to a version with a known hole) is refused
+// unless asked for by name; the binary is untouched.
+func TestDowngradeRefused(t *testing.T) {
+	r := newRig(t)
+	r.u.Current = "v0.3.1"
+	err := r.u.Run(context.Background(), "v0.2.0")
+	if err == nil || !strings.Contains(err.Error(), "older") {
+		t.Fatalf("downgrade: %v", err)
+	}
+	r.untouched(t)
+	r.u.AllowDowngrade = true
+	if err := r.u.Run(context.Background(), "v0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewerThanDevAndSameAllowed(t *testing.T) {
+	for _, cur := range []string{"", "dev", "v0.1.9", "v0.2.0-rc.1", "v0.2.0"} {
+		if older("0.2.0", cur) {
+			t.Errorf("0.2.0 counted older than %q", cur)
+		}
+	}
+	for _, cur := range []string{"v0.2.1", "0.10.0", "v1.0.0"} {
+		if !older("0.2.0", cur) {
+			t.Errorf("0.2.0 not older than %q", cur)
+		}
+	}
+}

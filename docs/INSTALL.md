@@ -237,13 +237,15 @@ sudo zyphron agent upgrade                    # to the version the server runs
 sudo zyphron agent upgrade --version v0.2.0
 ```
 
-It downloads the release from GitHub (`ZYPHRON_RELEASE_URL` to use a mirror),
+It downloads the release from where the install did (GitHub, or the mirror
+given to `install.sh --release-url`, kept in `/etc/zyphron/zyphron.env`),
 checks the archive against `checksums.txt` and, when `cosign` is installed,
-that file's signature; nothing on disk changes unless every check passes. The
-running binary is kept as `/usr/local/bin/zyphron.prev`, then the agent
-restarts; containers and Caddy keep running. With
-`ZYPHRON_REQUIRE_SIGNATURE=1` (or `--require-signature`) an unsigned or
-unverifiable release is refused.
+that file's signature, made by the release workflow for a `v*` tag; nothing on
+disk changes unless every check passes. The running binary is kept as
+`/usr/local/bin/zyphron.prev`, then the agent restarts; containers and Caddy
+keep running. An install made with `install.sh --require-signature` refuses an
+unsigned or unverifiable release on every upgrade, and no flag waives it. An
+older release is refused unless you pass `--allow-downgrade`.
 
 ## Zyphron deploying itself
 

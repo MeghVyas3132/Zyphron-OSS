@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,6 +40,10 @@ type Upgrader struct {
 	Verify           func(ctx context.Context, checksums, bundle []byte) error
 	RequireSignature bool
 	Restart          func(ctx context.Context) error
+	// Current is the running version ("" or "dev": unknown). An older release
+	// is refused unless AllowDowngrade: going back can reopen a fixed hole.
+	Current        string
+	AllowDowngrade bool
 }
 
 // Run installs version (with or without its leading v).
@@ -46,6 +51,9 @@ func (u *Upgrader) Run(ctx context.Context, version string) error {
 	v := strings.TrimPrefix(version, "v")
 	if v == "" || strings.ContainsAny(v, "/ ") {
 		return fmt.Errorf("version %q", version)
+	}
+	if !u.AllowDowngrade && older(v, u.Current) {
+		return fmt.Errorf("v%s is older than the running %s: refusing to downgrade (--allow-downgrade to go back on purpose)", v, u.Current)
 	}
 	goos, arch := u.OS, u.Arch
 	if goos == "" {
@@ -188,4 +196,40 @@ func (u *Upgrader) swap(bin []byte) error {
 		return err
 	}
 	return nil
+}
+
+// older reports whether release v is older than current. An unknown current
+// version ("", "dev", unparsable) is never newer.
+func older(v, current string) bool {
+	a, aPre, ok1 := semver(v)
+	b, bPre, ok2 := semver(current)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return aPre && !bPre // v0.2.0-rc.1 is older than v0.2.0
+}
+
+func semver(s string) (n [3]int, pre, ok bool) {
+	s = strings.TrimPrefix(s, "v")
+	if i := strings.IndexAny(s, "-+"); i >= 0 {
+		pre = s[i] == '-'
+		s = s[:i]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return n, false, false
+	}
+	for i, p := range parts {
+		x, err := strconv.Atoi(p)
+		if err != nil || x < 0 {
+			return n, false, false
+		}
+		n[i] = x
+	}
+	return n, pre, true
 }
