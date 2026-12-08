@@ -300,7 +300,6 @@ Full list with costs in the Phase 1b ledger and commits.
   - email: one stuck message delays the others (up to ~36 min of retries)
   - `events --follow` can skip an event written by a concurrent transaction
   - a failed plan publish after agent events is only logged
-- The Caddy client opens a new connection pool per call.
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the
   restore-test Postgres has no memory limit; backup images are always pulled.
 - GitHub Actions in the workflows are pinned by tag, not SHA.

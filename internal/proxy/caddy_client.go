@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
@@ -22,17 +23,26 @@ type Client struct {
 	HTTP  *http.Client // optional; defaults to a client with a 10 s timeout
 }
 
+// clients holds one HTTP client per admin endpoint: Client is a value made
+// per call, and a transport per call would open (and leave idle) a new
+// connection each time.
+var clients sync.Map // admin endpoint -> *http.Client
+
 func (c Client) http() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
+	}
+	if hc, ok := clients.Load(c.Admin); ok {
+		return hc.(*http.Client)
 	}
 	hc := &http.Client{Timeout: 10 * time.Second}
 	if sock, ok := strings.CutPrefix(c.Admin, "unix://"); ok {
 		hc.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-		}}
+		}, IdleConnTimeout: time.Minute}
 	}
-	return hc
+	hc2, _ := clients.LoadOrStore(c.Admin, hc)
+	return hc2.(*http.Client)
 }
 
 // base is the URL prefix for admin requests.

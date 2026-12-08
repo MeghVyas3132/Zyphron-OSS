@@ -131,10 +131,15 @@ func TestClientOverUnixSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got string
+	var conns atomic.Int64
 	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		got = r.Method + " " + r.URL.Path + " " + string(b)
-	})}
+	}), ConnState: func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}}
 	go func() { _ = srv.Serve(l) }()
 	defer func() { _ = srv.Close() }()
 	if err := (Client{Admin: "unix://" + sock}).Load(context.Background(), []byte(`{"x":1}`)); err != nil {
@@ -142,6 +147,16 @@ func TestClientOverUnixSocket(t *testing.T) {
 	}
 	if got != `POST /load {"x":1}` {
 		t.Fatalf("request was %q", got)
+	}
+	// Calls share one connection pool: no new connection (and no idle one
+	// left behind) per call.
+	for range 5 {
+		if err := (Client{Admin: "unix://" + sock}).Load(context.Background(), []byte(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := conns.Load(); n != 1 {
+		t.Fatalf("%d connections for 6 calls", n)
 	}
 }
 
