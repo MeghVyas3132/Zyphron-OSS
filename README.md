@@ -1,5 +1,12 @@
 # Zyphron
 
+> [!WARNING]
+> **Deprecated: this is the older TypeScript version of Zyphron.** It is kept on this
+> `legacy-typescript` branch for reference only and is no longer developed, fixed
+> or supported. Zyphron has been rewritten in Go; the current version is on
+> [`main`](https://github.com/MeghVyas3132/Zyphron-OSS/tree/main).
+
+
 Single platform to deploy apps from Git repositories with real-time logs, environment management, multi-service Compose support, and built-in observability.
 
 ## Source of Truth
