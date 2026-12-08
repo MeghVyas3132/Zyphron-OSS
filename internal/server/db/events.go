@@ -44,7 +44,18 @@ func (d *DB) RecordEvents(ctx context.Context, evs []release.Event) ([]release.E
 	return fresh, err
 }
 
+// eventsLock serialises event writers until they commit, so seqs become
+// visible in order: a follower paging by seq never passes a seq that a slower
+// transaction fills in later.
+const eventsLock = 0x7a79_6576 // "zyev"
+
 func insertEvents(ctx context.Context, tx pgx.Tx, evs []release.Event) ([]release.Event, error) {
+	if len(evs) == 0 {
+		return nil, nil
+	}
+	if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock($1)`, eventsLock); err != nil {
+		return nil, err
+	}
 	var fresh []release.Event
 	for _, e := range evs {
 		var nums []byte

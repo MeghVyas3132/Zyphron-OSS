@@ -301,7 +301,6 @@ Full list with costs in the Phase 1b ledger and commits.
     step without a "low traffic" event; a blue-green watch with no requests promotes silently
   - after an agent restart the metrics window starts empty while step timers continue
   - email: one stuck message delays the others (up to ~36 min of retries)
-  - `events --follow` can skip an event written by a concurrent transaction
   - a failed plan publish after agent events is only logged
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the
   restore-test Postgres has no memory limit; backup images are always pulled.
