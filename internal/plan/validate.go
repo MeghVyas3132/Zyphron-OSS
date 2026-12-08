@@ -3,12 +3,16 @@ package plan
 import (
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
+	"strings"
 )
 
 var (
 	hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	restarts  = map[string]bool{"": true, "no": true, "unless-stopped": true, "always": true, "on-failure": true}
+	// dockerName is what Docker accepts as a container or volume name.
+	dockerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	restarts   = map[string]bool{"": true, "no": true, "unless-stopped": true, "always": true, "on-failure": true}
 )
 
 // Validate reports the first problem that would make the plan unsafe to apply.
@@ -21,6 +25,10 @@ func (p Plan) Validate() error {
 		switch {
 		case c.Service == "":
 			return fmt.Errorf("container %d: service is required", i)
+		case !dockerName.MatchString(c.Service):
+			return fmt.Errorf("container %d: service %q has characters Docker does not allow", i, c.Service)
+		case c.Name != "" && !dockerName.MatchString(c.Name):
+			return fmt.Errorf("service %q: container name %q has characters Docker does not allow", c.Service, c.Name)
 		case services[c.Service]:
 			return fmt.Errorf("duplicate service %q", c.Service)
 		case c.Image == "":
@@ -35,6 +43,11 @@ func (p Plan) Validate() error {
 			return fmt.Errorf("service %q: security_opt is allowed only in system.yaml", c.Service)
 		case c.EnvFile != "" && !c.System:
 			return fmt.Errorf("service %q: env_file is allowed only for system components", c.Service)
+		}
+		for _, m := range c.Volumes {
+			if err := validMount(m); err != nil {
+				return fmt.Errorf("service %q: %w", c.Service, err)
+			}
 		}
 		services[c.Service] = true
 	}
@@ -82,6 +95,23 @@ func (p Plan) Validate() error {
 		if total == 0 {
 			return fmt.Errorf("route %d: at least one upstream weight must be above zero", i)
 		}
+	}
+	return nil
+}
+
+// validMount accepts a named volume or a clean absolute host path, mounted at
+// a clean absolute path other than "/". Docker reads them as "source:target",
+// so neither may hold a colon.
+func validMount(m Mount) error {
+	switch {
+	case m.Target == "/" || !path.IsAbs(m.Target) || path.Clean(m.Target) != m.Target || strings.Contains(m.Target, ":"):
+		return fmt.Errorf("volume target %q must be a clean absolute path other than /", m.Target)
+	case strings.HasPrefix(m.Source, "/"):
+		if path.Clean(m.Source) != m.Source || strings.Contains(m.Source, ":") {
+			return fmt.Errorf("volume source %q must be a clean absolute path", m.Source)
+		}
+	case len(m.Source) < 2 || !dockerName.MatchString(m.Source):
+		return fmt.Errorf("volume source %q must be a volume name or an absolute path", m.Source)
 	}
 	return nil
 }

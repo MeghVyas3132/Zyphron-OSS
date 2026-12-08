@@ -25,6 +25,15 @@ func TestValidateAcceptsMinimal(t *testing.T) {
 	}
 }
 
+func TestValidateAcceptsVolumes(t *testing.T) {
+	p := minimal()
+	p.Containers[0].Volumes = []Mount{{Source: "zyphron-pg_data.1", Target: "/var/lib/postgresql/data"},
+		{Source: "/etc/zyphron", Target: "/etc/zyphron", ReadOnly: true}}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidateRejects(t *testing.T) {
 	cases := map[string]struct {
 		mutate  func(*Plan)
@@ -33,19 +42,29 @@ func TestValidateRejects(t *testing.T) {
 		"duplicate service": {func(p *Plan) {
 			p.Containers = append(p.Containers, Container{Service: "web", Name: "web2", Image: "x"})
 		}, "duplicate service"},
-		"empty image":       {func(p *Plan) { p.Containers[0].Image = "" }, "image"},
-		"unknown upstream":  {func(p *Plan) { p.Routes[0].Upstreams[0].Service = "nope" }, "unknown service"},
-		"all weights zero":  {func(p *Plan) { p.Routes[0].Upstreams[0].Weight = 0 }, "weight"},
-		"negative weight":   {func(p *Plan) { p.Routes[0].Upstreams[0].Weight = -1 }, "weight"},
-		"uppercase host":    {func(p *Plan) { p.Routes[0].Hosts = []string{"App.example.com"} }, "host"},
-		"deep wildcard":     {func(p *Plan) { p.Routes[0].Hosts = []string{"a.*.example.com"} }, "host"},
-		"bad restart":       {func(p *Plan) { p.Containers[0].Restart = "sometimes" }, "restart"},
-		"empty service":     {func(p *Plan) { p.Containers[0].Service = "" }, "service"},
-		"no upstreams":      {func(p *Plan) { p.Routes[0].Upstreams = nil }, "upstream"},
-		"no hosts":          {func(p *Plan) { p.Routes[0].Hosts = nil }, "host"},
-		"negative revision": {func(p *Plan) { p.Revision = -1 }, "revision"},
-		"port out of range": {func(p *Plan) { p.Routes[0].Upstreams[0].Port = 70000 }, "port"},
-		"negative memory":   {func(p *Plan) { p.Containers[0].MemoryMB = -1 }, "limits"},
+		"empty image":         {func(p *Plan) { p.Containers[0].Image = "" }, "image"},
+		"unknown upstream":    {func(p *Plan) { p.Routes[0].Upstreams[0].Service = "nope" }, "unknown service"},
+		"all weights zero":    {func(p *Plan) { p.Routes[0].Upstreams[0].Weight = 0 }, "weight"},
+		"negative weight":     {func(p *Plan) { p.Routes[0].Upstreams[0].Weight = -1 }, "weight"},
+		"uppercase host":      {func(p *Plan) { p.Routes[0].Hosts = []string{"App.example.com"} }, "host"},
+		"deep wildcard":       {func(p *Plan) { p.Routes[0].Hosts = []string{"a.*.example.com"} }, "host"},
+		"bad restart":         {func(p *Plan) { p.Containers[0].Restart = "sometimes" }, "restart"},
+		"empty service":       {func(p *Plan) { p.Containers[0].Service = "" }, "service"},
+		"no upstreams":        {func(p *Plan) { p.Routes[0].Upstreams = nil }, "upstream"},
+		"no hosts":            {func(p *Plan) { p.Routes[0].Hosts = nil }, "host"},
+		"negative revision":   {func(p *Plan) { p.Revision = -1 }, "revision"},
+		"port out of range":   {func(p *Plan) { p.Routes[0].Upstreams[0].Port = 70000 }, "port"},
+		"negative memory":     {func(p *Plan) { p.Containers[0].MemoryMB = -1 }, "limits"},
+		"service with slash":  {func(p *Plan) { p.Containers[0].Service = "a/b" }, "service"},
+		"name with space":     {func(p *Plan) { p.Containers[0].Name = "a b" }, "name"},
+		"relative target":     {func(p *Plan) { p.Containers[0].Volumes = []Mount{{Source: "data", Target: "var/lib"}} }, "volume"},
+		"root target":         {func(p *Plan) { p.Containers[0].Volumes = []Mount{{Source: "data", Target: "/"}} }, "volume"},
+		"target with colon":   {func(p *Plan) { p.Containers[0].Volumes = []Mount{{Source: "data", Target: "/x:rw"}} }, "volume"},
+		"unclean target":      {func(p *Plan) { p.Containers[0].Volumes = []Mount{{Source: "data", Target: "/a/../etc"}} }, "volume"},
+		"empty source":        {func(p *Plan) { p.Containers[0].Volumes = []Mount{{Target: "/data"}} }, "volume"},
+		"source with colon":   {func(p *Plan) { p.Containers[0].Volumes = []Mount{{Source: "/etc:/x", Target: "/data"}} }, "volume"},
+		"unclean source path": {func(p *Plan) { p.Containers[0].Volumes = []Mount{{Source: "/srv/../etc", Target: "/data"}} }, "volume"},
+		"bad volume name":     {func(p *Plan) { p.Containers[0].Volumes = []Mount{{Source: "../etc", Target: "/data"}} }, "volume"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

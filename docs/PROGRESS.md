@@ -305,7 +305,6 @@ Full list with costs in the Phase 1b ledger and commits.
 - The Caddy client opens a new connection pool per call.
 - Backups: a partial snapshot's cleanup can be skipped on cancellation; the
   restore-test Postgres has no memory limit; backup images are always pulled.
-- Plan validation does not check empty names, service name characters or mount targets.
 - GitHub Actions in the workflows are pinned by tag, not SHA.
 - A stale Caddy admin socket after an unclean exit is not cleaned up.
 - `Route.TLS` is unused.
