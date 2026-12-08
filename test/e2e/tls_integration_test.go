@@ -123,7 +123,7 @@ func TestE2EHTTPSCustomDomain(t *testing.T) {
 	if err := rt.EnsureNetwork(ctx, netName); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
+	dropNetwork(t, rt, netName)
 	directory, certs := testutil.StartPebble(t, ctx, rt, netName, "zy-e2e-pebble-"+suffix)
 	logDir := t.TempDir()
 	adminPort, httpPort, httpsPort, probePort := testutil.FreePort(t), testutil.FreePort(t), testutil.FreePort(t), testutil.FreePort(t)

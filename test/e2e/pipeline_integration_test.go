@@ -220,7 +220,7 @@ func TestE2EPipelines(t *testing.T) {
 	if err := rt.EnsureNetwork(ctx, netName); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
+	dropNetwork(t, rt, netName)
 
 	// Registry and builder.
 	zotURL, zotName := testutil.StartZot(t, registry.ZotImage, netName)

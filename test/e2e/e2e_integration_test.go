@@ -78,7 +78,7 @@ func TestE2EPlanToContainers(t *testing.T) {
 	if err := rt.EnsureNetwork(ctx, netName); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
+	dropNetwork(t, rt, netName)
 	adminPort, httpPort := testutil.FreePort(t), testutil.FreePort(t)
 	origin := fmt.Sprintf("127.0.0.1:%d", adminPort)
 	boot := `{"admin":{"listen":"0.0.0.0:2019","origins":["` + origin + `"]}}`
@@ -165,6 +165,24 @@ func TestE2EPlanToContainers(t *testing.T) {
 
 // scope names a test's containers apart from every other test's on the shared
 // Docker (runtime.LabelScope), so its agent does not remove theirs.
+// dropNetwork removes network at the end of the test, after every container
+// of the test's scope: a network with containers attached cannot be removed,
+// and the containers' own cleanups, registered earlier, run later (LIFO).
+func dropNetwork(t *testing.T, rt *runtime.Docker, network string) {
+	t.Cleanup(func() {
+		ctx := context.Background()
+		if rt.Scope != "" {
+			obs, _ := rt.List(ctx)
+			for _, o := range obs {
+				_ = rt.Remove(ctx, o.ID)
+			}
+		}
+		if err := rt.RemoveNetwork(ctx, network); err != nil {
+			t.Logf("leaving network %s: %v", network, err)
+		}
+	})
+}
+
 func scope(t *testing.T) string {
 	return fmt.Sprintf("e2e-%s-%d", t.Name(), time.Now().UnixNano())
 }

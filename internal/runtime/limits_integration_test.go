@@ -58,7 +58,10 @@ func TestOOMKillSeen(t *testing.T) {
 	time.Sleep(time.Second) // let the event stream connect
 	svc := "oom-it-" + time.Now().Format("150405")
 	id, err := rt.Create(ctx, plan.Container{Service: svc, Name: "zyphron-" + svc, Image: image,
-		Command: []string{"sh", "-c", "tail /dev/zero"}, MemoryMB: 16}, // grows until the kernel kills it
+		// Grows until the kernel kills it, after a pause: on cgroup v2 containerd
+		// watches memory.events only once the task runs, and a kill in the first
+		// ~100 ms is reported as a plain exit 137 with no oom event.
+		Command: []string{"sh", "-c", "sleep 2; tail /dev/zero"}, MemoryMB: 16},
 		map[string]string{LabelManaged: "true", LabelService: svc})
 	if err != nil {
 		t.Fatal(err)

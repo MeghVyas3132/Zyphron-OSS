@@ -166,7 +166,7 @@ func TestE2ESelfDeploy(t *testing.T) {
 		if err := rt.EnsureNetwork(ctx, n); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), n) })
+		dropNetwork(t, rt, n)
 	}
 	start := func(c plan.Container) {
 		t.Helper()

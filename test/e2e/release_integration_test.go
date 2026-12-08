@@ -169,7 +169,7 @@ func TestE2EReleases(t *testing.T) {
 	if err := rt.EnsureNetwork(ctx, netName); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
+	dropNetwork(t, rt, netName)
 	logDir := t.TempDir()
 	adminPort, httpPort, probePort := testutil.FreePort(t), testutil.FreePort(t), testutil.FreePort(t)
 	origin := fmt.Sprintf("127.0.0.1:%d", adminPort)
