@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -80,8 +82,69 @@ stopping the old containers, is the next step (docs/MIGRATION.md).`,
 		}
 		return applyProposal(cmd.Context(), cmd.OutOrStdout(), api, p)
 	}
-	cmd.AddCommand(c)
+	cmd.AddCommand(c, newArchiveCmd())
 	return cmd
+}
+
+func newArchiveCmd() *cobra.Command {
+	c := &cobra.Command{
+		Use:   "archive <compose-project>",
+		Short: "Move a migrated Compose project's directory aside, so docker compose cannot recreate it",
+		Long: `Once every hostname of a Compose project is served by Zyphron and its old
+stateless containers are stopped, move its directory aside: it becomes
+<dir>.migrated-<date> with the compose files renamed *.migrated, and a README
+takes its place. Refused while a container of the project that is not
+adopted still runs.`,
+		Args: cobra.ExactArgs(1),
+	}
+	api := ownerFlags(c)
+	var into, dir string
+	c.Flags().StringVar(&into, "into", "", "the Zyphron project it moved into (its adopted containers may keep running)")
+	c.Flags().StringVar(&dir, "dir", "", "the Compose directory (default: from the containers' labels)")
+	_ = c.MarkFlagRequired("into")
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		src, done, err := composeDocker()
+		if err != nil {
+			return err
+		}
+		defer done()
+		var adopted struct {
+			Adopted []plan.Adopted `json:"adopted"`
+		}
+		if err := api.call(cmd.Context(), "GET", "/v1/projects/"+url.PathEscape(into)+"/adopted", nil, &adopted); err != nil {
+			return err
+		}
+		obs, err := src.List(cmd.Context())
+		if err != nil {
+			return err
+		}
+		var running []string
+		for _, o := range obs {
+			if o.Labels[compose.LabelProject] != args[0] {
+				continue
+			}
+			if dir == "" {
+				dir = o.Labels[compose.LabelWorkingDir]
+			}
+			if o.Running && !slices.ContainsFunc(adopted.Adopted, func(a plan.Adopted) bool { return a.Name == o.Name }) {
+				running = append(running, o.Name)
+			}
+		}
+		if len(running) > 0 {
+			slices.Sort(running)
+			return fmt.Errorf("still running and not adopted: %s; stop them once their hostnames are served by Zyphron", strings.Join(running, ", "))
+		}
+		if dir == "" {
+			return fmt.Errorf("no container of %s names its directory: give --dir", args[0])
+		}
+		moved, err := compose.Archive(dir, args[0], time.Now())
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "moved %s to %s; a README is in its place\n", dir, moved)
+		return nil
+	}
+	return c
 }
 
 func readCompose(ctx context.Context, src composeSource, project string) ([]compose.Found, error) {

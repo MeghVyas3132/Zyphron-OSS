@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -79,5 +80,45 @@ func TestImportComposeDryRunAndApply(t *testing.T) {
 	// Adopted before the services are created: they may need it on the network.
 	if strings.Index(got, "/adopted") > strings.Index(got, "/services/web ") {
 		t.Fatalf("order:\n%s", got)
+	}
+}
+
+func TestImportArchive(t *testing.T) {
+	dir := t.TempDir() + "/legacy"
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/docker-compose.yml", []byte("services: {}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := runtime.NewFake()
+	labels := func(svc string) map[string]string {
+		return map[string]string{"com.docker.compose.project": "legacy", "com.docker.compose.service": svc,
+			"com.docker.compose.project.working_dir": dir}
+	}
+	webID := rt.AddInspected(runtime.Inspected{Name: "legacy-web-1", Running: true, Labels: labels("web")})
+	rt.AddInspected(runtime.Inspected{Name: "legacy-db-1", Running: true, Labels: labels("db")})
+	restore := SetComposeSource(rt)
+	t.Cleanup(restore)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"adopted":[{"name":"legacy-db-1","project":"shop"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	args := []string{"import", "archive", "legacy", "--into", "shop", "--server", srv.URL, "--token", "t"}
+
+	// The web container still runs: its cutover is not done.
+	if _, err := run(t, args...); err == nil || !strings.Contains(err.Error(), "legacy-web-1") {
+		t.Fatalf("archived with the old web container running: %v", err)
+	}
+	rt.SetDetail(webID, func(in *runtime.Inspected) { in.Running = false })
+	out, err := run(t, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, dir+".migrated-") {
+		t.Fatalf("output %q", out)
+	}
+	if _, err := os.Stat(dir + "/README"); err != nil {
+		t.Fatal(err)
 	}
 }

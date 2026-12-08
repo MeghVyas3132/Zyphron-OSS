@@ -18,8 +18,9 @@ import (
 
 // Labels Compose puts on its containers.
 const (
-	LabelProject = "com.docker.compose.project"
-	LabelService = "com.docker.compose.service"
+	LabelProject    = "com.docker.compose.project"
+	LabelService    = "com.docker.compose.service"
+	LabelWorkingDir = "com.docker.compose.project.working_dir"
 )
 
 // Found is a container of the Compose project and its image's own defaults.
