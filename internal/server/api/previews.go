@@ -61,7 +61,7 @@ func (r Releaser) Preview(ctx context.Context, req pipeline.Request, image strin
 	name := compile.PreviewName(parent.Name, req.PR)
 	pv := compile.Service{Name: name, PreviewPR: req.PR, PreviewOf: parent.Name, Port: parent.Port, Replicas: 1,
 		Strategy: plan.StrategyBlueGreen, Env: merged, MemoryMB: previewMemoryMB, CPUs: parent.CPUs, HealthPath: parent.HealthPath,
-		Command: parent.Command} // never its volumes: a preview must not touch production data
+		Command: parent.Command} // never its volumes or networks: a preview must not reach production data
 	if err := s.model.PutService(ctx, req.Project, pv); err != nil {
 		return "", "", err
 	}

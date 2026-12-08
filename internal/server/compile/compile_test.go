@@ -484,10 +484,12 @@ func TestCompileAdopted(t *testing.T) {
 func TestCompileVolumesAndCommand(t *testing.T) {
 	vols := []plan.Mount{{Source: "monitoring_grafana-data", Target: "/var/lib/grafana"}}
 	snap := Snapshot{Projects: []Project{{Name: "mon", Services: []Service{{Name: "grafana", Port: 3000, Replicas: 1,
-		Volumes: vols, Command: []string{"grafana", "server"}, Stable: &Release{ID: "r1", Image: "grafana/grafana:11"}}}}}}
+		Volumes: vols, Command: []string{"grafana", "server"}, Networks: []string{"monitoring_default"},
+		Stable: &Release{ID: "r1", Image: "grafana/grafana:11"}}}}}}
 	p := Compile(snap, base)
 	c := p.Services[0].Stable.Container
-	if !reflect.DeepEqual(c.Volumes, vols) || !reflect.DeepEqual(c.Command, []string{"grafana", "server"}) {
+	if !reflect.DeepEqual(c.Volumes, vols) || !reflect.DeepEqual(c.Command, []string{"grafana", "server"}) ||
+		!reflect.DeepEqual(c.Networks, []string{"zyphron", "monitoring_default"}) {
 		t.Fatalf("container %+v", c)
 	}
 	if err := p.Validate(); err != nil {

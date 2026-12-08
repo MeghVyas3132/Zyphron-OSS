@@ -81,6 +81,9 @@ func TestValidateServices(t *testing.T) {
 		"version mount at /": func(p *Plan) {
 			p.Services[0].Candidate.Container.Volumes = []Mount{{Source: "data", Target: "/"}}
 		},
+		"version bad network": func(p *Plan) {
+			p.Services[0].Candidate.Container.Networks = []string{"bad net"}
+		},
 		"version mount relative source": func(p *Plan) {
 			p.Services[0].Stable.Container.Volumes = []Mount{{Source: "../etc", Target: "/data"}}
 		},

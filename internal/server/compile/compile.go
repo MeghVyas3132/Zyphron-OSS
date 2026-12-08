@@ -112,6 +112,7 @@ type Service struct {
 	ReleaseCommand []string     // runs before the candidate takes traffic
 	Volumes        []plan.Mount // mounted into every version (never into previews)
 	Command        []string     // overrides the image's command; nil keeps it
+	Networks       []string     // joined besides the app network (never by previews)
 	RequireTests   bool         // pipelines deploy only with passing tests
 	PreviewPR      int          // a pull request's preview: its number (0: not a preview)
 	PreviewOf      string       // a preview's production service
@@ -243,7 +244,7 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 
 func version(s Service, r Release, base Base, cmd []string) *plan.Version {
 	return &plan.Version{ReleaseID: r.ID, ReleaseCommand: cmd, Container: plan.Container{
-		Image: r.Image, Env: maps.Clone(s.Env), Networks: []string{base.Network},
+		Image: r.Image, Env: maps.Clone(s.Env), Networks: append([]string{base.Network}, s.Networks...),
 		Volumes: slices.Clone(s.Volumes), Command: slices.Clone(s.Command),
 		MemoryMB: memory(s, base), CPUs: cpus(s), Restart: "unless-stopped",
 	}}
@@ -415,6 +416,11 @@ const (
 // back), and its migrations run at its own start, never as a release command.
 func CheckService(project string, s Service) error {
 	if project != SelfProject || s.Name != SelfService {
+		for _, n := range s.Networks {
+			if strings.HasPrefix(n, "zyphron") {
+				return fmt.Errorf("%w: network %s is Zyphron's own (its database, builds or the app network every service already joins)", ErrInvalid, n)
+			}
+		}
 		return nil
 	}
 	switch {

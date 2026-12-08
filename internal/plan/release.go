@@ -182,6 +182,11 @@ func validateService(s Service, routed bool) error {
 		if v.Container.Image == "" {
 			return fmt.Errorf("service %q: release %s: image is required", id, v.ReleaseID)
 		}
+		for _, n := range v.Container.Networks {
+			if !dockerName.MatchString(n) {
+				return fmt.Errorf("service %q: release %s: bad network %q", id, v.ReleaseID, n)
+			}
+		}
 		for _, m := range v.Container.Volumes {
 			if err := validMount(m); err != nil {
 				return fmt.Errorf("service %q: release %s: %w", id, v.ReleaseID, err)
