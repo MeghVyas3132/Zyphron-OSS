@@ -2,9 +2,12 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -82,9 +85,19 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 		scoped[LabelScope] = d.Scope
 		labels = scoped
 	}
+	env := c.Env
+	if c.EnvFile != "" {
+		extra, err := readEnvFile(c.EnvFile)
+		if err != nil {
+			return "", fmt.Errorf("%s: env file: %w", c.Service, err)
+		}
+		env = make(map[string]string, len(c.Env)+len(extra))
+		maps.Copy(env, c.Env)
+		maps.Copy(env, extra)
+	}
 	cfg := &container.Config{
 		Image:  c.Image,
-		Env:    envList(c.Env),
+		Env:    envList(env),
 		Cmd:    c.Command,
 		Labels: labels,
 	}
@@ -240,6 +253,27 @@ func (d *Docker) Healthy(ctx context.Context, id string) (bool, error) {
 		return !st.Restarting && res.Container.RestartCount == 0, nil
 	}
 	return st.Health.Status == container.Healthy, nil
+}
+
+// readEnvFile reads KEY=VALUE lines; blank lines and # comments are skipped.
+func readEnvFile(path string) (map[string]string, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // set only by system components (plan.Validate)
+	if err != nil {
+		return nil, err
+	}
+	env := map[string]string{}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || k == "" {
+			return nil, errors.New("want KEY=VALUE lines")
+		}
+		env[k] = v
+	}
+	return env, nil
 }
 
 func envList(env map[string]string) []string {

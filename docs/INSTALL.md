@@ -126,9 +126,12 @@ sudo zyphron dns set cloudflare --domain zyphron.example --token-file ./cf-token
 sudo systemctl restart zyphron-agent
 ```
 
-The agent then runs Zyphron's Caddy build (`ghcr.io/meghvyas3132/zyphron-caddy`,
-published with each release), with the token in its environment, never in its
-config. `sudo zyphron dns unset` goes back to one certificate per name.
+The token is sealed with the master key, like every stored credential (run
+`server init` first). The agent then runs Zyphron's Caddy build
+(`ghcr.io/meghvyas3132/zyphron-caddy`, published with each release), with the
+token in its environment through a file on tmpfs (`/run/zyphron`), never in
+Caddy's config or the plan. `sudo zyphron dns unset` goes back to one
+certificate per name.
 
 ### Behind Cloudflare's proxy
 

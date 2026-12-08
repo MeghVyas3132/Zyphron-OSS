@@ -154,7 +154,7 @@ func newServerCmd() *cobra.Command {
 				return err
 			}
 			base.Network, base.DefaultMemoryMB, base.Self = network, defaultMemMB, self
-			cf, err := cloudflareFrom(dnsSettingsPath, dnsSecretPath)
+			cf, err := cloudflareFrom(dnsPaths{settings: dnsSettingsPath, secret: dnsSecretPath, key: keyFile})
 			if err != nil {
 				return err
 			}

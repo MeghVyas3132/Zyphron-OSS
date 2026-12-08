@@ -25,11 +25,15 @@ type Container struct {
 	// before stopping the old one (refused for containers with host ports or named
 	// volumes, which cannot run twice); UpdateRecreate stops the old one first and
 	// is chosen explicitly by the owner.
-	Update   string            `json:"update,omitempty"`
-	Image    string            `json:"image"`
-	Env      map[string]string `json:"env,omitempty"`
-	Command  []string          `json:"command,omitempty"`
-	Networks []string          `json:"networks,omitempty"`
+	Update string            `json:"update,omitempty"`
+	Image  string            `json:"image"`
+	Env    map[string]string `json:"env,omitempty"`
+	// EnvFile is a host file of KEY=VALUE lines added to Env when the container
+	// is created, so a secret stays out of the plan; only system components
+	// (the agent's own overlay) may set it.
+	EnvFile  string   `json:"env_file,omitempty"`
+	Command  []string `json:"command,omitempty"`
+	Networks []string `json:"networks,omitempty"`
 	// Aliases are the container's DNS names on its networks; empty means the
 	// service name (plain containers). Version containers use their own name.
 	Aliases  []string     `json:"aliases,omitempty"`

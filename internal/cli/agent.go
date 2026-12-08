@@ -35,7 +35,7 @@ func newAgentCmd() *cobra.Command {
 	var autoHTTPS bool
 	var askListen string
 	var acme proxy.ACME
-	var dnsSettingsPath, dnsSecretPath string
+	var dnsSettingsPath, dnsSecretPath, masterKeyPath, runDir string
 	var ballastFloor int
 	var internalListen string
 	var diskPaths []string
@@ -52,12 +52,12 @@ func newAgentCmd() *cobra.Command {
 				return err
 			}
 			var wildcard *proxy.Wildcard
-			dns, dnsSecret, err := loadDNS(dnsSettingsPath, dnsSecretPath)
+			dns, dnsSecret, err := loadDNS(dnsPaths{settings: dnsSettingsPath, secret: dnsSecretPath, key: masterKeyPath})
 			if err != nil {
 				return err
 			}
 			if dns != nil {
-				if system, err = withDNS(system, dns, dnsSecret); err != nil {
+				if system, err = withDNS(system, dns, dnsSecret, runDir); err != nil {
 					return err
 				}
 				wildcard = &proxy.Wildcard{Domain: dns.Domain, DNS: dns.Provider}
@@ -118,7 +118,9 @@ func newAgentCmd() *cobra.Command {
 	f.BoolVar(&autoHTTPS, "caddy-https", true, "let Caddy obtain certificates and redirect HTTP to HTTPS")
 	f.StringVar(&askListen, "caddy-ask-listen", "", "where Caddy answers the on-demand certificate check (default 127.0.0.1:7801 with --caddy-https); with --caddy-https=false, for an edge in front that terminates TLS")
 	f.StringVar(&dnsSettingsPath, "dns-settings", defaultDNSSettings, "DNS-01 settings written by `zyphron dns set` (missing: one certificate per name)")
-	f.StringVar(&dnsSecretPath, "dns-secret", defaultDNSSecret, "the DNS provider's secret, written by `zyphron dns set`")
+	f.StringVar(&dnsSecretPath, "dns-secret", defaultDNSSecret, "the DNS provider's sealed secret, written by `zyphron dns set`")
+	f.StringVar(&masterKeyPath, "master-key-file", defaultMasterKey, "key that opens the DNS provider's secret")
+	f.StringVar(&runDir, "run-dir", "/run/zyphron", "tmpfs directory for files handed to containers (Caddy's DNS secret)")
 	defFloor, _ := strconv.Atoi(os.Getenv("ZYPHRON_BALLAST_FLOOR_PERCENT"))
 	f.IntVar(&ballastFloor, "ballast-floor-percent", defFloor, "keep host memory use at least this percent of total with a ballast that yields to real use (0: off); for hosts that reclaim idle machines (or ZYPHRON_BALLAST_FLOOR_PERCENT)")
 	f.StringSliceVar(&diskPaths, "watch-disk", []string{"/var/lib/docker", "/var/lib/zyphron"}, "filesystems to warn about when under 10 % free")

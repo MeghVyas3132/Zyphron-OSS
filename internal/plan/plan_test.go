@@ -110,3 +110,16 @@ func TestSecurityOptOnlyForSystemComponents(t *testing.T) {
 		t.Fatalf("system component refused: %v", err)
 	}
 }
+
+// A server plan naming a host file to read into a container's environment
+// could lift any root-readable file into a container: system components only.
+func TestEnvFileOnlyForSystemComponents(t *testing.T) {
+	c := Container{Service: "app", Name: "app", Image: "app:1", EnvFile: "/etc/shadow"}
+	if err := (Plan{Containers: []Container{c}}).Validate(); err == nil || !strings.Contains(err.Error(), "env_file") {
+		t.Fatalf("env_file on an app container: %v", err)
+	}
+	c.System = true
+	if err := (Plan{Containers: []Container{c}}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

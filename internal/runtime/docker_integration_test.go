@@ -4,6 +4,8 @@ package runtime
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -214,5 +216,37 @@ func TestScopeSeparatesContainers(t *testing.T) {
 	}
 	if labels[LabelScope] != "" {
 		t.Fatal("Create changed the caller's labels")
+	}
+}
+
+// A system component's env file reaches the container's environment.
+func TestDockerEnvFile(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rt, err := NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const image = "alpine:3.22"
+	if err := rt.Pull(ctx, image); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "x.env")
+	if err := os.WriteFile(f, []byte("TOKEN=s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := plan.Container{Service: "envfile", Name: "envfile-" + time.Now().Format("150405.000")[7:], Image: image, System: true,
+		Env: map[string]string{"A": "1"}, EnvFile: f}
+	id, err := rt.Create(ctx, c, map[string]string{"art.zyphron.managed": "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
+	res, err := rt.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env := res.Container.Config.Env; !slices.Contains(env, "TOKEN=s3cret") || !slices.Contains(env, "A=1") {
+		t.Fatalf("env %v", env)
 	}
 }
