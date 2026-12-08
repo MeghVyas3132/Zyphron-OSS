@@ -1,6 +1,7 @@
 package release
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,13 @@ func selfDeployed(t *testing.T, pr *fakeProber, pl *polls) (*harness, plan.Servi
 	t.Helper()
 	h := newHarness(t)
 	h.m.Probe = pr
-	h.m.Keeper = &Keeper{Timeout: time.Minute, PolledBy: pl.polledBy}
+	h.m.Keeper = &Keeper{Timeout: time.Minute, PolledBy: pl.polledBy,
+		Whoami: func(_ context.Context, upstream string) (int, error) {
+			if strings.Contains(upstream, "-r2-") && pr.whoami != 0 {
+				return pr.whoami, nil
+			}
+			return 200, nil
+		}}
 	s := plan.Service{Project: "zyphron", Name: "server", Port: 7800, HealthPath: "/healthz", SelfDeploy: true,
 		Strategy: plan.StrategyBlueGreen, Stable: ver("r1", "zyphron:1"), Release: policy()}
 	eq(t, h.step(s), map[string]int{"r1": 100})
@@ -125,4 +132,32 @@ func TestKeeperNeedsAProbe(t *testing.T) {
 	if e := h.event(KindFailed); !strings.Contains(e.Message, "probe") {
 		t.Fatalf("failure %q", e.Message)
 	}
+}
+
+// A new server on an empty or wrong database answers /healthz but refuses the
+// agent's token: no switch, and the failure says so.
+func TestKeeperNeedsWhoamiBeforeSwitch(t *testing.T) {
+	pr := &fakeProber{whoami: 401}
+	h, s := selfDeployed(t, pr, &polls{ok: true})
+	for i := 0; i < 5; i++ {
+		eq(t, h.step(s), map[string]int{"r1": 100})
+	}
+	h.clock.Advance(61 * time.Second)
+	eq(t, h.until(s, KindFailed), map[string]int{"r1": 100})
+	if e := h.event(KindFailed); !strings.Contains(e.Message, "/v1/whoami") || !strings.Contains(e.Message, "401") {
+		t.Fatalf("failure %q", e.Message)
+	}
+}
+
+// All three checks share one 60 s budget: a server slow to get healthy has
+// less time left for the long-poll.
+func TestKeeperBudgetCoversAllChecks(t *testing.T) {
+	pr := &fakeProber{status: map[string]int{"r2": 503}}
+	h, s := selfDeployed(t, pr, &polls{})
+	eq(t, h.step(s), map[string]int{"r1": 100})
+	h.clock.Advance(50 * time.Second)
+	pr.status["r2"] = 200
+	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
+	h.clock.Advance(15 * time.Second) // 65 s since the keeper started
+	eq(t, h.until(s, KindRolledBack), map[string]int{"r1": 100})
 }

@@ -136,6 +136,16 @@ func (p Prober) Probe(ctx context.Context, upstream, path string) (int, error) {
 
 // ProbeBody is Probe plus the first 4 KiB of the answer's body.
 func (p Prober) ProbeBody(ctx context.Context, upstream, path string) (int, string, error) {
+	return p.probe(ctx, upstream, path, "")
+}
+
+// ProbeAuth is Probe with a bearer token (the self-deploy keeper's /v1/whoami).
+func (p Prober) ProbeAuth(ctx context.Context, upstream, path, token string) (int, error) {
+	code, _, err := p.probe(ctx, upstream, path, token)
+	return code, err
+}
+
+func (p Prober) probe(ctx context.Context, upstream, path, token string) (int, string, error) {
 	c := Client{Admin: p.Addr}
 	base := c.base()
 	if base == "http://caddy-admin" {
@@ -146,6 +156,9 @@ func (p Prober) ProbeBody(ctx context.Context, upstream, path string) (int, stri
 		return 0, "", err
 	}
 	req.Header.Set(ProbeHeader, upstream)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := c.http().Do(req)
 	if err != nil {
 		return 0, "", fmt.Errorf("probe %s: %w", upstream, err)

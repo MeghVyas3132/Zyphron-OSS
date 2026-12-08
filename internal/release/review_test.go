@@ -43,6 +43,7 @@ type fakeProber struct {
 	status map[string]int
 	bodies map[string]string // by release: what ProbeBody answers
 	paths  []string
+	whoami int // what the new server's /v1/whoami answers (0: 200)
 }
 
 func (f *fakeProber) ProbeBody(ctx context.Context, upstream, path string) (int, string, error) {

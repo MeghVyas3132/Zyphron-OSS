@@ -145,7 +145,7 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Probe: cfg.Probe, Now: time.Now, StateDir: cfg.ReleaseDir,
-		Keeper: &release.Keeper{PolledBy: polled.by}}
+		Keeper: &release.Keeper{PolledBy: polled.by, Whoami: whoami(cfg.Probe, client)}}
 	queue := &EventQueue{Dir: cfg.EventsDir}
 	go deliverLoop(ctx, cfg, client, queue)
 	if cfg.Jobs != nil {
@@ -363,6 +363,26 @@ func hostHeadroomMB() int {
 	}
 	defer func() { _ = f.Close() }()
 	return headroomMB(f)
+}
+
+// authProber probes with the agent's token (proxy.Prober).
+type authProber interface {
+	ProbeAuth(ctx context.Context, upstream, path, token string) (int, error)
+}
+
+// whoami asks a new server of Zyphron's own whether it knows the agent's token.
+func whoami(p release.Prober, client func() (Client, bool)) func(context.Context, string) (int, error) {
+	ap, ok := p.(authProber)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context, upstream string) (int, error) {
+		c, ok := client()
+		if !ok {
+			return 0, errors.New("the agent has no token yet")
+		}
+		return ap.ProbeAuth(ctx, upstream, "/v1/whoami", c.Token)
+	}
 }
 
 // pollRecord is the last successful long-poll: when it began and which

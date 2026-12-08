@@ -107,6 +107,10 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 	mux.Handle("GET /v1/version", s.auth("agent", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"version": version.Version, "commit": version.Commit})
 	}))
+	// The self-deploy keeper's check that this server knows the agent's token.
+	mux.Handle("GET /v1/whoami", s.auth("agent", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"kind": "agent"})
+	}))
 	mux.Handle("GET /v1/agent/plan", s.auth("agent", s.getPlan))
 	mux.Handle("POST /v1/agent/status", s.auth("agent", s.postStatus))
 	mux.Handle("POST /v1/agent/events", s.auth("agent", s.postEvents))

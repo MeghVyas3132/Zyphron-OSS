@@ -323,3 +323,16 @@ func TestVersionForTheAgent(t *testing.T) {
 		t.Fatalf("no token: %d", rec.Code)
 	}
 }
+
+// The self-deploy keeper asks a new server whether it knows the agent's
+// token: a server on an empty or wrong database does not.
+func TestWhoamiForTheAgent(t *testing.T) {
+	f := newFake()
+	f.tokens["agent-tok"] = "agent"
+	if rec := do(t, New(f, nil), "GET", "/v1/whoami", "agent-tok", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"kind":"agent"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, New(f, nil), "GET", "/v1/whoami", "stranger", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown token: %d", rec.Code)
+	}
+}
