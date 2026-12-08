@@ -10,7 +10,8 @@ Updated at the end of every work session.
 - Phase 1c is done, final review included (standards + spec over `6992bea..HEAD`; fixes listed under Done).
   Tasks 2-12 are done (Task 1 was dropped by the ruling in the plan).
 - Next: Phase 1d (dashboard) starts only with the owner's design session (a gate).
-- Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, CI green.
+- Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, reviewed
+  (standards + spec over `a4d7166..0c3cb4b`), findings fixed with failing-first tests, CI green.
   Adopted containers (adopt/list/forget; agent connects, limits live, reports gone, stopped, unhealthy and
   drift, never restarts; routes may name them), backups and restore tests of adopted databases, services with
   volumes, command, further networks and cron jobs (run on the agent), `zyphron import compose` (reads the
