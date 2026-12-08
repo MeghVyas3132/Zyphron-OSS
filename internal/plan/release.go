@@ -78,12 +78,15 @@ type Version struct {
 // ReleasePolicy holds every threshold and timing of a release, so tests can use
 // milliseconds.
 type ReleasePolicy struct {
-	CanarySteps     []int    `json:"canary_steps"`
-	StepHold        Duration `json:"step_hold"`
-	BlueGreenHold   Duration `json:"blue_green_hold"`
-	Watch           Duration `json:"watch"`
-	LowTrafficWait  Duration `json:"low_traffic_wait"`
-	ReadyTimeout    Duration `json:"ready_timeout"` // how long a candidate may take to pass readiness
+	CanarySteps    []int    `json:"canary_steps"`
+	StepHold       Duration `json:"step_hold"`
+	BlueGreenHold  Duration `json:"blue_green_hold"`
+	Watch          Duration `json:"watch"`
+	LowTrafficWait Duration `json:"low_traffic_wait"`
+	ReadyTimeout   Duration `json:"ready_timeout"` // how long a candidate may take to pass readiness
+	// CommandTimeout is how long the release command (migrations) may run;
+	// 0 means the default, 10 minutes.
+	CommandTimeout  Duration `json:"command_timeout,omitempty"`
 	MinRequests     int      `json:"min_requests"`
 	MinSamples      int      `json:"min_samples"`
 	ReadyPasses     int      `json:"ready_passes"`
@@ -103,6 +106,7 @@ func DefaultReleasePolicy() ReleasePolicy {
 		Watch:           Duration(10 * time.Minute),
 		LowTrafficWait:  Duration(10 * time.Minute),
 		ReadyTimeout:    Duration(5 * time.Minute),
+		CommandTimeout:  Duration(10 * time.Minute),
 		MinRequests:     100,
 		MinSamples:      50,
 		ReadyPasses:     3,

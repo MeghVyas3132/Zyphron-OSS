@@ -89,13 +89,36 @@ type Machine struct {
 
 	mu     sync.Mutex
 	states map[string]*State
-	jobs   map[string]chan jobResult // service/release -> finished release command
-	bg     map[string]chan error     // pulls and stops still running
+	jobs   map[string]*releaseJob // service/release -> running release command
+	bg     map[string]chan error  // pulls and stops still running
 }
 
 type jobResult struct {
 	code int
 	err  error
+}
+
+// releaseJob is a release command running in the background.
+type releaseJob struct {
+	done   chan jobResult
+	cancel context.CancelFunc
+}
+
+// stopJobs stops service's release commands other than keep's.
+func (m *Machine) stopJobs(service, keep string) {
+	for key, j := range m.jobs {
+		if svc, rel, _ := strings.Cut(key, "/"); svc == service && rel != keep {
+			j.cancel()
+			delete(m.jobs, key)
+		}
+	}
+}
+
+func (p *pass) commandTimeout() time.Duration {
+	if t := p.pol.CommandTimeout.D(); t > 0 {
+		return t
+	}
+	return 10 * time.Minute
 }
 
 // pass is the context of one Step call.
@@ -117,7 +140,7 @@ func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []E
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.states == nil {
-		m.states, m.jobs, m.bg = map[string]*State{}, map[string]chan jobResult{}, map[string]chan error{}
+		m.states, m.jobs, m.bg = map[string]*State{}, map[string]*releaseJob{}, map[string]chan error{}
 	}
 	st, ok := m.states[s.ID()]
 	if !ok {
@@ -508,6 +531,7 @@ func (p *pass) release() error {
 }
 
 func (p *pass) begin() {
+	p.m.stopJobs(p.s.ID(), p.s.Candidate.ReleaseID) // an older release's command
 	st := p.st
 	stable := ""
 	if p.s.Stable != nil {
@@ -586,26 +610,33 @@ func (p *pass) ready() error {
 				return p.fail("the release command cannot run: no job runner")
 			}
 			ch := make(chan jobResult, 1)
-			p.m.jobs[key] = ch
 			c := p.s.Candidate.Container
 			job := runtime.Job{Image: c.Image, Cmd: p.s.Candidate.ReleaseCommand, Env: c.Env}
 			if len(c.Networks) > 0 {
 				job.Network = c.Networks[0]
 			}
-			ctx := context.WithoutCancel(p.ctx)
+			// Stopped by its timeout, an abort, a failure or a newer release, not by this pass ending.
+			ctx, cancel := context.WithCancel(context.WithoutCancel(p.ctx))
+			p.m.jobs[key] = &releaseJob{done: ch, cancel: cancel}
 			go func() {
 				code, err := p.m.Jobs.RunJob(ctx, job, nil, io.Discard, io.Discard)
 				ch <- jobResult{code, err}
 			}()
-			st.Cmd = cmdRunning
+			st.Cmd, st.CmdSince = cmdRunning, p.now
 			return nil
 		case cmdRunning:
-			ch, ok := p.m.jobs[key]
+			j, ok := p.m.jobs[key]
 			if !ok {
 				return p.fail("the agent restarted while the release command ran; its outcome is unknown, so the release stops here")
 			}
+			if p.now.Sub(st.CmdSince) > p.commandTimeout() {
+				j.cancel()
+				delete(p.m.jobs, key)
+				return p.fail(fmt.Sprintf("release command %q timed out after %s and was stopped",
+					strings.Join(p.s.Candidate.ReleaseCommand, " "), p.commandTimeout()))
+			}
 			select {
-			case r := <-ch:
+			case r := <-j.done:
 				delete(p.m.jobs, key)
 				if r.err != nil {
 					return p.fail(fmt.Sprintf("release command: %v", r.err))
@@ -895,6 +926,7 @@ func (p *pass) promote(msg string, nums map[string]float64) error {
 // candidate stops (kept) as soon as every stable replica is ready; until then
 // traffic stays where it is (see switchBack).
 func (p *pass) rollback(phase, reason string, nums map[string]float64) error {
+	p.m.stopJobs(p.s.ID(), "") // a release command still running is stopped
 	p.setPhase(phase)
 	kind := KindRolledBack
 	if phase == PhaseFailed {

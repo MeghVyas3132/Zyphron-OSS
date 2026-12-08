@@ -45,16 +45,34 @@ func (f *fakeMetrics) Stats(ups []string, _ time.Time) metrics.Stats {
 }
 
 type fakeJobs struct {
-	mu   sync.Mutex
-	code int
-	jobs []runtime.Job
+	mu        sync.Mutex
+	code      int
+	jobs      []runtime.Job
+	block     bool // run until cancelled
+	cancelled int
 }
 
-func (j *fakeJobs) RunJob(_ context.Context, job runtime.Job, _ io.Reader, _, _ io.Writer) (int, error) {
+func (j *fakeJobs) RunJob(ctx context.Context, job runtime.Job, _ io.Reader, _, _ io.Writer) (int, error) {
+	j.mu.Lock()
+	j.jobs = append(j.jobs, job)
+	block := j.block
+	j.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		j.mu.Lock()
+		j.cancelled++
+		j.mu.Unlock()
+		return -1, ctx.Err()
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.jobs = append(j.jobs, job)
 	return j.code, nil
+}
+
+func (j *fakeJobs) cancels() int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.cancelled
 }
 
 func healthy(req int) metrics.Stats {
@@ -355,6 +373,58 @@ func TestReleaseCommandRunsBeforeTraffic(t *testing.T) {
 	h.until(s, KindStep)
 	if len(h.jobs.jobs) != 1 {
 		t.Fatalf("release command ran %d times", len(h.jobs.jobs))
+	}
+}
+
+// A release command that hangs (a migration waiting on a lock) fails the
+// release after its timeout, and is stopped.
+func TestReleaseCommandTimesOut(t *testing.T) {
+	h, s := deployed(t, plan.StrategyCanary, 1)
+	s.Candidate.ReleaseCommand = []string{"migrate"}
+	h.jobs.block = true
+	for i := 0; i < 5; i++ {
+		eq(t, h.step(s), map[string]int{"r1": 100})
+	}
+	h.clock.Advance(s.Release.CommandTimeout.D() + time.Second)
+	eq(t, h.until(s, KindFailed), map[string]int{"r1": 100})
+	if e := h.event(KindFailed); !strings.Contains(e.Message, "timed out") {
+		t.Fatalf("failed event: %+v", e)
+	}
+	waitCancels(t, h.jobs, 1)
+}
+
+// Aborting a release, or a newer release, stops its running release command.
+func TestReleaseCommandStoppedOnAbort(t *testing.T) {
+	h, s := deployed(t, plan.StrategyCanary, 1)
+	s.Candidate.ReleaseCommand = []string{"migrate"}
+	h.jobs.block = true
+	for i := 0; i < 5; i++ {
+		eq(t, h.step(s), map[string]int{"r1": 100})
+	}
+	s.Action, s.ActionRevision = plan.ActionAbort, 7
+	h.until(s, KindRolledBack)
+	waitCancels(t, h.jobs, 1)
+}
+
+func TestReleaseCommandStoppedByNewerRelease(t *testing.T) {
+	h, s := deployed(t, plan.StrategyCanary, 1)
+	s.Candidate.ReleaseCommand = []string{"migrate"}
+	h.jobs.block = true
+	for i := 0; i < 5; i++ {
+		eq(t, h.step(s), map[string]int{"r1": 100})
+	}
+	s.Candidate = ver("r3", "web:3")
+	h.step(s)
+	waitCancels(t, h.jobs, 1)
+}
+
+func waitCancels(t *testing.T, j *fakeJobs, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); j.cancels() < n; {
+		if time.Now().After(deadline) {
+			t.Fatalf("release command cancelled %d times, want %d", j.cancels(), n)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
