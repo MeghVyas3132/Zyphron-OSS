@@ -10,6 +10,11 @@ Updated at the end of every work session.
 - Phase 1c is done, final review included (standards + spec over `6992bea..HEAD`; fixes listed under Done).
   Tasks 2-12 are done (Task 1 was dropped by the ruling in the plan).
 - Next: Phase 1d (dashboard) starts only with the owner's design session (a gate); until then, the gates listed below.
+- While waiting on the gates (2026-12-08): working down "Known small issues" with TDD. Fixed so far: host clashes,
+  release command timeout, replica trim, events queued before state, failed webhook redelivery, permanent email
+  errors + Resend idempotency, FROM-line SSRF, plan mount/name validation, out-of-order status, keep_releases,
+  Caddy connection pool, Route.TLS, actions pinned by SHA, retention vs unfinished runs and host spelling,
+  restart cancels cut-off test jobs.
 - Phase 1b is done ([plan](plans/2026-12-04-phase-1b-builds-pipelines.md)), including its final review
 
 ## Done
