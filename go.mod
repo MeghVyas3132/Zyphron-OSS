@@ -2,6 +2,8 @@ module github.com/MeghVyas3132/Zyphron-OSS
 
 go 1.27
 
+toolchain go1.27.5
+
 require (
 	github.com/containerd/errdefs v1.0.0
 	github.com/jackc/pgx/v5 v5.13.0
