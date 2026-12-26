@@ -17,8 +17,9 @@ func newAdoptCmd() *cobra.Command {
 		Long: `Adopt a running container (a database, an object store) into a project.
 
 Zyphron never stops, restarts, recreates or removes an adopted container. It
-connects it to the app network (so services and routes reach it by name),
-sets its memory and CPU limits and restart policy live, and reports when it
+connects it to the project's network (so the project's services and routes
+reach it by name), sets its memory and CPU limits and restart policy live, and
+reports when one of these does not apply, and when it
 disappears or differs from what it ran when adopted (another image, env,
 mounts or ports, or recreated outside Zyphron).`,
 		Args: cobra.ExactArgs(2),
