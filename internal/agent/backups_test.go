@@ -59,3 +59,20 @@ func TestAgentReportsBackupFailuresWithoutTheServer(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// The documented backup settings name the agent's directory, and a path that
+// is missing fails the backup: it exists from the first start, before any plan.
+func TestAgentCreatesItsDirectoryAtOnce(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "agent")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = Run(ctx, Config{ServerURL: "http://127.0.0.1:1", Token: "t", StatePath: filepath.Join(dir, "plan.json"), Runtime: runtime.NewFake()})
+	}()
+	defer func() { cancel(); <-done }()
+	waitUntil(t, "the agent's directory", func() bool {
+		fi, err := os.Stat(dir)
+		return err == nil && fi.Mode().Perm() == 0o700
+	})
+}

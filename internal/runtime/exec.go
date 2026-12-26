@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -102,9 +103,13 @@ func (d *Docker) StartJob(ctx context.Context, name string, j Job) (string, erro
 
 // Exec runs cmd in a running container and returns its exit code.
 func (d *Docker) Exec(ctx context.Context, containerName string, cmd []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	created, err := d.cli.ExecCreate(ctx, containerName, client.ExecCreateOptions{
-		Cmd: cmd, AttachStdin: stdin != nil, AttachStdout: true, AttachStderr: true,
-	})
+	opts := client.ExecCreateOptions{Cmd: cmd, AttachStdin: stdin != nil, AttachStdout: true, AttachStderr: true}
+	created, err := d.cli.ExecCreate(ctx, containerName, opts)
+	if cerrdefs.IsNotFound(err) {
+		if id := d.component(ctx, containerName); id != "" {
+			created, err = d.cli.ExecCreate(ctx, id, opts)
+		}
+	}
 	if err != nil {
 		return -1, fmt.Errorf("exec in %s: %w", containerName, err)
 	}
@@ -130,6 +135,21 @@ func (d *Docker) Exec(ctx context.Context, containerName string, cmd []string, s
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+// component is the running container of a system component, "" when there is
+// none: its name ends in a hash that changes with its settings.
+func (d *Docker) component(ctx context.Context, service string) string {
+	obs, err := d.List(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, o := range obs {
+		if o.Running && o.Labels[LabelSystem] == "true" && o.Labels[LabelService] == service {
+			return o.ID
+		}
+	}
+	return ""
 }
 
 // RunJob runs j to completion, streaming stdin in and output out, and removes

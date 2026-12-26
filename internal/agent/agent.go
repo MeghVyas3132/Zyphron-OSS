@@ -128,6 +128,11 @@ func Run(ctx context.Context, cfg Config) error {
 	cfg.defaults()
 	log := cfg.Logger
 	store := Store{Path: cfg.StatePath}
+	// Before any plan is stored: backups name this directory, and a path that
+	// is missing fails them.
+	if err := os.MkdirAll(filepath.Dir(cfg.StatePath), 0o700); err != nil {
+		log.Error("create the agent's directory", "err", err)
+	}
 	client := func() (Client, bool) {
 		tok := cfg.Token
 		if tok == "" && cfg.TokenFile != "" {
