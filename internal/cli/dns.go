@@ -201,7 +201,8 @@ restart the agent after.`,
 			}
 		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Saved. Now restart the agent: sudo systemctl restart zyphron-agent\n"+
-			"Caddy then runs %s and gets one certificate for %s and *.%s.\n", image, domain, domain)
+			"Caddy is replaced then, so sites do not answer for a moment (deploy/edge-handover avoids that).\n"+
+			"It runs %s and gets one certificate for %s and *.%s.\n", image, domain, domain)
 		return nil
 	}
 	unset := &cobra.Command{Use: "unset", Short: "Go back to one certificate per name", Args: cobra.NoArgs}

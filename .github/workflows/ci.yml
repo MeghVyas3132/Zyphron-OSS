@@ -58,6 +58,9 @@ jobs:
             echo "$mods" | grep -qx "dns.providers.$p" || { echo "missing dns.providers.$p"; exit 1; }
           done
 
+      - name: a configuration reload drops no connection
+        run: ZYPHRON_CADDY_IMAGE=zyphron-caddy:ci go test -count=1 -tags integration -run TestCaddyReload -v ./internal/proxy
+
   server-image:
     strategy:
       fail-fast: false

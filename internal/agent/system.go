@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -60,11 +62,28 @@ func LoadSystemProfile(path, profile string) (plan.Plan, error) {
 	}
 	for i := range p.Containers {
 		p.Containers[i].System = true
+		p.Containers[i].Sysctls = knownSysctls(p.Containers[i].Sysctls, "/proc/sys")
 	}
 	if err := p.Validate(); err != nil {
 		return plan.Plan{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return p, nil
+}
+
+// knownSysctls leaves out the settings this kernel does not have: a container
+// that asks for one does not start.
+func knownSysctls(want map[string]string, procSys string) map[string]string {
+	var out map[string]string
+	for k, v := range want {
+		if _, err := os.Stat(filepath.Join(procSys, filepath.FromSlash(strings.ReplaceAll(k, ".", "/")))); err != nil {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // byProfile drops the containers whose `profiles` leave profile out, and the

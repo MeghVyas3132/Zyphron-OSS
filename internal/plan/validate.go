@@ -41,6 +41,8 @@ func (p Plan) Validate() error {
 			return fmt.Errorf("service %q: limits must not be negative", c.Service)
 		case len(c.SecurityOpt) > 0 && !c.System:
 			return fmt.Errorf("service %q: security_opt is allowed only in system.yaml", c.Service)
+		case len(c.Sysctls) > 0 && !c.System:
+			return fmt.Errorf("service %q: sysctls are allowed only in system.yaml", c.Service)
 		case c.EnvFile != "" && !c.System:
 			return fmt.Errorf("service %q: env_file is allowed only for system components", c.Service)
 		}

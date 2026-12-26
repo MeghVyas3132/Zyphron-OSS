@@ -173,3 +173,25 @@ func TestValidateAdopted(t *testing.T) {
 		t.Error("the same container adopted twice: accepted")
 	}
 }
+
+// How a change is rolled out is not itself a change: adding "update: recreate"
+// for one restart, and removing it afterwards, must not cause another.
+func TestSpecHashIgnoresUpdate(t *testing.T) {
+	c := Container{Service: "caddy", Name: "caddy", Image: "caddy:2"}
+	r := c
+	r.Update = UpdateRecreate
+	if c.SpecHash() != r.SpecHash() {
+		t.Fatal("update: recreate changed the spec hash")
+	}
+}
+
+func TestSysctlsOnlyForSystemComponents(t *testing.T) {
+	c := Container{Service: "web", Name: "web", Image: "img:1", Sysctls: map[string]string{"net.ipv4.tcp_migrate_req": "1"}}
+	if err := (Plan{Containers: []Container{c}}).Validate(); err == nil || !strings.Contains(err.Error(), "sysctls") {
+		t.Fatalf("a server plan set a kernel setting: %v", err)
+	}
+	c.System = true
+	if err := (Plan{Containers: []Container{c}}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

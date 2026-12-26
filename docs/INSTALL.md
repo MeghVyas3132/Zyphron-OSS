@@ -128,9 +128,10 @@ sudo systemctl restart zyphron-agent
 ```
 
 The token is sealed with the master key, like every stored credential (run
-`server init` first). The agent then runs Zyphron's Caddy build
-(`ghcr.io/meghvyas3132/zyphron-caddy`, published with each release), with the
-token in its environment through a file on tmpfs (`/run/zyphron`), never in
+`server init` first). Restarting the agent replaces Caddy, so sites do not answer
+for a moment; [deploy/edge-handover](../deploy/edge-handover/README.md) avoids
+that. The agent then runs the Zyphron Caddy of its own release
+(`ghcr.io/meghvyas3132/zyphron-caddy`), with the token in its environment through a file on tmpfs (`/run/zyphron`), never in
 Caddy's config or the plan. `sudo zyphron dns unset` goes back to one
 certificate per name.
 

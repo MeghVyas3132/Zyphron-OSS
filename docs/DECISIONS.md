@@ -104,3 +104,12 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   handover in Phase 2. Zyphron runs under strict CPU and memory caps.
 - **Considered:** handing over the edge at the end of Phase 0 (riskier, earlier);
   a separate staging server (not available).
+
+## D15. Zyphron's own Caddy build by default (2026-12-26)
+- **Decided:** `install.sh` installs the Caddy of `deploy/caddy` (Caddy with one
+  patch and the DNS modules) instead of the stock image.
+- **Why:** each deploy reloads Caddy, and stock Caddy then closes connections that
+  have not sent their first request: 20 of 20 in `TestCaddyReloadKeepsNewConnections`,
+  0 of 20 with the patch.
+- **Cost:** a release must publish the image where servers can pull it without
+  logging in, and the patch must be carried until Caddy does this itself.

@@ -89,6 +89,9 @@ type Container struct {
 	// SecurityOpt are Docker security options (e.g. seccomp=unconfined for
 	// rootless BuildKit); only system components may set them.
 	SecurityOpt []string `json:"security_opt,omitempty"`
+	// Sysctls are kernel settings of the container's own namespaces; only system
+	// components may set them. The agent leaves out what this kernel lacks.
+	Sysctls map[string]string `json:"sysctls,omitempty"`
 	// OOMScoreAdj makes the kernel kill this container first (1000) under
 	// memory pressure; the agent's ballast uses it.
 	OOMScoreAdj int `json:"oom_score_adj,omitempty"`

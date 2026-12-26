@@ -31,7 +31,9 @@ func freePort(t *testing.T) int {
 
 func run(t *testing.T, ctx context.Context, rt *runtime.Docker, c plan.Container) {
 	t.Helper()
-	if err := rt.Pull(ctx, c.Image); err != nil {
+	if have, _ := rt.HasImage(ctx, c.Image); have {
+		// built here, or pulled before
+	} else if err := rt.Pull(ctx, c.Image); err != nil {
 		t.Fatal(err)
 	}
 	id, err := rt.Create(ctx, c, map[string]string{"art.zyphron.test": "proxy"})

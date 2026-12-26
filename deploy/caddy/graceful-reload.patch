@@ -1,0 +1,96 @@
+--- a/modules/caddyhttp/app.go
++++ b/modules/caddyhttp/app.go
+@@ -484,6 +484,7 @@
+ 	serverLogger := serverErrorLogger(app.logger.Named("stdlib"))
+ 
+ 	for srvName, srv := range app.Servers {
++		srv.RegisterConnState(srv.newConns.track)
+ 		srv.server = &http.Server{
+ 			ReadTimeout:       time.Duration(srv.ReadTimeout),
+ 			ReadHeaderTimeout: time.Duration(srv.ReadHeaderTimeout),
+@@ -783,12 +784,21 @@
+ 	// these will run in goroutines
+ 	stopServer := func(server *Server) {
+ 		defer finishedShutdown.Done()
+-		startedShutdown.Done()
+ 
+ 		// possible if server failed to Start
+ 		if server.server == nil {
++			startedShutdown.Done()
+ 			return
+ 		}
++
++		// net/http drops, without an answer, an HTTP/1 connection whose first
++		// request is not read yet when Shutdown begins. So accept nothing new,
++		// and let those requests arrive first.
++		for _, ln := range server.listeners {
++			_ = ln.Close()
++		}
++		startedShutdown.Done()
++		server.newConns.wait(ctx, 5*time.Second)
+ 
+ 		if err := server.server.Shutdown(ctx); err != nil {
+ 			if cause := context.Cause(ctx); cause != nil && errors.Is(err, context.DeadlineExceeded) {
+--- /dev/null
++++ b/modules/caddyhttp/newconns.go
+@@ -0,0 +1,50 @@
++package caddyhttp
++
++import (
++	"context"
++	"net"
++	"net/http"
++	"sync"
++	"time"
++)
++
++// newConns are the connections that have not sent their first request yet.
++type newConns struct {
++	mu    sync.Mutex
++	conns map[net.Conn]struct{}
++}
++
++func (n *newConns) track(c net.Conn, state http.ConnState) {
++	n.mu.Lock()
++	defer n.mu.Unlock()
++	if state != http.StateNew {
++		delete(n.conns, c)
++		return
++	}
++	if n.conns == nil {
++		n.conns = make(map[net.Conn]struct{})
++	}
++	n.conns[c] = struct{}{}
++}
++
++// wait returns once there are none, or after limit: some never send anything.
++func (n *newConns) wait(ctx context.Context, limit time.Duration) {
++	// A connection just accepted is not tracked yet, and one just read is not
++	// being served yet: neither takes this long.
++	const settle = 50 * time.Millisecond
++	deadline := time.Now().Add(limit)
++	for empty := false; time.Now().Before(deadline); {
++		select {
++		case <-ctx.Done():
++			return
++		case <-time.After(settle):
++		}
++		n.mu.Lock()
++		was := empty
++		empty = len(n.conns) == 0
++		n.mu.Unlock()
++		if was && empty {
++			return
++		}
++	}
++}
+--- a/modules/caddyhttp/server.go
++++ b/modules/caddyhttp/server.go
+@@ -373,6 +373,7 @@
+ 	listenerWrappers    []caddy.ListenerWrapper
+ 	packetConnWrappers  []caddy.PacketConnWrapper
+ 	listeners           []net.Listener
++	newConns            newConns
+ 	quicListeners       []http3.QUICListener // http3 now leave the quic.Listener management to us
+ 
+ 	tlsApp       *caddytls.TLS
