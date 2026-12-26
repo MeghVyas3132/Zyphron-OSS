@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -27,6 +28,9 @@ type Docker struct {
 	// List shows only containers with it (see LabelScope). Production leaves
 	// it empty.
 	Scope string
+
+	logMu     sync.Mutex
+	logDriver string // the daemon's default log driver, once known
 }
 
 // NewDocker connects using the standard DOCKER_HOST environment.
@@ -110,6 +114,7 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 		}
 	}
 	host := &container.HostConfig{
+		LogConfig:     d.logConfig(ctx),
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyMode(c.Restart)},
 		OomScoreAdj:   c.OOMScoreAdj,
 		Resources: container.Resources{
@@ -243,16 +248,57 @@ func (d *Docker) Healthy(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("inspect %s: %w", id, err)
 	}
-	st := res.Container.State
+	return healthyState(res.Container.State, res.Container.RestartCount, time.Now()), nil
+}
+
+// stableAfterRestart is how long a container without a health check must run
+// after a crash to count as healthy again. Docker never resets the restart
+// count of a running container, so the count alone cannot tell a crash last
+// month from a restart loop.
+const stableAfterRestart = 30 * time.Second
+
+// healthyState decides health from Docker's state. With a health check its
+// result counts. Without one: running, and either never restarted (callers
+// also require it to hold for a settle period) or up for stableAfterRestart
+// since the last restart.
+func healthyState(st *container.State, restarts int, now time.Time) bool {
 	if st == nil || !st.Running {
-		return false, nil
+		return false
 	}
-	if st.Health == nil || st.Health.Status == container.NoHealthcheck {
-		// No health check: running, not in a restart loop, never restarted. The
-		// reconciler also requires this to hold for a settle period.
-		return !st.Restarting && res.Container.RestartCount == 0, nil
+	if st.Health != nil && st.Health.Status != container.NoHealthcheck {
+		return st.Health.Status == container.Healthy
 	}
-	return st.Health.Status == container.Healthy, nil
+	if st.Restarting {
+		return false
+	}
+	if restarts == 0 {
+		return true
+	}
+	started, err := time.Parse(time.RFC3339Nano, st.StartedAt)
+	return err == nil && now.Sub(started) >= stableAfterRestart
+}
+
+// logConfig bounds a new container's log on disk.
+func (d *Docker) logConfig(ctx context.Context) container.LogConfig {
+	d.logMu.Lock()
+	defer d.logMu.Unlock()
+	if d.logDriver == "" {
+		// An error leaves the daemon's defaults; the next container asks again.
+		if res, err := d.cli.Info(ctx, client.InfoOptions{}); err == nil {
+			d.logDriver = res.Info.LoggingDriver
+		}
+	}
+	return logLimits(d.logDriver)
+}
+
+// logLimits caps Docker's json-file logs, which otherwise grow until the disk
+// is full, at 50 MB a container. Other drivers rotate or ship logs
+// themselves and stay as the host's owner set them.
+func logLimits(driver string) container.LogConfig {
+	if driver != "json-file" {
+		return container.LogConfig{}
+	}
+	return container.LogConfig{Type: driver, Config: map[string]string{"max-size": "10m", "max-file": "5"}}
 }
 
 // readEnvFile reads KEY=VALUE lines; blank lines and # comments are skipped.

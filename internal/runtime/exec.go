@@ -53,6 +53,13 @@ func (j Job) hostConfig() *container.HostConfig {
 	return hc
 }
 
+// jobHost is j's host config with the log limits every container gets.
+func (d *Docker) jobHost(ctx context.Context, j Job) *container.HostConfig {
+	hc := j.hostConfig()
+	hc.LogConfig = d.logConfig(ctx)
+	return hc
+}
+
 func (j Job) labels() map[string]string {
 	l := map[string]string{LabelJob: "true"}
 	for k, v := range j.Labels {
@@ -75,7 +82,7 @@ type Execer interface {
 func (d *Docker) StartJob(ctx context.Context, name string, j Job) (string, error) {
 	cfg := &container.Config{Image: j.Image, Cmd: j.Cmd, Env: envList(j.Env), User: j.User, WorkingDir: j.Workdir,
 		Labels: j.labels()}
-	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: j.hostConfig()})
+	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: d.jobHost(ctx, j)})
 	if err != nil {
 		return "", fmt.Errorf("create job %s: %w", name, err)
 	}
@@ -133,7 +140,7 @@ func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, std
 	// cancelled call returned without its id, and nothing would remove it. A
 	// ctx already done is handled below, by removing what was created.
 	cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-	created, err := d.cli.ContainerCreate(cctx, client.ContainerCreateOptions{Config: cfg, HostConfig: j.hostConfig()})
+	created, err := d.cli.ContainerCreate(cctx, client.ContainerCreateOptions{Config: cfg, HostConfig: d.jobHost(cctx, j)})
 	ccancel()
 	if err != nil {
 		return -1, fmt.Errorf("create job %s: %w", j.Image, err)
