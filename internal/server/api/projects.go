@@ -86,9 +86,12 @@ func ownerPart(p plan.Plan) plan.Plan {
 	return out
 }
 
+// merge puts the compiled routes first: Caddy takes the first that matches, so
+// a project's domain takes a host over from the owner's plan, and gives it
+// back when it is removed.
 func merge(owner, compiled plan.Plan) plan.Plan {
 	out := plan.Plan{Containers: owner.Containers, Services: compiled.Services, Adopted: compiled.Adopted, ProjectNetworks: compiled.ProjectNetworks,
-		Routes: append(slices.Clone(owner.Routes), compiled.Routes...), Networks: slices.Clone(owner.Networks)}
+		Routes: append(slices.Clone(compiled.Routes), owner.Routes...), Networks: slices.Clone(owner.Networks)}
 	for _, n := range compiled.Networks {
 		if n != "" && !slices.Contains(out.Networks, n) {
 			out.Networks = append(out.Networks, n)

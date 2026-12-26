@@ -3,8 +3,10 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -83,5 +85,45 @@ func TestServiceHTTPRulesAPI(t *testing.T) {
 	e.call("PUT", svc, `{"http":null}`, http.StatusOK)
 	if r := e.plan().Routes; r[0].HTTP != nil {
 		t.Fatalf("not removed: %+v", r[0].HTTP)
+	}
+}
+
+// Moving a site: its hostname is in the owner's plan (the old container) and
+// becomes a project's domain. Caddy takes the first route that matches, so the
+// project's comes first; the owner's stays below it, and is the way back.
+func TestDomainTakesOverTheOwnersRoute(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	ctx := context.Background()
+	e.call("POST", "/v1/projects/demo/adopted", `{"name":"old-web-1"}`, http.StatusCreated)
+	e.call("PUT", "/v1/plan", `{"containers":[],"routes":[{"hosts":["shop.example.com","other.example.com"],"upstreams":[{"service":"old-web-1","port":80,"weight":1}]}]}`, http.StatusCreated)
+	first := func() string {
+		t.Helper()
+		for _, r := range e.plan().Routes {
+			if slices.Contains(r.Hosts, "shop.example.com") {
+				return r.Upstreams[0].Service
+			}
+		}
+		t.Fatal("not routed")
+		return ""
+	}
+	rel, _ := e.rel.CreateRelease(ctx, "demo", "web", "web:1", "")
+	e.promote(rel)
+	e.call("POST", "/v1/projects/demo/domains", `{"host":"shop.example.com"}`, http.StatusCreated)
+	if got := first(); got != "old-web-1" {
+		t.Fatalf("before the domain is verified: %s", got)
+	}
+	if err := e.d.SetDomainStatus(ctx, "shop.example.com", "verified", "ok", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.rel.Republish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := first(); got == "old-web-1" {
+		t.Fatal("the verified domain still goes to the old container")
+	}
+	e.call("DELETE", "/v1/projects/demo/domains/shop.example.com", "", http.StatusNoContent)
+	if got := first(); got != "old-web-1" {
+		t.Fatalf("after the undo: %s", got)
 	}
 }
