@@ -62,7 +62,8 @@ func (t Target) job(args ...string) runtime.Job {
 	} else {
 		env["RESTIC_REPOSITORY"] = t.Repo
 	}
-	return runtime.Job{Image: ResticImage, Cmd: append([]string{"--no-cache"}, args...), Env: env, Binds: binds, User: t.User}
+	return runtime.Job{Image: ResticImage, Cmd: append([]string{"--no-cache"}, args...), Env: env, Binds: binds, User: t.User,
+		CPUShares: 256} // yields to live apps
 }
 
 // restic runs one restic command and returns its stdout.

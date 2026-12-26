@@ -107,3 +107,33 @@ func TestPresentImagesNotPulledAndRestoreDBLimited(t *testing.T) {
 		t.Fatalf("restore-test postgres %+v", f.started)
 	}
 }
+
+// dumpExec plays a restore whose dump ends with code.
+type dumpExec struct {
+	fakeExec
+	code int
+	fed  string
+}
+
+func (f *dumpExec) RunJob(_ context.Context, _ runtime.Job, _ io.Reader, stdout, _ io.Writer) (int, error) {
+	_, err := io.WriteString(stdout, "create table t();\n")
+	return f.code, err
+}
+
+func (f *dumpExec) Exec(_ context.Context, _ string, _ []string, stdin io.Reader, _, _ io.Writer) (int, error) {
+	b, err := io.ReadAll(stdin)
+	f.fed = string(b)
+	return 0, err
+}
+
+// A dump cut short is never committed: it would pass for a complete restore.
+func TestLoadCommitsOnlyACompleteDump(t *testing.T) {
+	ok := &dumpExec{}
+	if err := load(context.Background(), ok, Target{}, dbSource{}, "s", "pg", "u", "d"); err != nil || !strings.HasSuffix(ok.fed, "commit;\n") {
+		t.Fatalf("complete dump: %v %q", err, ok.fed)
+	}
+	cut := &dumpExec{code: 1}
+	if err := load(context.Background(), cut, Target{}, dbSource{}, "s", "pg", "u", "d"); err == nil || strings.Contains(cut.fed, "commit") {
+		t.Fatalf("dump cut short: %v %q", err, cut.fed)
+	}
+}

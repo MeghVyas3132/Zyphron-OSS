@@ -286,6 +286,17 @@ func (d *Docker) HasImage(ctx context.Context, image string) (bool, error) {
 	return true, nil
 }
 
+// HasVolume reports whether the named volume exists.
+func (d *Docker) HasVolume(ctx context.Context, name string) (bool, error) {
+	if _, err := d.cli.VolumeInspect(ctx, name, client.VolumeInspectOptions{}); err != nil {
+		if cerrdefs.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("inspect volume %s: %w", name, err)
+	}
+	return true, nil
+}
+
 func (d *Docker) Healthy(ctx context.Context, id string) (bool, error) {
 	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {

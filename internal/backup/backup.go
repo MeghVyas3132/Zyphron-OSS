@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
 
@@ -19,6 +20,9 @@ type Sources struct {
 	DBName            string   `yaml:"db_name"`
 	DBUser            string   `yaml:"db_user"`
 	Paths             []string `yaml:"paths"`
+	// Volumes are named Docker volumes, backed up with the paths. A volume in
+	// use is copied as it is at that moment: databases belong under Databases.
+	Volumes []string `yaml:"volumes"`
 	// Databases are further Postgres databases to back up: adopted app
 	// databases. Each has its own snapshots and restore test.
 	Databases []Database `yaml:"databases"`
@@ -59,7 +63,7 @@ func (db Database) source() dbSource {
 	}
 	return dbSource{label: db.Name, tag: TagDatabase + "-" + db.Name, file: db.Name + ".sql", container: db.Container, db: db.DB,
 		user: db.User, image: image, checkWhat: "tables",
-		checkSQL: "select count(*) from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema')", min: 1}
+		checkSQL: tables, min: 1}
 }
 
 // Run streams a pg_dump into the repository (no plaintext copy on disk) and
@@ -69,32 +73,92 @@ func Run(ctx context.Context, d runtime.Execer, t Target, src Sources) (string, 
 	if err := ensureImage(ctx, d, ResticImage); err != nil {
 		return "", err
 	}
+	// Every source is attempted, whatever happened to the others; the failures
+	// are reported together. An app's data matters no less than Zyphron's.
+	var errs []error
 	id, err := backupDatabase(ctx, d, t, zyphronSource(src))
 	if err != nil {
-		return "", err
+		errs = append(errs, fmt.Errorf("database zyphron: %w", err))
 	}
-	// Every further database is attempted; the failures are reported together.
-	var errs []error
 	for _, db := range src.Databases {
 		if _, err := backupDatabase(ctx, d, t, db.source()); err != nil {
 			errs = append(errs, fmt.Errorf("database %s: %w", db.Name, err))
 		}
 	}
-	if len(src.Paths) > 0 {
-		j := t.job(append([]string{"backup", "--json", "--tag", TagFiles}, srcPaths(src.Paths)...)...)
-		for _, p := range src.Paths {
-			j.Binds = append(j.Binds, p+":"+srcPath(p)+":ro")
-		}
-		var errb strings.Builder
-		code, err := d.RunJob(ctx, j, nil, io.Discard, &errb)
-		if err != nil {
-			return id, fmt.Errorf("restic backup (files): %w", err)
-		}
-		if code != 0 {
-			return id, fmt.Errorf("restic backup (files): exit %d: %s", code, lastLine(errb.String()))
+	if len(src.Paths)+len(src.Volumes) > 0 {
+		if err := backupFiles(ctx, d, t, src); err != nil {
+			errs = append(errs, fmt.Errorf("files: %w", err))
 		}
 	}
 	return id, errors.Join(errs...)
+}
+
+// RunAll is a scheduled backup: every source, then the retention.
+func RunAll(ctx context.Context, d runtime.Execer, c Config) (string, error) {
+	id, err := Run(ctx, d, c.Target, c.Sources)
+	if ferr := Forget(ctx, d, c.Target, c.Sources, c.Keep); ferr != nil {
+		err = errors.Join(err, fmt.Errorf("retention: %w", ferr))
+	}
+	return id, err
+}
+
+// backupHost is the host name in every snapshot: each runs in a new container,
+// whose random name would hide the previous snapshot from restic.
+const backupHost = "zyphron"
+
+// Forget removes the snapshots of src that keep does not keep, and the data
+// only they used. It counts snapshots, not age, so a source whose backups fail
+// keeps its last ones; snapshots of anything else stay.
+func Forget(ctx context.Context, d runtime.Execer, t Target, src Sources, keep Keep) error {
+	args := []string{"forget", "--prune", "--group-by", "tags", "--retry-lock", "10m",
+		"--keep-daily", strconv.Itoa(keep.Daily), "--keep-weekly", strconv.Itoa(keep.Weekly), "--keep-monthly", strconv.Itoa(keep.Monthly),
+		"--tag", TagDatabase, "--tag", TagFiles}
+	for _, db := range src.Databases {
+		args = append(args, "--tag", db.source().tag)
+	}
+	// A run that was killed leaves its lock; unlock removes only stale ones.
+	if _, err := restic(ctx, d, t, nil, "unlock"); err != nil {
+		return err
+	}
+	_, err := restic(ctx, d, t, nil, args...)
+	return err
+}
+
+// backupFiles backs up the host paths and named volumes as one snapshot. A
+// source that does not exist is an error: Docker would otherwise create it,
+// and the backup would be empty.
+func backupFiles(ctx context.Context, d runtime.Execer, t Target, src Sources) error {
+	args := append([]string{"backup", "--json", "--host", backupHost, "--tag", TagFiles}, srcPaths(src.Paths)...)
+	var mounts []plan.Mount
+	for _, p := range src.Paths {
+		mounts = append(mounts, plan.Mount{Source: p, Target: srcPath(p), ReadOnly: true})
+	}
+	for _, v := range src.Volumes {
+		if h, ok := d.(interface {
+			HasVolume(ctx context.Context, name string) (bool, error)
+		}); ok {
+			if have, err := h.HasVolume(ctx, v); err != nil {
+				return err
+			} else if !have {
+				return fmt.Errorf("no Docker volume %s", v)
+			}
+		}
+		args = append(args, "/volumes/"+v)
+	}
+	j := t.job(args...)
+	j.Mounts = mounts
+	for _, v := range src.Volumes {
+		j.Binds = append(j.Binds, v+":/volumes/"+v+":ro")
+	}
+	var errb strings.Builder
+	code, err := d.RunJob(ctx, j, nil, io.Discard, &errb)
+	if err != nil {
+		return fmt.Errorf("restic backup: %w", err)
+	}
+	if code != 0 {
+		return fmt.Errorf("restic backup: exit %d: %s", code, lastLine(errb.String()))
+	}
+	return nil
 }
 
 func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src dbSource) (string, error) {
@@ -114,7 +178,7 @@ func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src dbSourc
 		_ = pw.CloseWithError(err) // restic sees EOF either way; the error is handled below
 		dumpDone <- result{code, err}
 	}()
-	out, rerr := restic(ctx, d, t, eofOnError{pr}, "backup", "--json", "--tag", src.tag, "--stdin", "--stdin-filename", src.file)
+	out, rerr := restic(ctx, d, t, eofOnError{pr}, "backup", "--json", "--host", backupHost, "--tag", src.tag, "--stdin", "--stdin-filename", src.file)
 	_ = pr.Close()
 	dump := <-dumpDone
 	id := summaryID(out)
@@ -240,28 +304,15 @@ func restoreInto(ctx context.Context, d runtime.Execer, t Target, src dbSource) 
 		}
 	}
 
-	pr, pw := io.Pipe()
-	var dumpErr strings.Builder
-	dumped := make(chan error, 1)
-	go func() {
-		code, err := d.RunJob(ctx, t.job("dump", "--tag", src.tag, "latest", "/"+src.file), nil, pw, &dumpErr)
-		if err == nil && code != 0 {
-			err = fmt.Errorf("restic dump: exit %d: %s", code, lastLine(dumpErr.String()))
-		}
-		_ = pw.CloseWithError(err)
-		dumped <- err
-	}()
-	var psqlErr strings.Builder
-	code, err := d.Exec(ctx, name, []string{"psql", "-U", "postgres", "-q", "-v", "ON_ERROR_STOP=1"}, eofOnError{pr}, io.Discard, &psqlErr)
-	_ = pr.Close()
-	if derr := <-dumped; derr != nil {
-		return fmt.Errorf("restore test: %w", derr)
+	snapshot, err := pick(ctx, d, t, src.tag, "")
+	if err != nil {
+		return err
 	}
-	if err != nil || code != 0 {
-		return fmt.Errorf("restore test: psql exit %d %v: %s", code, err, lastLine(psqlErr.String()))
+	if err := load(ctx, d, t, src, snapshot, name, "postgres", "postgres"); err != nil {
+		return fmt.Errorf("restore test: %w", err)
 	}
-	var out strings.Builder
-	code, err = d.Exec(ctx, name, []string{"psql", "-U", "postgres", "-tAc", src.checkSQL}, nil, &out, &psqlErr)
+	var out, psqlErr strings.Builder
+	code, err := d.Exec(ctx, name, []string{"psql", "-U", "postgres", "-tAc", src.checkSQL}, nil, &out, &psqlErr)
 	if err != nil || code != 0 {
 		return fmt.Errorf("restore test: count %s: exit %d %v: %s", src.checkWhat, code, err, lastLine(psqlErr.String()))
 	}

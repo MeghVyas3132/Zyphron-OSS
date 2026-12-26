@@ -9,7 +9,10 @@ import (
 
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
 // LabelJob marks short-lived job containers. The reconciler ignores them.
@@ -20,8 +23,9 @@ type Job struct {
 	Image   string
 	Cmd     []string
 	Env     map[string]string
-	Binds   []string // "host:container[:ro]"
-	User    string   // "uid:gid"; empty means the image default
+	Binds   []string     // "host:container[:ro]"; Docker creates a missing host path
+	Mounts  []plan.Mount // host paths that must exist: a missing one is an error
+	User    string       // "uid:gid"; empty means the image default
 	Network string
 	// Networks are joined too, before the job starts (Network is the first).
 	Networks []string
@@ -43,6 +47,9 @@ func (j Job) hostConfig() *container.HostConfig {
 	}, SecurityOpt: j.SecurityOpt}
 	if j.MemoryMB > 0 {
 		hc.MemorySwap = hc.Memory // no swap beyond the limit
+	}
+	for _, m := range j.Mounts {
+		hc.Mounts = append(hc.Mounts, mount.Mount{Type: mount.TypeBind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
 	}
 	if j.Pids > 0 {
 		hc.PidsLimit = &j.Pids

@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/cron"
 )
 
 // DefaultConfigPath is where the agent host keeps backup settings.
@@ -18,6 +21,32 @@ const DefaultConfigPath = "/etc/zyphron/backup.yaml"
 type Config struct {
 	Target  Target  `yaml:"target"`
 	Sources Sources `yaml:"sources"`
+	// Schedule and TestSchedule are five-field cron, @daily and the like, or
+	// "off": when the agent backs up (default daily at 03:00) and tests a
+	// restore (default Sundays at 04:30), in Timezone (default UTC).
+	Schedule     string `yaml:"schedule"`
+	TestSchedule string `yaml:"test_schedule"`
+	Timezone     string `yaml:"timezone"`
+	Keep         Keep   `yaml:"keep"`
+}
+
+// ScheduleOff turns a schedule off.
+const ScheduleOff = "off"
+
+// Keep is the retention: how many daily, weekly and monthly snapshots of each
+// source stay.
+type Keep struct {
+	Daily   int `yaml:"daily"`
+	Weekly  int `yaml:"weekly"`
+	Monthly int `yaml:"monthly"`
+}
+
+func (c Config) location() *time.Location {
+	loc, err := time.LoadLocation(c.Timezone)
+	if err != nil {
+		return time.UTC // LoadConfig checked it
+	}
+	return loc
 }
 
 // LoadConfig reads and checks a backup.yaml. Unknown keys are errors, so a typo
@@ -27,7 +56,7 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	var c Config
+	c := Config{Schedule: "0 3 * * *", TestSchedule: "30 4 * * 0", Keep: Keep{Daily: 7, Weekly: 4, Monthly: 6}}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
@@ -38,6 +67,8 @@ func LoadConfig(path string) (Config, error) {
 	}
 	return c, nil
 }
+
+var volumeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`)
 
 var dbLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
 
@@ -55,12 +86,33 @@ func (c Config) check() error {
 		switch {
 		case !dbLabel.MatchString(db.Name):
 			return fmt.Errorf("sources.databases: name %q must be a lowercase DNS label", db.Name)
+		case db.Name == "zyphron":
+			return errors.New("sources.databases: the name zyphron is Zyphron's own database")
 		case seen[db.Name]:
 			return fmt.Errorf("sources.databases: %s is listed twice", db.Name)
 		case db.Container == "" || db.DB == "" || db.User == "":
 			return fmt.Errorf("sources.databases: %s needs container, db and user", db.Name)
 		}
 		seen[db.Name] = true
+	}
+	for _, v := range c.Sources.Volumes {
+		if !volumeName.MatchString(v) {
+			return fmt.Errorf("sources.volumes: %q is not a Docker volume name", v)
+		}
+	}
+	for key, spec := range map[string]string{"schedule": c.Schedule, "test_schedule": c.TestSchedule} {
+		if spec == ScheduleOff {
+			continue
+		}
+		if _, err := cron.Parse(spec); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+	}
+	if _, err := time.LoadLocation(c.Timezone); err != nil {
+		return fmt.Errorf("timezone: %w", err)
+	}
+	if k := c.Keep; k.Daily < 0 || k.Weekly < 0 || k.Monthly < 0 || k.Daily+k.Weekly+k.Monthly == 0 {
+		return errors.New("keep: daily, weekly and monthly must not be negative, nor all zero")
 	}
 	for _, p := range c.Sources.Paths {
 		if !filepath.IsAbs(p) {
