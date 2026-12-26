@@ -278,3 +278,99 @@ func TestCaddyProbe(t *testing.T) {
 		t.Fatalf("probe of a missing app = %d, %v (want 502)", code, err)
 	}
 }
+
+// Header rules and redirects as a real Caddy carries them out.
+func TestCaddyHTTPRules(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	rt, err := runtime.NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := time.Now().Format("150405")
+	netName, web := "zyphron-rules-it-"+suffix, "zy-rules-web-"+suffix
+	if err := rt.EnsureNetwork(ctx, netName); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
+	run(t, ctx, rt, plan.Container{Service: web, Name: web, Image: "traefik/whoami:v1.10", Networks: []string{netName}})
+	adminPort, httpPort := freePort(t), freePort(t)
+	boot := `{"admin":{"listen":"0.0.0.0:2019","origins":["127.0.0.1:` + fmt.Sprint(adminPort) + `"]}}`
+	run(t, ctx, rt, plan.Container{Service: "caddy-rules", Name: "zy-rules-caddy-" + suffix, Image: "caddy:2.11-alpine",
+		Env:      map[string]string{"DNS_TOKEN": "s3cret"},
+		Networks: []string{netName},
+		Command:  []string{"sh", "-c", "echo '" + boot + "' > /tmp/boot.json && caddy run --config /tmp/boot.json"},
+		Ports: []plan.Port{{HostIP: "127.0.0.1", Host: adminPort, Container: 2019},
+			{HostIP: "127.0.0.1", Host: httpPort, Container: 80}}})
+	c := Client{Admin: fmt.Sprintf("http://127.0.0.1:%d", adminPort)}
+	deadline := time.Now().Add(30 * time.Second)
+	for _, err := c.Current(ctx); err != nil; _, err = c.Current(ctx) {
+		if time.Now().After(deadline) {
+			t.Fatalf("caddy admin never came up: %v", err)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	rules := &plan.HTTPRules{
+		RequestHeaders: map[string]string{"X-Real-IP": "{client_ip}", "X-Site": "{scheme}://{host}", "Cf-Connecting-Ip": "",
+			"X-Leak": `{env.DNS_TOKEN} \{env.DNS_TOKEN} {{env.DNS_TOKEN}}`},
+		ResponseHeaders: map[string]string{"Content-Type": "text/x-rule", "Via": "", "Report-To": `{"group":"a"}`},
+		Redirects: []plan.Redirect{
+			{From: "/old", To: "/new"},
+			{From: "/docs/*", To: "https://docs.example.com/v2/*", Status: 301},
+			{From: "www.rules.test/*", To: "https://rules.test/*", Status: 308},
+			{From: "/gone/*", To: "/?from=gone"},
+		}}
+	if err := rules.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	a := Applier{Client: c, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
+		Options: Options{AdminListen: "0.0.0.0:2019", AdminOrigins: []string{fmt.Sprintf("127.0.0.1:%d", adminPort)}, HTTPPort: 80, AccessLog: true}}
+	if err := a.Apply(ctx, []plan.Route{{Hosts: []string{"rules.test", "www.rules.test"}, HTTP: rules,
+		Upstreams: []plan.Upstream{{Service: web, Port: 80, Weight: 1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	base := fmt.Sprintf("http://127.0.0.1:%d", httpPort)
+	waitServing(t, base+"/", "rules.test")
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	get := func(host, path string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
+		req.Host = host
+		req.Header.Set("Cf-Connecting-Ip", "6.6.6.6")
+		req.Header.Set("X-Real-Ip", "6.6.6.6")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+
+	resp, body := get("rules.test", "/")
+	if strings.Contains(body, "6.6.6.6") || !strings.Contains(body, "X-Real-Ip: ") || !strings.Contains(body, "X-Site: http://rules.test") {
+		t.Errorf("request headers:\n%s", body)
+	}
+	if strings.Contains(body, "s3cret") {
+		t.Errorf("a header value read Caddy's environment:\n%s", body)
+	}
+	if h := resp.Header; h.Get("Content-Type") != "text/x-rule" || h.Get("Via") != "" || h.Get("Report-To") != `{"group":"a"}` {
+		t.Errorf("response headers %v", h)
+	}
+	for _, r := range []struct {
+		host, path string
+		status     int
+		to         string
+	}{
+		{"rules.test", "/old?a=1", 302, "/new?a=1"},
+		{"rules.test", "/docs/a%20b/c?x=%2F", 301, "https://docs.example.com/v2/a%20b/c?x=%2F"},
+		{"www.rules.test", "/p?q=1", 308, "https://rules.test/p?q=1"},
+		{"rules.test", "/gone/x?y=1", 302, "/?from=gone"},
+		{"rules.test", "/older", 200, ""},
+		{"rules.test", "/new", 200, ""},
+	} {
+		if resp, _ := get(r.host, r.path); resp.StatusCode != r.status || resp.Header.Get("Location") != r.to {
+			t.Errorf("%s%s: %d %q, want %d %q", r.host, r.path, resp.StatusCode, resp.Header.Get("Location"), r.status, r.to)
+		}
+	}
+}

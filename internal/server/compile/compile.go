@@ -108,17 +108,18 @@ type Service struct {
 	MaxMemoryMB    int     // the OOM rule raises memory up to this; 0: MaxMemory's default
 	Stack          string  // the framework its build detected ("" for a Dockerfile)
 	HealthPath     string
-	Domains        []string       // custom domains that are routed (verified, or failing in their grace)
-	ReleaseCommand []string       // runs before the candidate takes traffic
-	Volumes        []plan.Mount   // mounted into every version (never into previews)
-	Command        []string       // overrides the image's command; nil keeps it
-	Networks       []string       // joined besides the project's network (never by previews); "project:<name>" links to another project's
-	Cron           []plan.CronJob // run by the agent in the stable version (never by previews)
-	RequireTests   bool           // pipelines deploy only with passing tests
-	PreviewPR      int            // a pull request's preview: its number (0: not a preview)
-	PreviewOf      string         // a preview's production service
-	Stable         *Release       // last promoted release
-	Candidate      *Release       // release in progress
+	Domains        []string        // custom domains that are routed (verified, or failing in their grace)
+	ReleaseCommand []string        // runs before the candidate takes traffic
+	Volumes        []plan.Mount    // mounted into every version (never into previews)
+	Command        []string        // overrides the image's command; nil keeps it
+	Networks       []string        // joined besides the project's network (never by previews); "project:<name>" links to another project's
+	Cron           []plan.CronJob  // run by the agent in the stable version (never by previews)
+	HTTP           *plan.HTTPRules // header rules and redirects of its hosts (never of previews'); live, not per release
+	RequireTests   bool            // pipelines deploy only with passing tests
+	PreviewPR      int             // a pull request's preview: its number (0: not a preview)
+	PreviewOf      string          // a preview's production service
+	Stable         *Release        // last promoted release
+	Candidate      *Release        // release in progress
 	Action         string
 	ActionRevision int64
 }
@@ -191,6 +192,7 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 				s.ReleaseCommand = nil // a preview never runs migrations
 				// Nor does it reach production: anyone who can open a pull request runs code in it.
 				network, s.Networks = base.PreviewNetwork(proj.Name), nil
+				s.HTTP = nil
 			case self:
 				network = base.Network // no app shares Caddy's own network
 			}
@@ -253,7 +255,7 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 			if len(kept) == 0 {
 				continue
 			}
-			p.Routes = append(p.Routes, plan.Route{Hosts: kept, HealthPath: s.HealthPath, Cloudflare: proj.Cloudflare, Internal: self,
+			p.Routes = append(p.Routes, plan.Route{Hosts: kept, HealthPath: s.HealthPath, Cloudflare: proj.Cloudflare, Internal: self, HTTP: s.HTTP,
 				Preview:   s.PreviewPR != 0,
 				Upstreams: []plan.Upstream{{Service: ps.ID(), Port: s.Port, Weight: 1}}})
 		}
@@ -479,6 +481,9 @@ const (
 // blue-green, one replica (the agent keeps the previous one warm to switch
 // back), and its migrations run at its own start, never as a release command.
 func CheckService(project string, s Service) error {
+	if err := s.HTTP.Validate(); err != nil { // also of a worker, whose route the plan check never sees
+		return fmt.Errorf("%w: http: %v", ErrInvalid, err)
+	}
 	if project != SelfProject || s.Name != SelfService {
 		for _, n := range s.Networks {
 			if strings.HasPrefix(n, "zyphron") {

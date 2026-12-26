@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -71,7 +73,7 @@ func newServicesCmd() *cobra.Command {
 		Short: "Create a service or change the settings given (others are kept)",
 		Long: `Create a service or change the settings given; settings not given keep their value.
 Port and replicas apply to the running version at once (a change must fit in the
-server's memory); the other settings apply with the next deploy.`,
+server's memory), and so do header rules and redirects; the other settings apply with the next deploy.`,
 		Args: cobra.ExactArgs(1),
 	}
 	c := ownerFlags(set)
@@ -81,6 +83,8 @@ server's memory); the other settings apply with the next deploy.`,
 		strategy, health, cmdl, command   string
 		env, volumes, networks, crons     []string
 		clear                             []string
+		reqHeaders, respHeaders           []string
+		redirects                         []string
 	)
 	f := set.Flags()
 	f.IntVar(&port, "port", 0, "container port to route to (0: a worker, no route)")
@@ -94,9 +98,12 @@ server's memory); the other settings apply with the next deploy.`,
 	f.StringVar(&cmdl, "release-command", "", "command run once before each release takes traffic, e.g. migrations")
 	f.StringVar(&command, "command", "", "command the containers run instead of the image's")
 	f.StringArrayVar(&volumes, "volume", nil, "SOURCE:TARGET[:ro], a named volume or host path (repeatable; replaces the list)")
-	f.StringArrayVar(&networks, "network", nil, "a further network to join, e.g. an old Compose project's (repeatable; replaces the list)")
+	f.StringArrayVar(&networks, "network", nil, "a further network to join: an old Compose project's, or project:<name> to reach another project (repeatable; replaces the list)")
 	f.StringArrayVar(&crons, "cron", nil, "NAME|SCHEDULE|COMMAND[|TIMEZONE], run in the stable version (repeatable; replaces the list)")
-	f.StringSliceVar(&clear, "clear", nil, "empty these lists: volumes, networks, cron, command")
+	f.StringSliceVar(&clear, "clear", nil, "empty these: volumes, networks, cron, command, http (header rules and redirects)")
+	f.StringArrayVar(&reqHeaders, "request-header", nil, `'NAME: VALUE' set on requests to the app, or -NAME to remove it; {client_ip}, {host} and {scheme} are filled in (repeatable). This and the next two replace all of the service's HTTP rules, at once`)
+	f.StringArrayVar(&respHeaders, "response-header", nil, "'NAME: VALUE' set on the app's answers, or -NAME to remove it (repeatable)")
+	f.StringArrayVar(&redirects, "redirect", nil, "'FROM TO [STATUS]', e.g. '/old/* /new/* 301' or 'www.example.com/* https://example.com/* 308' (default 302; repeatable)")
 	set.RunE = func(cmd *cobra.Command, args []string) error {
 		project, service, err := target(args[0])
 		if err != nil {
@@ -161,12 +168,24 @@ server's memory); the other settings apply with the next deploy.`,
 			}
 			body["cron"] = cs
 		}
+		rules, err := httpRules(reqHeaders, respHeaders, redirects)
+		if err != nil {
+			return err
+		}
+		if rules != nil {
+			body["http"] = rules
+		}
 		for _, name := range clear {
 			switch name {
+			case "http":
+				if rules != nil {
+					return errors.New("--clear http and new HTTP rules exclude each other (new rules replace the old ones)")
+				}
+				body["http"] = nil
 			case "volumes", "networks", "cron", "command":
 				body[name] = []any{}
 			default:
-				return fmt.Errorf("--clear %q: volumes, networks, cron or command", name)
+				return fmt.Errorf("--clear %q: volumes, networks, cron, command or http", name)
 			}
 		}
 		var out struct{ Revision int64 }
@@ -179,6 +198,50 @@ server's memory); the other settings apply with the next deploy.`,
 	cmd.AddCommand(set)
 	cmd.AddCommand(linkCommands()...)
 	return cmd
+}
+
+// httpRules reads the header and redirect flags; nil when none was given.
+func httpRules(request, response, redirects []string) (*plan.HTTPRules, error) {
+	if len(request)+len(response)+len(redirects) == 0 {
+		return nil, nil
+	}
+	headers := func(flag string, in []string) (map[string]string, error) {
+		out := map[string]string{}
+		for _, h := range in {
+			if name, ok := strings.CutPrefix(h, "-"); ok && !strings.Contains(h, ":") {
+				out[name] = ""
+				continue
+			}
+			k, v, ok := strings.Cut(h, ":")
+			if v = strings.TrimSpace(v); !ok || v == "" {
+				return nil, fmt.Errorf("--%s %q: want 'NAME: VALUE', or -NAME to remove it", flag, h)
+			}
+			out[k] = v
+		}
+		return out, nil
+	}
+	var r plan.HTTPRules
+	var err error
+	if r.RequestHeaders, err = headers("request-header", request); err != nil {
+		return nil, err
+	}
+	if r.ResponseHeaders, err = headers("response-header", response); err != nil {
+		return nil, err
+	}
+	for _, s := range redirects {
+		f := strings.Fields(s)
+		if len(f) != 2 && len(f) != 3 {
+			return nil, fmt.Errorf("--redirect %q: want 'FROM TO [STATUS]'", s)
+		}
+		rd := plan.Redirect{From: f[0], To: f[1]}
+		if len(f) == 3 {
+			if rd.Status, err = strconv.Atoi(f[2]); err != nil {
+				return nil, fmt.Errorf("--redirect %q: status %q is not a number", s, f[2])
+			}
+		}
+		r.Redirects = append(r.Redirects, rd)
+	}
+	return &r, r.Validate()
 }
 
 func newDeployCmd() *cobra.Command {

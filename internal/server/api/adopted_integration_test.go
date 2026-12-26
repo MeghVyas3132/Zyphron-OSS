@@ -64,3 +64,24 @@ func TestAdoptAPI(t *testing.T) {
 		t.Fatalf("plan after forget %+v", p.Adopted)
 	}
 }
+
+// Header rules and redirects reach the plan at once, are replaced as a whole,
+// survive other settings changing, and null removes them.
+func TestServiceHTTPRulesAPI(t *testing.T) {
+	e := newEnv(t, 0)
+	e.call("POST", "/v1/projects", `{"name":"shop"}`, http.StatusCreated)
+	const svc = "/v1/projects/shop/services/web"
+	e.call("PUT", svc, `{"port":8080,"http":{"request_headers":{"X-A":"1"}}}`, http.StatusOK)
+	e.call("POST", svc+"/deploy", `{"image":"shop/web:1"}`, http.StatusCreated)
+	e.call("PUT", svc, `{"http":{"response_headers":{"X-B":"2"},"redirects":[{"from":"/a","to":"/b"}]}}`, http.StatusOK)
+	e.call("PUT", svc, `{"replicas":1}`, http.StatusOK)
+	if r := e.plan().Routes; len(r) != 1 || r[0].HTTP == nil || r[0].HTTP.RequestHeaders != nil ||
+		r[0].HTTP.ResponseHeaders["X-B"] != "2" || len(r[0].HTTP.Redirects) != 1 {
+		t.Fatalf("routes %+v", r)
+	}
+	e.call("PUT", svc, `{"http":{"redirects":[{"from":"/a","to":"//evil.example"}]}}`, http.StatusBadRequest)
+	e.call("PUT", svc, `{"http":null}`, http.StatusOK)
+	if r := e.plan().Routes; r[0].HTTP != nil {
+		t.Fatalf("not removed: %+v", r[0].HTTP)
+	}
+}

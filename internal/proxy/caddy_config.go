@@ -97,7 +97,12 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 			},
 			"health_checks": health,
 		}
-		handlers := []any{}
+		if r.HTTP != nil {
+			if h := headerOps(r.HTTP.RequestHeaders); h != nil {
+				proxy["headers"] = map[string]any{"request": h}
+			}
+		}
+		handlers := httpHandlers(r.HTTP)
 		if o.AccessLog {
 			handlers = append(handlers, map[string]any{
 				"handler": "log_append", "key": "upstream", "value": "{http.reverse_proxy.upstream.hostport}",

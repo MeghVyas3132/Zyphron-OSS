@@ -101,6 +101,9 @@ func (p Plan) Validate() error {
 				return fmt.Errorf("route %d: %w", i, err)
 			}
 		}
+		if err := r.HTTP.Validate(); err != nil {
+			return fmt.Errorf("route %d: %w", i, err)
+		}
 		if len(r.Upstreams) == 0 {
 			return fmt.Errorf("route %d: at least one upstream is required", i)
 		}

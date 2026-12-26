@@ -264,7 +264,7 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	fields := map[string]any{"port": &cfg.Port, "replicas": &cfg.Replicas, "strategy": &cfg.Strategy, "policy": &cfg.Policy,
 		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "max_memory_mb": &cfg.MaxMemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath,
 		"release_command": &cfg.ReleaseCommand, "require_tests": &cfg.RequireTests, "volumes": &cfg.Volumes, "command": &cfg.Command,
-		"networks": &cfg.Networks, "cron": &cfg.Cron}
+		"networks": &cfg.Networks, "cron": &cfg.Cron, "http": &cfg.HTTP}
 	if _, ok := raw["hosts"]; ok {
 		writeError(w, http.StatusBadRequest, "custom domains are verified before they are routed: use `zyphron domains add "+project+" <host>`")
 		return
@@ -274,6 +274,9 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			writeError(w, http.StatusBadRequest, "unknown field "+strconv.Quote(k))
 			return
+		}
+		if k == "http" {
+			cfg.HTTP = nil // the rules are replaced as a whole
 		}
 		if err := json.Unmarshal(v, dst); err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("%s: %v", k, err))

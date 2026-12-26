@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"reflect"
@@ -554,5 +555,27 @@ func TestCheckLinks(t *testing.T) {
 	}
 	if err := CheckLinks(snap, Service{Networks: []string{"project:nope"}}); err == nil {
 		t.Fatal("a link to an unknown project was accepted")
+	}
+}
+
+// Header rules and redirects are the production site's: a preview gets none
+// (a redirect to the live site would make it untestable).
+func TestCompileHTTPRules(t *testing.T) {
+	s := web("shop/web:1", "")
+	s.HTTP = &plan.HTTPRules{ResponseHeaders: map[string]string{"X-Frame-Options": "DENY"}}
+	pr := preview(s, 7, "shop/web:pr7")
+	pr.HTTP = s.HTTP
+	p := Compile(Snapshot{Projects: []Project{{Name: "shop", Services: []Service{s, pr}}}}, Base{Domain: "example.com", Network: "zyphron"})
+	if len(p.Routes) != 2 {
+		t.Fatalf("routes %+v", p.Routes)
+	}
+	for _, r := range p.Routes {
+		if live := !strings.HasPrefix(r.Hosts[0], "pr-"); live != (r.HTTP != nil) {
+			t.Errorf("%v: http rules %+v", r.Hosts, r.HTTP)
+		}
+	}
+	s.HTTP = &plan.HTTPRules{RequestHeaders: map[string]string{"bad name": "x"}}
+	if err := CheckService("shop", s); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad rule: %v", err)
 	}
 }
