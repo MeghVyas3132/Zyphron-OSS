@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 )
 
 // AdoptStore keeps adopted containers (db.DB satisfies it).
@@ -58,6 +60,16 @@ func (s *server) forgetAdopted(w http.ResponseWriter, r *http.Request) {
 	project, name := r.PathValue("p"), r.PathValue("name")
 	s.pub.mu.Lock()
 	defer s.pub.mu.Unlock()
+	if err := s.pub.check(r.Context(), func(snap *compile.Snapshot) {
+		for i, p := range snap.Projects {
+			if p.Name == project {
+				snap.Projects[i].Adopted = slices.DeleteFunc(slices.Clone(p.Adopted), func(a plan.Adopted) bool { return a.Name == name })
+			}
+		}
+	}); err != nil {
+		s.fail(w, "forget adopted", fmt.Errorf("nothing changed; take %s out of the plan's routes first (zyphron plan apply): %w", name, err))
+		return
+	}
 	if err := s.adopted.ForgetAdopted(r.Context(), project, name); err != nil {
 		s.fail(w, "forget adopted", err)
 		return

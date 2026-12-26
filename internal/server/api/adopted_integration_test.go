@@ -127,3 +127,22 @@ func TestDomainTakesOverTheOwnersRoute(t *testing.T) {
 		t.Fatalf("after the undo: %s", got)
 	}
 }
+
+// Forgetting a container the owner's plan routes to would leave a plan that
+// cannot be published, and with it every later deploy: it is refused whole.
+func TestForgetRefusedWhileRouted(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	e.call("POST", "/v1/projects/demo/adopted", `{"name":"old-web-1"}`, http.StatusCreated)
+	e.call("PUT", "/v1/plan", `{"containers":[],"routes":[{"hosts":["shop.example.com"],"upstreams":[{"service":"old-web-1","port":80,"weight":1}]}]}`, http.StatusCreated)
+	e.call("DELETE", "/v1/projects/demo/adopted/old-web-1", "", http.StatusBadRequest)
+	if got := e.plan().Adopted; len(got) != 1 {
+		t.Fatalf("refused, yet the plan's adopted containers are %v", got)
+	}
+	if err := e.rel.Republish(context.Background()); err != nil {
+		t.Fatalf("no plan can be published any more: %v", err)
+	}
+	e.call("PUT", "/v1/plan", `{"containers":[],"routes":[]}`, http.StatusCreated)
+	e.call("DELETE", "/v1/projects/demo/adopted/old-web-1", "", http.StatusNoContent)
+	e.call("DELETE", "/v1/projects/demo/adopted/old-web-1", "", http.StatusNotFound)
+}
