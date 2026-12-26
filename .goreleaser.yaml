@@ -34,6 +34,7 @@ archives:
       - deploy/apparmor/zyphron-buildkit
       - deploy/systemd/zyphron-agent.service
       - deploy/systemd/zyphron-server.service
+      - deploy/systemd/zyphron-watch.service
       - deploy/edge-handover/*
 
 checksum:
