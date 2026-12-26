@@ -8,7 +8,7 @@
 ## Layout
 - `cmd/zyphron` — the single binary
 - `internal/cli` — commands (`server` (`init`, `token create`), `agent` (`upgrade`), `plan`,
-  `backup`, `projects`, `services` (`set`, `link`, `unlink`), `deploy`, `releases`,
+  `backup` (`init`, `run`, `test`, `list`, `restore`, `restore-files`), `projects`, `services` (`set`, `link`, `unlink`), `deploy`, `releases`,
   `promote`/`pause`/`resume`/`abort`/`rollback`, `events`, `run`, `runs`, `logs`,
   `github setup`, `domains`, `dns`, `ballast`, `watch`, `adopt`, `adopted` (`list`, `forget`),
   `import` (`compose`, `archive`), `version`)
@@ -32,7 +32,7 @@
 - `internal/github` — the GitHub App: auth, webhooks, tarball checkout, Check Runs, Deployments, PR comments
 - `internal/registry` — zot client and image retention
 - `internal/notify` — email (SMTP, Resend) about release decisions
-- `internal/backup` — restic backups and restore tests (Zyphron's database and adopted ones)
+- `internal/backup` — restic backups, their schedule and retention, restores and restore tests
 - `internal/compose` — proposals for moving a running Compose project in, and archiving its directory
 - `internal/cron` — five-field cron schedules (the agent runs services' cron jobs)
 - `deploy/` — systemd units, system components, edge handover scripts
@@ -64,7 +64,7 @@ and runs it as its own project in `gcr.io/distroless/static-debian12`. Each
 end-to-end test labels its containers with its own scope
 (`runtime.Docker.Scope`), so their agents do not remove each other's
 containers when packages run in parallel.
-On macOS, the file-path part of the backup test runs only on Linux (Docker
+On macOS, backing up a path on the Mac itself is tested only on Linux (Docker
 Desktop's file sharing breaks restic's `O_NOATIME` reads); CI covers it.
 
 ## Run it locally

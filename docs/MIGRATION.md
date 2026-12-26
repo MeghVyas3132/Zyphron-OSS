@@ -96,9 +96,10 @@ zyphron adopt <project> <container> [--memory MB] [--cpus N] [--restart unless-s
 zyphron adopted list <project>   # its id, Compose labels and spec, recorded at the agent's next pass
 ```
 
-Zyphron connects it to the app network and sets limits live. It reports when
+Zyphron connects it to the project's network and sets limits live. It reports when
 the container stops, turns unhealthy, disappears or differs from what was
-recorded (recreated, another image, env, mounts or ports), and never starts,
+recorded (recreated, another image, env, mounts or ports), or when a network
+or limit cannot be applied, and never starts,
 restarts or recreates it. Its backups join Zyphron's (`databases:` in
 `backup.yaml`, see [INSTALL.md](INSTALL.md)); run `zyphron backup run` and
 `zyphron backup test` and check both pass before going on.

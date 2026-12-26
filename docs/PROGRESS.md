@@ -9,6 +9,11 @@ Updated at the end of every work session.
   version was moved off `main` to the deprecated `legacy-typescript` branch. CI green on amd64 + arm64.
 - Phase 1c is done, final review included (standards + spec over `6992bea..HEAD`; fixes listed under Done).
   Tasks 2-12 are done (Task 1 was dropped by the ruling in the plan).
+- 2026-12-26: fixes from the end-to-end audit, before any production use: a network per project and one for its
+  previews; a container that crashed once is healthy again; container logs capped (5 files of 10 MB); backups
+  scheduled by the agent, with retention, failure emails, named volumes, `backup list`, `restore` and
+  `restore-files`; one failing dump no longer skips the others; header rules and redirects per service;
+  settings that do not apply to an adopted container are reported.
 - Next: Phase 1d (dashboard) starts only with the owner's design session (a gate).
 - Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, reviewed
   (standards + spec over `a4d7166..0c3cb4b`), findings fixed with failing-first tests, CI green.
@@ -296,8 +301,8 @@ Full list with costs in the Phase 1b ledger and commits.
 - Previews get only `preview: env:`; production env never reaches them.
 - Check runs have no link to a page (there is no dashboard yet); their summary
   shows the last 50 log lines and `zyphron logs <run>`.
-- The master key is not in the backups: keep a copy elsewhere, or a restore
-  cannot read sealed credentials or env.
+- The master key is in the backups only when `paths` has `/etc/zyphron` (the sample does), and the restic
+  password then unlocks both: keep a copy of each elsewhere (INSTALL.md, Backups).
 
 ## Known small issues (deferred)
 - From the Phase 1b review:

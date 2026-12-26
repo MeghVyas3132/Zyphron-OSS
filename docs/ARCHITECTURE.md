@@ -100,8 +100,18 @@ live (`docker network connect`, `docker update`), and routes traffic to it, but
 never stops, restarts or recreates it. Only disaster recovery recreates it, from
 the recorded spec and the latest backup.
 
-**Disaster recovery.** `zyphron restore` on a fresh supported host: install the agent and
-system components, restore state from restic, and the agent reconciles every project.
+**Networks.** One Docker network per project and one for its previews; Caddy
+joins each. Projects reach each other only by an explicit `project:<name>`
+network, and previews never reach live containers.
+
+**Backups.** The agent runs them on a schedule, prunes old snapshots, tests a
+restore weekly and emails failures itself. `zyphron backup restore` fills a new
+database next to the live one, never over it.
+
+**Disaster recovery.** Today by hand: install the agent and system components on
+a fresh supported host, restore files and databases from restic
+([INSTALL.md](INSTALL.md#restoring)), and the agent reconciles every project.
+Planned: one command for all of it.
 
 ## 4. Security model
 
