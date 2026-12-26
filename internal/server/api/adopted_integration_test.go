@@ -23,7 +23,7 @@ func TestAdoptAPI(t *testing.T) {
 	e.call("POST", "/v1/projects/shop/adopted", `{"name":"legacy-db-1"}`, http.StatusConflict)
 	e.call("PUT", "/v1/plan", `{"containers":[],"routes":[],"adopted":[{"name":"x","project":"shop"}]}`, http.StatusBadRequest)
 	p := e.plan()
-	if len(p.Adopted) != 1 || p.Adopted[0].Name != "legacy-db-1" || p.Adopted[0].Spec != nil || p.Adopted[0].Networks[0] != "zyphron" {
+	if len(p.Adopted) != 1 || p.Adopted[0].Name != "legacy-db-1" || p.Adopted[0].Spec != nil || p.Adopted[0].Networks[0] != "zyphron-app-shop" {
 		t.Fatalf("plan after adopt %+v", p.Adopted)
 	}
 

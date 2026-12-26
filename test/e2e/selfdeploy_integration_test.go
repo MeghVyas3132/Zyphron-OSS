@@ -242,7 +242,7 @@ func TestE2ESelfDeploy(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			_ = agent.Run(agentCtx, agent.Config{
+			_ = agent.Run(agentCtx, agent.Config{Edge: "zy-e2e-self-caddy-" + suffix,
 				ServerURL: serverURL, Token: agentTok, StatePath: filepath.Join(stateDir, "plan.json"),
 				Interval: 2 * time.Second, LongPoll: 5 * time.Second, RetryMin: 200 * time.Millisecond, RetryMax: time.Second,
 				Runtime: rt, Probe: proxy.Prober{Addr: fmt.Sprintf("http://127.0.0.1:%d", probePort)},

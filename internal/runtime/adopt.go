@@ -9,6 +9,7 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
 
@@ -115,16 +116,19 @@ func (d *Docker) Inspect(ctx context.Context, ref string) (Inspected, error) {
 }
 
 // Connect attaches container id to network; already attached is not an error.
-func (d *Docker) Connect(ctx context.Context, network, id string) error {
+// The container's default route and published ports stay where they are: were
+// they to move to the new network, its open connections would break.
+func (d *Docker) Connect(ctx context.Context, name, id string) error {
 	in, err := d.Inspect(ctx, id)
 	if err != nil {
 		return err
 	}
-	if slices.Contains(in.Networks, network) {
+	if slices.Contains(in.Networks, name) {
 		return nil
 	}
-	if _, err := d.cli.NetworkConnect(ctx, network, client.NetworkConnectOptions{Container: id}); err != nil {
-		return fmt.Errorf("connect %s to %s: %w", id, network, err)
+	if _, err := d.cli.NetworkConnect(ctx, name, client.NetworkConnectOptions{Container: id,
+		EndpointConfig: &network.EndpointSettings{GwPriority: secondaryNetwork}}); err != nil {
+		return fmt.Errorf("connect %s to %s: %w", id, name, err)
 	}
 	return nil
 }

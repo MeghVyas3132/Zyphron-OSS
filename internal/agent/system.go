@@ -114,7 +114,7 @@ func byProfile(doc any, profile string) (any, error) {
 // the server plan's containers, networks and routes. A server container that
 // reuses a system service name is dropped and reported under that name.
 func MergeSystem(system, server plan.Plan) (plan.Plan, map[string]error) {
-	out := plan.Plan{Revision: server.Revision, Routes: server.Routes}
+	out := plan.Plan{Revision: server.Revision, Routes: server.Routes, ProjectNetworks: server.ProjectNetworks}
 	errs := map[string]error{}
 	taken := map[string]bool{}
 	for _, c := range system.Containers {

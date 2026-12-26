@@ -51,6 +51,11 @@ func (p Plan) Validate() error {
 		}
 		services[c.Service] = true
 	}
+	for _, n := range p.ProjectNetworks {
+		if !dockerName.MatchString(n) {
+			return fmt.Errorf("bad project network %q", n)
+		}
+	}
 	for _, a := range p.Adopted {
 		switch {
 		case !dockerName.MatchString(a.Name):

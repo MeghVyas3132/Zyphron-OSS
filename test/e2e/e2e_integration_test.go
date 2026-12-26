@@ -177,8 +177,14 @@ func dropNetwork(t *testing.T, rt *runtime.Docker, network string) {
 				_ = rt.Remove(ctx, o.ID)
 			}
 		}
-		if err := rt.RemoveNetwork(ctx, network); err != nil {
-			t.Logf("leaving network %s: %v", network, err)
+		names := []string{network}
+		if rt.Scope != "" { // the projects' networks its agent made
+			names, _ = rt.ManagedNetworks(ctx)
+		}
+		for _, n := range names {
+			if err := rt.RemoveNetwork(ctx, n); err != nil {
+				t.Logf("leaving network %s: %v", n, err)
+			}
 		}
 	})
 }

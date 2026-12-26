@@ -87,7 +87,7 @@ func ownerPart(p plan.Plan) plan.Plan {
 }
 
 func merge(owner, compiled plan.Plan) plan.Plan {
-	out := plan.Plan{Containers: owner.Containers, Services: compiled.Services, Adopted: compiled.Adopted,
+	out := plan.Plan{Containers: owner.Containers, Services: compiled.Services, Adopted: compiled.Adopted, ProjectNetworks: compiled.ProjectNetworks,
 		Routes: append(slices.Clone(owner.Routes), compiled.Routes...), Networks: slices.Clone(owner.Networks)}
 	for _, n := range compiled.Networks {
 		if n != "" && !slices.Contains(out.Networks, n) {
@@ -282,6 +282,10 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.Replicas = max(cfg.Replicas, 1)
 	if err := compile.CheckService(project, cfg); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := compile.CheckLinks(snap, cfg); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

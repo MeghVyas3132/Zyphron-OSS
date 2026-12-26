@@ -16,6 +16,8 @@ type Observed struct {
 	Image   string
 	Labels  map[string]string
 	Running bool
+	// Networks it is attached to, also while stopped (sorted).
+	Networks []string
 }
 
 // Runtime manages containers and networks. List returns every container on the
@@ -33,4 +35,16 @@ type Runtime interface {
 	// Healthy reports whether a container is ready: its health check passes, or
 	// it is running when it has no health check.
 	Healthy(ctx context.Context, id string) (bool, error)
+}
+
+// Networker attaches running containers to networks and lists the networks
+// Zyphron made (for Caddy, which joins every project's network).
+type Networker interface {
+	// Connect attaches container id to network without moving its default
+	// route or published ports; already attached is not an error.
+	Connect(ctx context.Context, network, id string) error
+	Disconnect(ctx context.Context, network, id string) error
+	// ManagedNetworks are the networks EnsureNetwork created.
+	ManagedNetworks(ctx context.Context) ([]string, error)
+	RemoveNetwork(ctx context.Context, name string) error
 }

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,10 +60,14 @@ func (d *Docker) List(ctx context.Context) ([]Observed, error) {
 		if len(s.Names) > 0 {
 			name = strings.TrimPrefix(s.Names[0], "/")
 		}
-		out = append(out, Observed{
+		o := Observed{
 			ID: s.ID, Name: name, Image: s.Image, Labels: s.Labels,
 			Running: s.State == container.StateRunning,
-		})
+		}
+		if s.NetworkSettings != nil {
+			o.Networks = slices.Sorted(maps.Keys(s.NetworkSettings.Networks))
+		}
+		out = append(out, o)
 	}
 	return out, nil
 }
@@ -169,12 +174,16 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 	if len(c.Networks) > 0 {
 		host.NetworkMode = container.NetworkMode(c.Networks[0])
 		netCfg = &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{}}
-		for _, n := range c.Networks {
+		for i, n := range c.Networks {
 			aliases := c.Aliases
 			if len(aliases) == 0 {
 				aliases = []string{c.Service}
 			}
-			netCfg.EndpointsConfig[n] = &network.EndpointSettings{Aliases: aliases}
+			ep := &network.EndpointSettings{Aliases: aliases}
+			if i > 0 {
+				ep.GwPriority = secondaryNetwork
+			}
+			netCfg.EndpointsConfig[n] = ep
 		}
 	}
 	res, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
@@ -216,11 +225,45 @@ func (d *Docker) EnsureNetwork(ctx context.Context, name string) error {
 	} else if !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("inspect network %s: %w", name, err)
 	}
-	_, err := d.cli.NetworkCreate(ctx, name, client.NetworkCreateOptions{
-		Driver: "bridge", Labels: map[string]string{"art.zyphron.managed": "true"},
-	})
+	labels := map[string]string{LabelManaged: "true"}
+	if d.Scope != "" {
+		labels[LabelScope] = d.Scope
+	}
+	_, err := d.cli.NetworkCreate(ctx, name, client.NetworkCreateOptions{Driver: "bridge", Labels: labels})
 	if err != nil && !cerrdefs.IsConflict(err) {
+		if strings.Contains(err.Error(), "address pools") {
+			err = fmt.Errorf("%w (Docker has no free subnet: add default-address-pools to /etc/docker/daemon.json, see docs/INSTALL.md)", err)
+		}
 		return fmt.Errorf("create network %s: %w", name, err)
+	}
+	return nil
+}
+
+// secondaryNetwork is the gateway priority of every network but a container's
+// first: its default route and published ports stay on the first one, whatever
+// the names (Docker 28 and later; older ones go by name).
+const secondaryNetwork = -1
+
+// ManagedNetworks implements Networker.
+func (d *Docker) ManagedNetworks(ctx context.Context) ([]string, error) {
+	res, err := d.cli.NetworkList(ctx, client.NetworkListOptions{Filters: client.Filters{}.Add("label", LabelManaged+"=true")})
+	if err != nil {
+		return nil, fmt.Errorf("list networks: %w", err)
+	}
+	var out []string
+	for _, n := range res.Items {
+		if n.Labels[LabelScope] == d.Scope {
+			out = append(out, n.Name)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// Disconnect implements Networker; not attached is not an error.
+func (d *Docker) Disconnect(ctx context.Context, network, id string) error {
+	if _, err := d.cli.NetworkDisconnect(ctx, network, client.NetworkDisconnectOptions{Container: id}); err != nil && !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("disconnect %s from %s: %w", id, network, err)
 	}
 	return nil
 }

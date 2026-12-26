@@ -71,7 +71,7 @@ func newAgentCmd() *cobra.Command {
 			// The token file may not exist yet (before `zyphron server init`): the agent
 			// then enforces system components only and picks the token up when it appears.
 			cfg := agent.Config{ServerURL: server, TokenFile: tokenFile, StatePath: state,
-				Interval: interval, Runtime: rt, System: system, Logger: log, Jobs: rt, JobSourceRoot: jobSources}
+				Interval: interval, Runtime: rt, System: system, Edge: caddyComponent, Logger: log, Jobs: rt, JobSourceRoot: jobSources}
 			if caddyAdmin != "" {
 				cfg.Proxy = proxy.Applier{
 					Client:       proxy.Client{Admin: caddyAdmin},

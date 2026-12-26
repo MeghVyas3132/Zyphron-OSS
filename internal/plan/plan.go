@@ -10,6 +10,10 @@ type Plan struct {
 	Services []Service `json:"services,omitempty"`
 	Routes   []Route   `json:"routes"`
 	Networks []string  `json:"networks,omitempty"`
+	// ProjectNetworks are the projects' own networks (one for production, one
+	// for previews). The agent creates them, connects Caddy to them so it can
+	// reach their containers, and removes those no longer listed.
+	ProjectNetworks []string `json:"project_networks,omitempty"`
 	// Adopted are containers Zyphron did not create and never stops, restarts,
 	// recreates or removes (design §7.17).
 	Adopted []Adopted `json:"adopted,omitempty"`

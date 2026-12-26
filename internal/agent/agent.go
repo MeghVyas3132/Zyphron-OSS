@@ -38,6 +38,7 @@ type Config struct {
 	RetryMax  time.Duration // backoff ceiling (default 30s)
 	Runtime   runtime.Runtime
 	Proxy     ProxyApplier // optional
+	Edge      string       // Caddy's component or container name (default DefaultEdge): it joins every project network
 	System    plan.Plan    // bootstrap components (LoadSystem), enforced even without a server plan
 	Reconcile Options      // zero value means DefaultOptions
 	Logger    *slog.Logger
@@ -87,6 +88,9 @@ func (c *Config) defaults() {
 	}
 	if c.Reconcile == (Options{}) {
 		c.Reconcile = DefaultOptions
+	}
+	if c.Edge == "" {
+		c.Edge = DefaultEdge
 	}
 	if c.Logger == nil {
 		c.Logger = slog.New(slog.DiscardHandler)
@@ -191,6 +195,12 @@ func Run(ctx context.Context, cfg Config) error {
 		if cfg.Proxy == nil || !have { // no server plan yet: leave Caddy's config alone
 			return nil
 		}
+		// Before any route needs it. A network Caddy cannot join must not hold
+		// up the other projects' routes: its own new version fails its probe
+		// (which goes through Caddy) and never gets traffic.
+		if err := connectEdge(ctx, cfg.Runtime, cfg.Edge, current.ProjectNetworks); err != nil {
+			log.Error("connect Caddy to project networks", "err", err)
+		}
 		routes, err := effectiveRoutes(ctx, cfg.Runtime, current, weights)
 		if err != nil {
 			return err
@@ -256,13 +266,20 @@ func Run(ctx context.Context, cfg Config) error {
 		effective, conflicts := MergeSystem(cfg.System, current)
 		// Without a server plan only system components are touched, so an empty,
 		// missing or unreadable state file never removes apps.
-		res := rec.Pass(ctx, effective, PassOptions{SystemOnly: !have, BeforeRetire: applyProxy})
+		res := rec.Pass(ctx, effective, PassOptions{SystemOnly: !have, BeforeRetire: applyProxy,
+			Join: map[string][]string{cfg.Edge: current.ProjectNetworks}})
 		for k, e := range conflicts {
 			res.Errors[k] = e
 		}
 		if _, failed := res.Errors["proxy"]; !failed {
 			if err := applyProxy(ctx); err != nil {
 				res.Errors["proxy"] = err
+			} else if have {
+				full := effective
+				full.Services, full.Adopted = current.Services, current.Adopted
+				if err := pruneNetworks(ctx, cfg.Runtime, cfg.Edge, full); err != nil {
+					log.Warn("remove unused networks", "err", err)
+				}
 			}
 		}
 		st := plan.Status{Revision: current.Revision, Started: res.Started, Replaced: res.Replaced,
