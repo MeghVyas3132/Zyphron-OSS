@@ -30,6 +30,8 @@ jobs:
         env:
           ZYPHRON_TEST_APPARMOR: zyphron-buildkit
         run: go test -race -tags integration -timeout 30m ./...
+      - name: edge handover rehearsal
+        run: make test-rehearsal
 
   caddy-image:
     strategy:

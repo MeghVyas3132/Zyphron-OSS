@@ -16,6 +16,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/proxy"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -70,6 +71,7 @@ func newAgentCmd() *cobra.Command {
 				return err
 			}
 			defer func() { _ = rt.Close() }()
+			rt.IPv6Network = edgeNetwork(system)
 			// The token file may not exist yet (before `zyphron server init`): the agent
 			// then enforces system components only and picks the token up when it appears.
 			cfg := agent.Config{ServerURL: server, TokenFile: tokenFile, StatePath: state,
@@ -155,4 +157,14 @@ func cloudflareRanges() []string {
 		out = append(out, p.String())
 	}
 	return out
+}
+
+// edgeNetwork is the network Caddy's published ports are on, "" without Caddy.
+func edgeNetwork(system plan.Plan) string {
+	for _, c := range system.Containers {
+		if c.Service == caddyComponent && len(c.Networks) > 0 {
+			return c.Networks[0]
+		}
+	}
+	return ""
 }

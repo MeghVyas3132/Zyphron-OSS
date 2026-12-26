@@ -29,6 +29,9 @@ type Docker struct {
 	// List shows only containers with it (see LabelScope). Production leaves
 	// it empty.
 	Scope string
+	// IPv6Network is created with IPv6 on: Caddy's, or every IPv6 visitor would
+	// appear with Docker's gateway address.
+	IPv6Network string
 
 	logMu     sync.Mutex
 	logDriver string // the daemon's default log driver, once known
@@ -229,7 +232,16 @@ func (d *Docker) EnsureNetwork(ctx context.Context, name string) error {
 	if d.Scope != "" {
 		labels[LabelScope] = d.Scope
 	}
-	_, err := d.cli.NetworkCreate(ctx, name, client.NetworkCreateOptions{Driver: "bridge", Labels: labels})
+	opts := client.NetworkCreateOptions{Driver: "bridge", Labels: labels}
+	if name == d.IPv6Network {
+		on := true
+		opts.EnableIPv6 = &on
+	}
+	_, err := d.cli.NetworkCreate(ctx, name, opts)
+	if err != nil && opts.EnableIPv6 != nil && !cerrdefs.IsConflict(err) {
+		opts.EnableIPv6 = nil // a host with IPv6 turned off has no IPv6 visitors either
+		_, err = d.cli.NetworkCreate(ctx, name, opts)
+	}
 	if err != nil && !cerrdefs.IsConflict(err) {
 		if strings.Contains(err.Error(), "address pools") {
 			err = fmt.Errorf("%w (Docker has no free subnet: add default-address-pools to /etc/docker/daemon.json, see docs/INSTALL.md)", err)

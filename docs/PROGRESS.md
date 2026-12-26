@@ -14,6 +14,9 @@ Updated at the end of every work session.
   scheduled by the agent, with retention, failure emails, named volumes, `backup list`, `restore` and
   `restore-files`; one failing dump no longer skips the others; header rules and redirects per service;
   settings that do not apply to an adopted container are reported.
+- 2026-12-26: the edge handover is redone on Docker's network ([README](../deploy/edge-handover/README.md)): a
+  temporary copy of Zyphron's Caddy carries the traffic while the two edges change places; visitors keep their
+  address, HTTP/3 and IPv6 are covered, and the switch, finish and undo are rehearsed under load.
 - Next: Phase 1d (dashboard) starts only with the owner's design session (a gate).
 - Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, reviewed
   (standards + spec over `a4d7166..0c3cb4b`), findings fixed with failing-first tests, CI green.
@@ -22,8 +25,7 @@ Updated at the end of every work session.
   volumes, command, further networks and cron jobs (run on the agent), `zyphron import compose` (reads the
   running containers; dry run unless `--apply`) and `import archive`, runbook [MIGRATION.md](MIGRATION.md) with
   the k6 check `test/k6/cutover.js`. An e2e test moves a web container and its Postgres end to end.
-  Left for Phase 2 itself (gated): the edge topology decision and its rehearsal (deploy/edge-handover is not
-  ready for production), the replica-VM rehearsal of each step, and running it on the server.
+  Left for Phase 2 itself (gated): running it on the server.
   Not built: metrics for adopted containers (a routed one is measured by its route like any host).
 - Known small issues worked down with TDD (2026-12-08): host clashes, release command timeout, replica trim,
   events queued before state, failed webhook redelivery, permanent email errors + Resend idempotency, FROM-line
@@ -310,8 +312,7 @@ Full list with costs in the Phase 1b ledger and commits.
 
 ## Gates that need the owner
 These are never done automatically:
-- Any change on the production server (Phase 1 staging site file, Phase 2 migration). Phase 2 also needs the
-  owner's call on the edge topology (deploy/edge-handover README) and a replica VM to rehearse on.
+- Any change on the production server (Phase 1 staging site file, Phase 2 migration).
 - Creating the GitHub App (`zyphron github setup`, then installing it on repositories),
   moving `zyphron.art` DNS to Cloudflare, creating API tokens.
 - Giving the server a public https URL for GitHub (a DNS name and a proxy route to

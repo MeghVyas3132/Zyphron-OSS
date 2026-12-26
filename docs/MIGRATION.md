@@ -5,11 +5,6 @@ Compose behind its own Caddy moves into Zyphron, one step at a time, with no
 failed request. Every step is rehearsed on a replica of the server first, has
 a check that must pass, and has an undo.
 
-> **Not ready for a production host yet.** Step 1 (the edge handover) is not
-> settled: see [deploy/edge-handover](../deploy/edge-handover/README.md). Until
-> it is, steps 2 to 5 can run behind the existing edge, which keeps owning
-> ports 80 and 443 and proxies each hostname as it does today.
-
 ## The check for every cutover
 
 From a machine outside the server, before the switch and until the watch

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/client"
+
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
@@ -153,5 +155,30 @@ func TestNetworksIsolateAndJoinLive(t *testing.T) {
 	obs, _ = rt.List(ctx)
 	if o, _ := findByID(obs, edge); o.Running || !slices.Contains(o.Networks, a) {
 		t.Fatalf("a stopped container lists %+v", o)
+	}
+}
+
+// Only Caddy's network has IPv6: visitors keep their address there, and apps
+// need none.
+func TestIPv6Network(t *testing.T) {
+	ctx := context.Background()
+	rt, err := NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "zy-v6-" + time.Now().Format("150405")
+	rt.Scope, rt.IPv6Network = base, base+"-edge"
+	for _, n := range []string{base + "-edge", base + "-app"} {
+		t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), n) })
+		if err := rt.EnsureNetwork(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+		in, err := rt.cli.NetworkInspect(ctx, n, client.NetworkInspectOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := n == rt.IPv6Network; in.Network.EnableIPv6 != want {
+			t.Errorf("%s: IPv6 %v, want %v", n, in.Network.EnableIPv6, want)
+		}
 	}
 }
