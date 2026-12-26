@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ import (
 type result struct {
 	OK       int            `json:"ok"`
 	Failed   int            `json:"failed"`
+	Retried  int            `json:"retried,omitempty"`
 	By       map[string]int `json:"by"`   // answers by who gave them
 	Last     string         `json:"last"` // who answered last
 	WrongIP  int            `json:"wrong_ip"`
@@ -45,6 +47,7 @@ func main() {
 	from6 := flag.String("from6", "", "this visitor's IPv6 address")
 	every := flag.Duration("every", 50*time.Millisecond, "pause between requests of each client")
 	h3 := flag.Bool("h3", true, "also HTTP/3")
+	forge := flag.Bool("forge", false, "claim another address in Cf-Connecting-Ip and X-Real-Ip")
 	live := flag.String("live", "", "file rewritten every second with the results so far")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -63,10 +66,21 @@ func main() {
 			c := &http.Client{Transport: rt, Timeout: 10 * time.Second}
 			for ctx.Err() == nil {
 				began := time.Now()
-				who, ip, err := get(c, scheme+"://"+*host+"/")
+				who, ip, err := get(c, scheme+"://"+*host+"/", *forge)
+				// The server promises it did nothing with a rejected HTTP/3 request
+				// (RFC 9114, 4.1.1): like a browser, ask again on a new connection.
+				var h3err *http3.Error
+				rejected := errors.As(err, &h3err) && h3err.ErrorCode == http3.ErrCodeRequestRejected
+				if rejected {
+					c.CloseIdleConnections()
+					who, ip, err = get(c, scheme+"://"+*host+"/", *forge)
+				}
 				took := time.Since(began)
 				mu.Lock()
 				r.LongestS = max(r.LongestS, took.Seconds())
+				if rejected {
+					r.Retried++
+				}
 				if err != nil {
 					r.Failed++
 					if len(r.Errors) < 5 {
@@ -97,7 +111,7 @@ func main() {
 			_, port, _ := net.SplitHostPort(addr)
 			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, net.JoinHostPort(a.addr, port))
 		}
-		start(a.v+"-http-fresh", a.addr, a.from, &http.Transport{DialContext: dial, DisableKeepAlives: true}, "http")
+		start(a.v+"-http-fresh", a.addr, a.from, &http.Transport{DialContext: dial, TLSClientConfig: conf(), DisableKeepAlives: true}, "http") // and follows a redirect to HTTPS
 		start(a.v+"-h1-keepalive", a.addr, a.from, &http.Transport{DialContext: dial, TLSClientConfig: conf(),
 			TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{}}, "https")
 		start(a.v+"-h1-fresh", a.addr, a.from, &http.Transport{DialContext: dial, TLSClientConfig: conf(), DisableKeepAlives: true}, "https")
@@ -135,8 +149,16 @@ func main() {
 	}
 }
 
-func get(c *http.Client, url string) (who, ip string, err error) {
-	resp, err := c.Get(url)
+func get(c *http.Client, url string, forge bool) (who, ip string, err error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return "", "", err
+	}
+	if forge {
+		req.Header.Set("Cf-Connecting-Ip", "6.6.6.6")
+		req.Header.Set("X-Real-Ip", "6.6.6.6")
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		return "", "", err
 	}

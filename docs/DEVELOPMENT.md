@@ -46,6 +46,18 @@
 | `make test-integration` | tests tagged `integration` against real Docker, Postgres, Caddy | Docker |
 | `make test-rehearsal` | the edge-handover rehearsal in a privileged Docker-in-Docker container | Docker |
 
+`test/rehearsal/migration.sh` rehearses [MIGRATION.md](MIGRATION.md) from
+`install.sh` to the last archived project. It changes the host's network and
+firewall, so run it only as root on a throwaway Ubuntu VM with Docker (Lima
+works). It takes a directory with `install.sh`, a release archive and its
+`checksums.txt` (`goreleaser release --snapshot --clean --skip=sign,sbom`), and
+`visitor` and `shop` built from `test/rehearsal`; the Caddy image of
+`deploy/caddy` must be in the VM's Docker under the tag that version asks for.
+
+`TestCaddyReloadKeepsNewConnections` needs Zyphron's Caddy:
+`docker build -t zyphron-caddy:ci deploy/caddy`, then
+`ZYPHRON_CADDY_IMAGE=zyphron-caddy:ci`.
+
 Integration and rehearsal tests pull `postgres:17-alpine`, `caddy:2.11-alpine`,
 `traefik/whoami:v1.10`, `restic/restic:0.18.1`, `axllent/mailpit:v1.27`,
 `docker:29-dind`, zot, `moby/buildkit:v0.35.1-rootless` and `golang:1.25-alpine`

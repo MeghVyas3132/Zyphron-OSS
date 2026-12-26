@@ -45,6 +45,9 @@ The undo is the same three steps with the two edges swapped.
     - {host_ip: 127.0.0.1, host: 8444, container: 443}
   ```
 
+  and it has `update: recreate` (the shipped file does). Without it the agent
+  refuses to change the ports, and says so in `journalctl -u zyphron-agent`.
+
 - It has every site the old edge has, and **valid certificates for all of
   them**. ACME challenges reach whichever edge owns ports 80 and 443, so it
   cannot get them by itself yet: copy the old Caddy's `/data/caddy/certificates`
@@ -65,6 +68,7 @@ sudo -E ./handover.sh switch
 docker stop -t 60 <old-edge>
 # in /etc/zyphron/system.yaml: zyphron-caddy's ports back to 80, 443 and 443/udp
 sudo systemctl restart zyphron-agent
+docker ps --filter label=art.zyphron.service=zyphron-caddy   # publishes 80 and 443?
 sudo -E ./handover.sh finish
 ```
 

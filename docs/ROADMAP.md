@@ -51,8 +51,8 @@ rolled back automatically with an email showing why; Zyphron deploys itself at
 ## Phase 2 — Migration
 Tools ✅ 2026-12-08 ([plan](plans/2026-12-08-phase-2-migration.md), [runbook](MIGRATION.md)): adopted
 containers, their backups, services with volumes/networks/cron, `zyphron import compose` and
-`import archive`, the k6 cutover check. Left: the edge topology decision, the replica-VM rehearsal,
-and the migration on the server.
+`import archive`, the k6 cutover check. The edge topology is
+decided and the runbook passes on a replica VM (2026-12-26). Left: the migration on the server.
 
 - Adopted containers: take over running stateful containers permanently, never restarting them.
 - Edge topology: decide how Zyphron's Caddy is networked (host network, or DNAT

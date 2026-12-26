@@ -34,13 +34,65 @@ and how to undo it.
 
 ### 1. Edge handover
 
-Follow [deploy/edge-handover](../deploy/edge-handover/README.md): Zyphron's
-Caddy gets the same sites and the old certificates, listens on alternate
-ports, and a firewall redirect moves 80 and 443 to it.
+Zyphron's Caddy first runs beside the old edge with every site it has, still
+going to the **old containers**; then the ports change hands. No app moves yet.
 
-- **Check:** k6 on each hostname through the switch; `handover.sh` verifies
-  HTTP and every certificate before and after.
-- **Undo:** `rollback.sh` after starting the old edge again.
+1. In `/etc/zyphron/system.yaml` give `zyphron-caddy` the ports
+   127.0.0.1:8081 and 127.0.0.1:8444 before the agent's first start.
+2. A domain behind Cloudflare's proxy needs `zyphron dns set cloudflare` now
+   (see [INSTALL.md](INSTALL.md#behind-cloudflares-proxy)), while restarting
+   Zyphron's Caddy disturbs nobody, and later
+   `zyphron projects cloudflare <project> on`.
+3. Adopt every container that serves a site. Zyphron only connects it to its
+   network:
+
+   ```sh
+   zyphron projects create shop
+   zyphron adopt shop shop-app-1
+   ```
+
+4. Write one route per site into `plan.json`, with the headers and redirects of
+   the old configuration, and apply it. Keep the file: steps 2 and 4 edit it.
+
+   ```json
+   {"containers": [], "routes": [{
+     "hosts": ["shop.example.com"],
+     "http": {
+       "request_headers": {"Cf-Connecting-Ip": "", "X-Real-IP": "{client_ip}"},
+       "redirects": [{"from": "/old", "to": "/new", "status": 301}]
+     },
+     "upstreams": [{"service": "shop-app-1", "port": 8080, "weight": 1}]
+   }]}
+   ```
+
+   ```sh
+   zyphron plan apply -f plan.json
+   ```
+
+   `"cloudflare": true` on a route believes the visitor's address Cloudflare
+   sends. Plain `http://` is redirected to HTTPS, and a hostname without a route
+   gets 404: a catch-all site of the old edge does not come along.
+5. Copy the old edge's certificates (it still owns port 80, so Zyphron's Caddy
+   cannot get its own):
+
+   ```sh
+   docker run --rm -v <old caddy data volume>:/old:ro -v zyphron-caddy-data:/new alpine:3.22 \
+     sh -c 'mkdir -p /new/caddy && cp -a /old/caddy/certificates /new/caddy/'
+   ```
+
+6. Compare each site on both edges: status, headers, redirects.
+
+   ```sh
+   curl -sI --resolve <hostname>:8444:127.0.0.1 https://<hostname>:8444/
+   ```
+
+7. Hand the ports over with
+   [deploy/edge-handover](../deploy/edge-handover/README.md): `switch`, stop the
+   old edge, real ports for Zyphron's Caddy, `finish`.
+
+- **Check:** k6 on each hostname through the switch; `handover.sh` itself
+  checks every site before it moves traffic and after.
+- **Undo:** the same commands with the edges swapped (see its README).
 
 ### 2. Stateless apps (monitoring and the smaller services)
 
@@ -63,21 +115,29 @@ so the names it used still resolve. Then, per hostname:
 zyphron domains add <project>/<service> <hostname>   # verified at once: DNS already points here
 ```
 
-With Zyphron's Caddy at the edge, the hostname moves to the new service when
-the domain is verified. Behind the old edge, point that site's `reverse_proxy`
-at Zyphron's Caddy and reload the old edge gracefully.
+The hostname moves to the new service when the domain is verified: a project's
+domain goes before the route in `plan.json`, which stays as the way back. Header
+rules in `plan.json` do not follow; give them to the service **before** adding
+the domain:
+
+```sh
+zyphron services set <project>/<service> --request-header '-Cf-Connecting-Ip' --request-header 'X-Real-IP: {client_ip}'
+```
 
 - **Check:** k6 on the hostname through the move and the watch period.
-- **Then:** stop the old container (`docker stop <container>`; not `docker
-  compose down`, which would also remove adopted containers), and once the
-  whole project runs on Zyphron:
+- **Then:** take its route out of `plan.json`, `zyphron plan apply -f plan.json`,
+  `zyphron adopted forget <project> <container>` (refused while it is still
+  routed), and stop the old container (`docker stop <container>`; not `docker
+  compose down`, which would also remove adopted containers). Once the whole
+  project runs on Zyphron:
 
   ```sh
   zyphron import archive <compose-project> --into <project>
   ```
 
   The Compose directory becomes `<dir>.migrated-<date>` with its compose files
-  renamed `*.migrated`, so `docker compose` cannot run in either place.
+  renamed `*.migrated`, so `docker compose` cannot run in either place. It is
+  refused while a container still mounts files from the directory.
 - **Undo:** `zyphron domains remove <project> <hostname>` (the old container
   is still there until you stop it: start it again with `docker start`).
 
@@ -135,6 +195,13 @@ Zyphron (`zyphron events` shows a failure; a pass is silent).
 - No Compose project is left that is not archived.
 
 ## Rehearsal on the replica
+
+`test/rehearsal/migration.sh` does all of the above on a throwaway Ubuntu VM
+with three generic Compose projects, each step undone and done again, under
+constant load with an 80 ms round trip (see
+[DEVELOPMENT.md](DEVELOPMENT.md#tests)). It passes only with no failed request,
+every visitor's own address, every confirmed write in the database and a
+database that never restarted. Then rehearse your own projects:
 
 The replica is a VM with the server's OS and architecture, the same Compose
 projects and dummy data. For each step, on the replica:

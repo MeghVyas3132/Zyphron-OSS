@@ -27,15 +27,26 @@ tls=(curl -s -o /dev/null -m 5 -w '%{http_code}')
 
 running() { [[ $(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) == true ]]; }
 
+# The agent's name for its Caddy ends in a hash that changes with its settings.
+find_edge() {
+  local n
+  docker inspect "$EDGE" >/dev/null 2>&1 && return
+  n=$(docker ps --filter "label=art.zyphron.system=true" --filter "label=art.zyphron.service=$EDGE" --format '{{.Names}}')
+  [[ $n != *$'\n'* ]] || die "two $EDGE containers are running: the agent is replacing it; try again in a moment"
+  EDGE=${n:-$EDGE}
+}
+
 # gateway NAME: the network that holds the container's default route.
 gateway() {
   docker inspect -f '{{range $n, $e := .NetworkSettings.Networks}}{{$e.GwPriority}} {{$n}}{{"\n"}}{{end}}' "$1" |
     sort -k1,1nr -k2,2 | awk 'NF {print $2; exit}'
 }
-address() { # NAME 4|6
-  local field=IPAddress
+address() { # NAME 4|6: "" when it has none
+  local field=IPAddress a
   [[ $2 == 6 ]] && field=GlobalIPv6Address
-  docker inspect -f "{{with index .NetworkSettings.Networks \"$(gateway "$1")\"}}{{.$field}}{{end}}" "$1"
+  a=$(docker inspect -f "{{with index .NetworkSettings.Networks \"$(gateway "$1")\"}}{{.$field}}{{end}}" "$1") || return
+  # Docker 29 prints "invalid IP" for an address that is not set.
+  case $a in *[.:]*) echo "$a" ;; esac
 }
 
 # serves ADDRESS: HTTP answers there, and every site over HTTPS.
@@ -142,17 +153,21 @@ verify_public() {
 }
 
 start_copy() {
-  local nets n first image cfg file
+  local nets n first image cfg file sysctls=()
+  find_edge
   running "$EDGE" || die "$EDGE is not running; nothing changed"
   docker rm -f "$TEMP" >/dev/null 2>&1 || true
   image=$(docker inspect -f '{{.Image}}' "$EDGE")
   first=$(gateway "$EDGE")
+  while read -r n; do
+    [[ -z $n ]] || sysctls+=(--sysctl "$n")
+  done < <(docker inspect -f '{{range $k, $v := .HostConfig.Sysctls}}{{$k}}={{$v}}{{println}}{{end}}' "$EDGE")
   cfg=$(docker exec "$EDGE" cat /config/caddy/autosave.json) || die "cannot read the configuration $EDGE runs; nothing changed"
   # The same certificates (Caddy instances may share their storage) and
   # configuration. Its own admin socket and access log: neither directory is
   # mounted. The environment holds the DNS token: never on a command line.
   docker create --name "$TEMP" --label "$TAG=true" --restart unless-stopped --memory 512m \
-    --log-opt max-size=10m --log-opt max-file=2 \
+    --log-opt max-size=10m --log-opt max-file=2 "${sysctls[@]}" \
     --network "name=$first,gw-priority=1" \
     --env-file <(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$EDGE" | grep .) \
     --mount "type=volume,source=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$EDGE"),target=/data" \

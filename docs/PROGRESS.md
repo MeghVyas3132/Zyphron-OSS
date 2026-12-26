@@ -17,6 +17,17 @@ Updated at the end of every work session.
 - 2026-12-26: the edge handover is redone on Docker's network ([README](../deploy/edge-handover/README.md)): a
   temporary copy of Zyphron's Caddy carries the traffic while the two edges change places; visitors keep their
   address, HTTP/3 and IPv6 are covered, and the switch, finish and undo are rehearsed under load.
+- 2026-12-26: the whole migration runbook passes on an Ubuntu 22.04 arm64 VM (`test/rehearsal/migration.sh`):
+  18,648 requests with an 80 ms round trip, none failed, the database never restarted. It found and fixed:
+  - every deploy could drop visitors whose connection was still being set up: Caddy shuts the old
+    configuration's servers down on each reload. Zyphron's Caddy build waits for them
+    (`deploy/caddy/graceful-reload.patch`) and is now the default; Linux moves the waiting connections over
+  - `zyphron dns set` was never applied: Caddy had no `update: recreate`, which also counted as a change itself
+  - `adopted forget` of a container the plan still routed to blocked every later plan; now refused
+  - backups naming `zyphron-postgres`, and `handover.sh`, did not find the containers the agent names with a suffix
+  - `handover.sh` took Docker 29's "invalid IP" for an address, so the undo refused
+  - the agent's directory did not exist before the first plan, so the documented backup failed
+  - the Windows CLI did not build, which stopped every release
 - Next: Phase 1d (dashboard) starts only with the owner's design session (a gate).
 - Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, reviewed
   (standards + spec over `a4d7166..0c3cb4b`), findings fixed with failing-first tests, CI green.
@@ -216,13 +227,6 @@ Updated at the end of every work session.
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
-- The edge handover is **not ready for a production host**: it is rehearsed with
-  Zyphron's Caddy on the host network, but `system.yaml` runs it as a bridge
-  container (client IPs, docker-proxy, UDP/443, IPv6 and the permanent step are
-  not settled). Roadmap task "edge topology" before Phase 2. Cost if wrong: none
-  until someone runs it on a real host first; its README says not to.
-- Phase 0 rehearses on Docker-in-Docker, not a VM; an Ubuntu 22.04 arm64 VM
-  rehearsal comes before Phase 2.
 - The Caddy admin API is a Unix socket, so app containers cannot reconfigure it.
 - Backups are two restic snapshots (database, files); a dump that fails part-way
   is forgotten.
