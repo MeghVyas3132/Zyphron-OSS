@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -26,6 +27,7 @@ type env struct {
 
 func setup(t *testing.T, password string) env {
 	t.Helper()
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
 	d, err := runtime.NewDocker()
@@ -190,5 +192,176 @@ func TestBackupAdoptedDatabase(t *testing.T) {
 	// Its restore test fails: it has no snapshot.
 	if err := RestoreTest(e.ctx, e.d, e.target, broken.Databases); err == nil || !strings.Contains(err.Error(), "gone") {
 		t.Fatalf("restore test of a database never backed up: %v", err)
+	}
+}
+
+func psql(t *testing.T, e env, container, db, sql string) string {
+	t.Helper()
+	var out, errb bytes.Buffer
+	if code, err := e.d.Exec(e.ctx, container, []string{"psql", "-U", "zyphron", "-d", db, "-v", "ON_ERROR_STOP=1", "-tAc", sql}, nil, &out, &errb); err != nil || code != 0 {
+		t.Fatalf("psql %s: code=%d err=%v %s", sql, code, err, errb.String())
+	}
+	return strings.TrimSpace(out.String())
+}
+
+// Zyphron's own database failing must not cost the apps their backups.
+func TestZyphronDumpFailureKeepsTheOthers(t *testing.T) {
+	e := setup(t, "right")
+	if err := Init(e.ctx, e.d, e.target); err != nil {
+		t.Fatal(err)
+	}
+	src := Sources{PostgresContainer: "zy-no-such-container", DBName: "zyphron", DBUser: "zyphron",
+		Databases: []Database{{Name: "shop", Container: e.pg, DB: "zyphron", User: "zyphron"}}}
+	if _, err := Run(e.ctx, e.d, e.target, src); err == nil || !strings.Contains(err.Error(), "zyphron") {
+		t.Fatalf("the failure is not reported: %v", err)
+	}
+	snaps, err := Snapshots(e.ctx, e.d, e.target)
+	if err != nil || len(snaps) != 1 || snaps[0].Tags[0] != TagDatabase+"-shop" {
+		t.Fatalf("snapshots %+v %v", snaps, err)
+	}
+}
+
+// Restores go to a new or empty database, never over data; one that fails
+// part-way leaves nothing behind.
+func TestRestoreDatabase(t *testing.T) {
+	e := setup(t, "right")
+	if err := Init(e.ctx, e.d, e.target); err != nil {
+		t.Fatal(err)
+	}
+	psql(t, e, e.pg, "zyphron", "create table notes(body text); insert into notes values ('first')")
+	src := Sources{PostgresContainer: e.pg, DBName: "zyphron", DBUser: "zyphron"}
+	first, err := Run(e.ctx, e.d, e.target, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	psql(t, e, e.pg, "zyphron", "update notes set body = 'second'")
+	if _, err := Run(e.ctx, e.d, e.target, src); err != nil {
+		t.Fatal(err)
+	}
+	restore := func(snapshot, into string) error {
+		_, err := RestoreDatabase(e.ctx, e.d, e.target, src, Restore{Name: "zyphron", Snapshot: snapshot, Into: into})
+		return err
+	}
+	if err := restore("", "back"); err != nil {
+		t.Fatal(err)
+	}
+	if got := psql(t, e, e.pg, "back", "select body from notes"); got != "second" {
+		t.Fatalf("latest: %q", got)
+	}
+	if err := restore(first, "older"); err != nil {
+		t.Fatal(err)
+	}
+	if got := psql(t, e, e.pg, "older", "select body from notes"); got != "first" {
+		t.Fatalf("a chosen snapshot: %q", got)
+	}
+	// Never over data.
+	psql(t, e, e.pg, "zyphron", "update notes set body = 'live'")
+	if err := restore("", "zyphron"); err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Fatalf("restored over a live database: %v", err)
+	}
+	if got := psql(t, e, e.pg, "zyphron", "select body from notes"); got != "live" {
+		t.Fatalf("the live database changed: %q", got)
+	}
+	// Into a database that exists and is empty (a rebuilt server).
+	psql(t, e, e.pg, "zyphron", "create database fresh")
+	if err := restore("", "fresh"); err != nil {
+		t.Fatal(err)
+	}
+	if err := restore("deadbeef", "nope"); err == nil {
+		t.Fatal("an unknown snapshot was accepted")
+	}
+	for _, bad := range []string{"-x", "a b", "a;b"} {
+		if err := restore("", bad); err == nil {
+			t.Fatalf("database name %q accepted", bad)
+		}
+	}
+	if got := psql(t, e, e.pg, "zyphron", "select count(*) from pg_database where datname = 'nope'"); got != "0" {
+		t.Fatal("a failed restore left a database behind")
+	}
+}
+
+// ownedTempDir is a temporary directory a restore may fill with root's files:
+// they are handed to the test's user before Go deletes it.
+func ownedTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		owner := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
+		if out, err := exec.Command("docker", "run", "--rm", "-v", dir+":/d", "postgres:17-alpine", "chown", "-R", owner, "/d").CombinedOutput(); err != nil {
+			t.Errorf("hand %s over: %v %s", dir, err, out)
+		}
+	})
+	return dir
+}
+
+// Named volumes are backed up and restored; a missing one is an error, not an
+// empty snapshot. Old snapshots go, per source.
+func TestVolumesAndRetention(t *testing.T) {
+	e := setup(t, "right")
+	if err := Init(e.ctx, e.d, e.target); err != nil {
+		t.Fatal(err)
+	}
+	vol := fmt.Sprintf("zy-backup-%d", time.Now().UnixNano())
+	root := e.target
+	root.User = ""
+	id, err := e.d.StartJob(e.ctx, vol, runtime.Job{Image: "postgres:17-alpine", Binds: []string{vol + ":/v"},
+		Cmd: []string{"sh", "-c", "echo object > /v/file && sleep 300"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = e.d.Remove(context.Background(), id)
+		_ = exec.Command("docker", "volume", "rm", vol).Run()
+	})
+	src := Sources{PostgresContainer: e.pg, DBName: "zyphron", DBUser: "zyphron", Volumes: []string{vol}}
+	for range 3 {
+		if _, err := Run(e.ctx, e.d, root, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byPath := src // a host path: the volume's own directory
+	out, err := exec.Command("docker", "volume", "inspect", "-f", "{{.Mountpoint}}", vol).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath.Volumes, byPath.Paths = nil, []string{strings.TrimSpace(string(out))}
+	if _, err := Run(e.ctx, e.d, root, byPath); err != nil {
+		t.Fatalf("host path: %v", err)
+	}
+	pathDir := filepath.Join(ownedTempDir(t), "p")
+	if err := RestoreFiles(e.ctx, e.d, root, "", pathDir); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(pathDir, "src", byPath.Paths[0], "file")); err != nil || string(b) != "object\n" {
+		t.Fatalf("restored path %q %v", b, err)
+	}
+	if _, err := Run(e.ctx, e.d, root, src); err != nil { // the volume again, as the latest
+		t.Fatal(err)
+	}
+	missing := src
+	missing.Volumes = []string{vol + "-typo"}
+	if _, err := Run(e.ctx, e.d, root, missing); err == nil || !strings.Contains(err.Error(), "typo") {
+		t.Fatalf("a missing volume: %v", err)
+	}
+	missing.Volumes, missing.Paths = nil, []string{"/zy-no-such-path"}
+	if _, err := Run(e.ctx, e.d, root, missing); err == nil {
+		t.Fatal("a missing path was backed up as empty")
+	}
+	if err := Forget(e.ctx, e.d, root, src, Keep{Daily: 1}); err != nil {
+		t.Fatal(err)
+	}
+	snaps, err := Snapshots(e.ctx, e.d, root)
+	if err != nil || len(snaps) != 2 { // one database, one files
+		t.Fatalf("after retention: %d snapshots %+v %v", len(snaps), snaps, err)
+	}
+	dir := filepath.Join(ownedTempDir(t), "out")
+	if err := RestoreFiles(e.ctx, e.d, root, "", dir); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "volumes", vol, "file")); err != nil || string(b) != "object\n" {
+		t.Fatalf("restored %q %v", b, err)
+	}
+	if err := RestoreFiles(e.ctx, e.d, root, "", dir); err == nil {
+		t.Fatal("restored over existing files")
 	}
 }

@@ -137,7 +137,7 @@ func TestImportComposeProject(t *testing.T) {
 		t.Fatalf("env not carried over: %v %s", err, out)
 	}
 
-	// The database: on the app network, its spec recorded, never restarted.
+	// The database: on its project's network, its spec recorded, never restarted.
 	waitFor(t, 60*time.Second, "the adopted database recorded", func() bool {
 		list, _ := store.ListAdopted(ctx, "shop")
 		return len(list) == 1 && list[0].Spec != nil && list[0].ID == dbID && list[0].ComposeService == "db"
@@ -146,7 +146,7 @@ func TestImportComposeProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(dbAfter.Networks, appNet) || !dbAfter.Started.Equal(dbBefore.Started) || !dbAfter.Running {
+	if !slices.Contains(dbAfter.Networks, appNet+"-app-shop") || !dbAfter.Started.Equal(dbBefore.Started) || !dbAfter.Running {
 		t.Fatalf("adopted database %+v (was started %v)", dbAfter, dbBefore.Started)
 	}
 }

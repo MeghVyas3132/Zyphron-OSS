@@ -128,9 +128,10 @@ sudo systemctl restart zyphron-agent
 ```
 
 The token is sealed with the master key, like every stored credential (run
-`server init` first). The agent then runs Zyphron's Caddy build
-(`ghcr.io/meghvyas3132/zyphron-caddy`, published with each release), with the
-token in its environment through a file on tmpfs (`/run/zyphron`), never in
+`server init` first). Restarting the agent replaces Caddy, so sites do not answer
+for a moment; [deploy/edge-handover](../deploy/edge-handover/README.md) avoids
+that. The agent then runs the Zyphron Caddy of its own release
+(`ghcr.io/meghvyas3132/zyphron-caddy`), with the token in its environment through a file on tmpfs (`/run/zyphron`), never in
 Caddy's config or the plan. `sudo zyphron dns unset` goes back to one
 certificate per name.
 
@@ -199,7 +200,7 @@ ZYPHRON_RESEND_KEY_FILE=/etc/zyphron/secrets/resend.key
 
 ZYPHRON_MAIL_FROM="Zyphron <ops@example.com>"
 ZYPHRON_MAIL_TO=you@example.com
-# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised, host pressure, certificates)
+# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised, host pressure, certificates, cron jobs, backups)
 ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
 ```
 
@@ -233,7 +234,7 @@ images. A project keeps three previews: a fourth removes the oldest.
 Previews do not get the service's environment: anyone who can open a pull
 request runs code in them, so production's secrets stay out. They get only
 the literal values under `preview: env:` in `zyphron.yaml` (point them at a
-test database, never production); `preview: enabled: false` turns previews off. Pull requests from forks are ignored. `zyphron run shop/web`
+test database outside the server: previews cannot reach its containers); `preview: enabled: false` turns previews off. Pull requests from forks are ignored. `zyphron run shop/web`
 runs the deploy branch by hand. The app's private key and webhook secret are
 stored encrypted with the master key (`/etc/zyphron/secrets/master.key`).
 
@@ -311,13 +312,56 @@ sudo install -m 0644 deploy/systemd/zyphron-watch.service /etc/systemd/system/
 sudo systemctl enable --now zyphron-watch
 ```
 
+## Header rules and redirects
+
+Each service can have header rules and redirects, which Caddy applies to all of
+its hosts at once, without a deploy (previews get none):
+
+```sh
+zyphron services set shop/web \
+  --request-header 'X-Real-IP: {client_ip}' --request-header '-Cf-Connecting-Ip' \
+  --response-header 'X-Frame-Options: DENY' \
+  --redirect 'www.shop.example/* https://shop.example/* 308' --redirect '/old /new 301'
+zyphron services set shop/web --clear http    # remove them all
+```
+
+The three flags together replace the service's whole set of rules, so give all
+of them each time. `-NAME` removes a header; `{client_ip}`, `{host}` and
+`{scheme}` are filled in and any other brace is plain text. A redirect is
+`FROM TO [STATUS]` (302 by default): one path, or everything under one with
+`/*`, optionally on one host. The query is kept.
+
+## Networks between projects
+
+Each project's containers share a network of their own
+(`<network>-app-<project>`), and its previews another
+(`<network>-preview-<project>`). Containers of different projects cannot reach
+each other, and a preview, which runs code from a pull request, cannot reach
+the project's live containers or databases: give previews a test database
+outside the server. To let a service reach another project on purpose:
+
+```sh
+zyphron services set shop/web --network project:billing
+```
+
+Docker's default address pools hold about 30 networks. For more projects, add
+to `/etc/docker/daemon.json` before installing (Docker must restart to read it,
+which restarts containers unless `live-restore` is on):
+
+```json
+{"default-address-pools": [{"base": "10.201.0.0/16", "size": 24}]}
+```
+
+On an existing install, upgrade the agent before the server: the server's plans
+name networks that an older agent does not create.
+
 ## Backups
 
 Create `/etc/zyphron/backup.yaml` (any restic repository: a local path, S3,
-SFTP), then:
+SFTP), then create the repository and take and test the first backup:
 
 ```sh
-zyphron backup init && zyphron backup run && zyphron backup test
+sudo zyphron backup init && sudo zyphron backup run && sudo zyphron backup test
 ```
 
 ```yaml
@@ -325,12 +369,20 @@ target:
   repo: s3:https://<endpoint>/<bucket>/zyphron
   password_file: /etc/zyphron/secrets/restic-password
   env: {AWS_ACCESS_KEY_ID: "...", AWS_SECRET_ACCESS_KEY: "..."}
+# All optional; these are the defaults. "off" turns a schedule off.
+schedule: "0 3 * * *"        # five-field cron
+test_schedule: "30 4 * * 0"  # restores the latest backup into throwaway containers
+timezone: UTC
+keep: {daily: 7, weekly: 4, monthly: 6}   # snapshots kept of each source
 sources:
   postgres_container: zyphron-postgres
   db_name: zyphron
   db_user: zyphron
-  paths: [/etc/zyphron]
-  # Optional: adopted app databases, each with its own snapshots and restore test.
+  paths: [/etc/zyphron, /var/lib/zyphron/agent]
+  # Named Docker volumes, copied as they are at that moment. Certificates live
+  # in Caddy's. Databases belong below, not here.
+  volumes: [zyphron-caddy-data]
+  # Adopted app databases, each with its own snapshots and restore test.
   databases:
     - name: shop                 # snapshots tagged zyphron-db-shop
       container: legacy-db-1     # the adopted Postgres container
@@ -339,6 +391,48 @@ sources:
       restore_image: postgres:16-alpine   # its major version or newer (default postgres:17-alpine)
 ```
 
-`zyphron backup test` restores Zyphron's database (it must have `schema_migrations` rows) and each
-listed database (it must have tables) into throwaway containers. A database that fails to back up
-or restore does not stop the others; the command fails and names it.
+**Keep two things somewhere other than this server:** the restic password (a
+backup cannot be read without it) and the master key
+(`/etc/zyphron/secrets/master.key`; without it the restored database's
+credentials and environment stay sealed). With `/etc/zyphron` in `paths` both
+are also inside the backup, encrypted with the restic password: whoever has
+that password and the repository can read everything.
+
+The agent backs up on the schedule, also while Zyphron's server is down, and
+reads changes to the file within a minute. A backup missed while the machine
+was off runs when it is back. Old snapshots are removed after each backup.
+A failure is emailed at once, retried every hour, emailed again each day it
+lasts, and once more when it passes. Each source is backed up whatever happens
+to the others, and a path or volume that does not exist is a failure, not an
+empty backup.
+
+`zyphron backup test` restores Zyphron's database (it must have
+`schema_migrations` rows) and each listed database (it must have tables) into
+throwaway containers.
+
+### Restoring
+
+```sh
+sudo zyphron backup list                      # every snapshot
+sudo zyphron backup restore shop              # the latest, into app_restored_<time>
+sudo zyphron backup restore shop --snapshot 1a2b3c4d --into app_monday
+sudo zyphron backup restore-files /root/restored   # src/<path> and volumes/<name>
+```
+
+A restore never touches the live database: it fills a new one next to it, in
+the same Postgres, and refuses one that has tables. If it fails, nothing is
+left behind. Check the restored database, then switch, with the app stopped:
+
+```sql
+-- in psql, connected to the database "postgres"
+alter database app rename to app_broken;
+alter database app_restored_20260102_030405 rename to app;
+```
+
+or point the app's database URL at the new name. For Zyphron's own database
+(`backup restore zyphron`), stop the server first. Files are never put back in
+place for you: copy what you need out of the directory.
+
+On a new server: install Zyphron, write `backup.yaml` with the same repository
+and password, run `backup restore-files` and put `master.key` back, then
+restore the databases. Rebuilding a whole server with one command is not built.

@@ -86,9 +86,12 @@ func ownerPart(p plan.Plan) plan.Plan {
 	return out
 }
 
+// merge puts the compiled routes first: Caddy takes the first that matches, so
+// a project's domain takes a host over from the owner's plan, and gives it
+// back when it is removed.
 func merge(owner, compiled plan.Plan) plan.Plan {
-	out := plan.Plan{Containers: owner.Containers, Services: compiled.Services, Adopted: compiled.Adopted,
-		Routes: append(slices.Clone(owner.Routes), compiled.Routes...), Networks: slices.Clone(owner.Networks)}
+	out := plan.Plan{Containers: owner.Containers, Services: compiled.Services, Adopted: compiled.Adopted, ProjectNetworks: compiled.ProjectNetworks,
+		Routes: append(slices.Clone(compiled.Routes), owner.Routes...), Networks: slices.Clone(owner.Networks)}
 	for _, n := range compiled.Networks {
 		if n != "" && !slices.Contains(out.Networks, n) {
 			out.Networks = append(out.Networks, n)
@@ -264,7 +267,7 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	fields := map[string]any{"port": &cfg.Port, "replicas": &cfg.Replicas, "strategy": &cfg.Strategy, "policy": &cfg.Policy,
 		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "max_memory_mb": &cfg.MaxMemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath,
 		"release_command": &cfg.ReleaseCommand, "require_tests": &cfg.RequireTests, "volumes": &cfg.Volumes, "command": &cfg.Command,
-		"networks": &cfg.Networks, "cron": &cfg.Cron}
+		"networks": &cfg.Networks, "cron": &cfg.Cron, "http": &cfg.HTTP}
 	if _, ok := raw["hosts"]; ok {
 		writeError(w, http.StatusBadRequest, "custom domains are verified before they are routed: use `zyphron domains add "+project+" <host>`")
 		return
@@ -275,6 +278,9 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "unknown field "+strconv.Quote(k))
 			return
 		}
+		if k == "http" {
+			cfg.HTTP = nil // the rules are replaced as a whole
+		}
 		if err := json.Unmarshal(v, dst); err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("%s: %v", k, err))
 			return
@@ -282,6 +288,10 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.Replicas = max(cfg.Replicas, 1)
 	if err := compile.CheckService(project, cfg); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := compile.CheckLinks(snap, cfg); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

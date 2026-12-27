@@ -10,6 +10,10 @@ type Plan struct {
 	Services []Service `json:"services,omitempty"`
 	Routes   []Route   `json:"routes"`
 	Networks []string  `json:"networks,omitempty"`
+	// ProjectNetworks are the projects' own networks (one for production, one
+	// for previews). The agent creates them, connects Caddy to them so it can
+	// reach their containers, and removes those no longer listed.
+	ProjectNetworks []string `json:"project_networks,omitempty"`
 	// Adopted are containers Zyphron did not create and never stops, restarts,
 	// recreates or removes (design §7.17).
 	Adopted []Adopted `json:"adopted,omitempty"`
@@ -85,6 +89,9 @@ type Container struct {
 	// SecurityOpt are Docker security options (e.g. seccomp=unconfined for
 	// rootless BuildKit); only system components may set them.
 	SecurityOpt []string `json:"security_opt,omitempty"`
+	// Sysctls are kernel settings of the container's own namespaces; only system
+	// components may set them. The agent leaves out what this kernel lacks.
+	Sysctls map[string]string `json:"sysctls,omitempty"`
 	// OOMScoreAdj makes the kernel kill this container first (1000) under
 	// memory pressure; the agent's ballast uses it.
 	OOMScoreAdj int `json:"oom_score_adj,omitempty"`
@@ -133,6 +140,8 @@ type Route struct {
 	// Internal marks Zyphron's own server's route: Caddy also serves it on the
 	// agent's internal listener, so the agent follows the blue-green switch.
 	Internal bool `json:"internal,omitempty"`
+	// HTTP are the header rules and redirects of the route's service.
+	HTTP *HTTPRules `json:"http,omitempty"`
 }
 
 // Upstream is one service behind a route and its share of traffic.

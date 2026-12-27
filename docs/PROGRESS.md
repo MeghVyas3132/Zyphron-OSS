@@ -9,6 +9,25 @@ Updated at the end of every work session.
   version was moved off `main` to the deprecated `legacy-typescript` branch. CI green on amd64 + arm64.
 - Phase 1c is done, final review included (standards + spec over `6992bea..HEAD`; fixes listed under Done).
   Tasks 2-12 are done (Task 1 was dropped by the ruling in the plan).
+- 2026-12-26: fixes from the end-to-end audit, before any production use: a network per project and one for its
+  previews; a container that crashed once is healthy again; container logs capped (5 files of 10 MB); backups
+  scheduled by the agent, with retention, failure emails, named volumes, `backup list`, `restore` and
+  `restore-files`; one failing dump no longer skips the others; header rules and redirects per service;
+  settings that do not apply to an adopted container are reported.
+- 2026-12-26: the edge handover is redone on Docker's network ([README](../deploy/edge-handover/README.md)): a
+  temporary copy of Zyphron's Caddy carries the traffic while the two edges change places; visitors keep their
+  address, HTTP/3 and IPv6 are covered, and the switch, finish and undo are rehearsed under load.
+- 2026-12-26: the whole migration runbook passes on an Ubuntu 22.04 arm64 VM (`test/rehearsal/migration.sh`):
+  18,648 requests with an 80 ms round trip, none failed, the database never restarted. It found and fixed:
+  - every deploy could drop visitors whose connection was still being set up: Caddy shuts the old
+    configuration's servers down on each reload. Zyphron's Caddy build waits for them
+    (`deploy/caddy/graceful-reload.patch`) and is now the default; Linux moves the waiting connections over
+  - `zyphron dns set` was never applied: Caddy had no `update: recreate`, which also counted as a change itself
+  - `adopted forget` of a container the plan still routed to blocked every later plan; now refused
+  - backups naming `zyphron-postgres`, and `handover.sh`, did not find the containers the agent names with a suffix
+  - `handover.sh` took Docker 29's "invalid IP" for an address, so the undo refused
+  - the agent's directory did not exist before the first plan, so the documented backup failed
+  - the Windows CLI did not build, which stopped every release
 - Next: Phase 1d (dashboard) starts only with the owner's design session (a gate).
 - Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, reviewed
   (standards + spec over `a4d7166..0c3cb4b`), findings fixed with failing-first tests, CI green.
@@ -17,8 +36,7 @@ Updated at the end of every work session.
   volumes, command, further networks and cron jobs (run on the agent), `zyphron import compose` (reads the
   running containers; dry run unless `--apply`) and `import archive`, runbook [MIGRATION.md](MIGRATION.md) with
   the k6 check `test/k6/cutover.js`. An e2e test moves a web container and its Postgres end to end.
-  Left for Phase 2 itself (gated): the edge topology decision and its rehearsal (deploy/edge-handover is not
-  ready for production), the replica-VM rehearsal of each step, and running it on the server.
+  Left for Phase 2 itself (gated): running it on the server.
   Not built: metrics for adopted containers (a routed one is measured by its route like any host).
 - Known small issues worked down with TDD (2026-12-08): host clashes, release command timeout, replica trim,
   events queued before state, failed webhook redelivery, permanent email errors + Resend idempotency, FROM-line
@@ -209,13 +227,6 @@ Updated at the end of every work session.
 
 ## Decisions made without the owner (Phase 0)
 Each one says what it costs if it is wrong. Full list in the Phase 0 commits.
-- The edge handover is **not ready for a production host**: it is rehearsed with
-  Zyphron's Caddy on the host network, but `system.yaml` runs it as a bridge
-  container (client IPs, docker-proxy, UDP/443, IPv6 and the permanent step are
-  not settled). Roadmap task "edge topology" before Phase 2. Cost if wrong: none
-  until someone runs it on a real host first; its README says not to.
-- Phase 0 rehearses on Docker-in-Docker, not a VM; an Ubuntu 22.04 arm64 VM
-  rehearsal comes before Phase 2.
 - The Caddy admin API is a Unix socket, so app containers cannot reconfigure it.
 - Backups are two restic snapshots (database, files); a dump that fails part-way
   is forgotten.
@@ -296,8 +307,8 @@ Full list with costs in the Phase 1b ledger and commits.
 - Previews get only `preview: env:`; production env never reaches them.
 - Check runs have no link to a page (there is no dashboard yet); their summary
   shows the last 50 log lines and `zyphron logs <run>`.
-- The master key is not in the backups: keep a copy elsewhere, or a restore
-  cannot read sealed credentials or env.
+- The master key is in the backups only when `paths` has `/etc/zyphron` (the sample does), and the restic
+  password then unlocks both: keep a copy of each elsewhere (INSTALL.md, Backups).
 
 ## Known small issues (deferred)
 - From the Phase 1b review:
@@ -305,8 +316,7 @@ Full list with costs in the Phase 1b ledger and commits.
 
 ## Gates that need the owner
 These are never done automatically:
-- Any change on the production server (Phase 1 staging site file, Phase 2 migration). Phase 2 also needs the
-  owner's call on the edge topology (deploy/edge-handover README) and a replica VM to rehearse on.
+- Any change on the production server (Phase 1 staging site file, Phase 2 migration).
 - Creating the GitHub App (`zyphron github setup`, then installing it on repositories),
   moving `zyphron.art` DNS to Cloudflare, creating API tokens.
 - Giving the server a public https URL for GitHub (a DNS name and a proxy route to

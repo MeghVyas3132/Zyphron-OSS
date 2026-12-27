@@ -54,6 +54,10 @@ type PassOptions struct {
 	// BeforeRetire runs after new containers are healthy and before any old one
 	// is stopped (the agent updates Caddy here). If it fails, nothing is retired.
 	BeforeRetire func(context.Context) error
+	// Join are further networks, by service, that a container created in this
+	// pass starts on. They are not part of its spec: a new project's network
+	// must not recreate Caddy.
+	Join map[string][]string
 }
 
 type failure struct {
@@ -147,7 +151,7 @@ func (r *Reconciler) Pass(ctx context.Context, p plan.Plan, po PassOptions) Resu
 			fail(c.Service, fmt.Errorf("%w (retry after %s)", f.err, f.until.Format(time.RFC3339)))
 			continue
 		}
-		action, old, err := r.reconcileOne(ctx, c, hash, byService[c.Service])
+		action, old, err := r.reconcileOne(ctx, c, hash, byService[c.Service], po.Join[c.Service])
 		if err != nil {
 			r.recordFailure(c.Service, hash, err)
 			fail(c.Service, err)
@@ -237,7 +241,7 @@ func cannotRunTwice(c plan.Container) string {
 
 // reconcileOne returns "", "started" or "replaced", and the ids of old containers
 // to retire once the proxy has been updated.
-func (r *Reconciler) reconcileOne(ctx context.Context, c plan.Container, hash string, existing []runtime.Observed) (string, []string, error) {
+func (r *Reconciler) reconcileOne(ctx context.Context, c plan.Container, hash string, existing []runtime.Observed, join []string) (string, []string, error) {
 	var match *runtime.Observed
 	var others []runtime.Observed
 	for i := range existing {
@@ -298,6 +302,11 @@ func (r *Reconciler) reconcileOne(ctx context.Context, c plan.Container, hash st
 	}
 	spec := c
 	spec.Name = fmt.Sprintf("%s-%s", c.Name, hash[:8])
+	for _, n := range join {
+		if !slices.Contains(spec.Networks, n) {
+			spec.Networks = append(slices.Clone(spec.Networks), n)
+		}
+	}
 	labels := map[string]string{LabelManaged: "true", LabelService: c.Service, LabelSpec: hash}
 	if c.System {
 		labels[LabelSystem] = "true"
@@ -375,7 +384,7 @@ func networks(p plan.Plan) []string {
 			out = append(out, n)
 		}
 	}
-	for _, n := range p.Networks {
+	for _, n := range append(slices.Clone(p.Networks), p.ProjectNetworks...) {
 		add(n)
 	}
 	for _, c := range p.Containers {

@@ -1,78 +1,87 @@
 # Edge handover
 
-> **Not ready for the reference server yet.** The rehearsal runs the new edge
-> with host networking. Zyphron's `system.yaml` runs Caddy as a bridge container
-> with published ports, where a redirect reaches docker-proxy (if enabled) and
-> Caddy sees every client as the Docker gateway address. UDP/443 (HTTP/3) and
-> IPv6 are not redirected, and the "making it permanent" step is not rehearsed.
-> These are tracked in the roadmap (edge topology) and must be settled and
-> rehearsed before this is used on a production host.
-
 Moves ports 80 and 443 from an existing edge proxy (for example a Caddy
 container started by Docker Compose) to Zyphron's Caddy without failing a
-request. Rehearsed by `make test-rehearsal`
-(`test/rehearsal/edge_handover_test.go`), under steady load, with a host
-firewall that only opens 22, 80 and 443.
+request, and back. `make test-rehearsal` rehearses all of it, the undo
+included, under HTTP/1.1, HTTP/2 and HTTP/3 load over IPv4 and IPv6, behind a
+host firewall that opens only 22, 80 and 443.
 
 ## How it works
 
-1. Zyphron's Caddy is already running with the same sites, listening on
-   alternate ports (below: 8081 and 8444). Those ports are not reachable from
-   outside.
-2. `handover.sh 8081 8444` inserts, at the top of the chains, rules tagged
-   `zyphron-edge-handover`:
-   - `nat PREROUTING`: new connections **addressed to this host** on 80/443 are
-     redirected to 8081/8444 (`-m addrtype --dst-type LOCAL`, like Docker's own
-     jump). Containers' outbound connections to other addresses on 80/443 are
-     not touched; the rehearsal checks this. The rules come before Docker's
-     `DOCKER` jump, so they win.
-   - `nat OUTPUT`: the same for connections from the host to its own public
-     address (mirrors Docker's OUTPUT rule).
-   - `filter INPUT`: accepts 8081/8444 **only for redirected connections**
-     (`--ctstate DNAT`). A redirect rewrites the port before INPUT sees it, so a
-     firewall that only opens 80/443 would otherwise reject every redirected
-     connection. The rehearsal fails without these rules; direct access to
-     8081/8444 stays rejected.
-3. Established connections stay on the old edge (connection tracking). Stop it
-   gracefully (`docker stop -t 30 <old-edge>`): Caddy finishes in-flight
-   requests and closes idle keep-alive connections, and clients reconnect to
-   the new edge.
-4. Undo at any time with `rollback.sh`, after starting the old edge again.
+Two containers cannot publish the same port, so a third one carries the
+traffic while they change places:
 
-## Certificates first
+1. `handover.sh switch` starts `zyphron-caddy-handover`, a copy of Zyphron's
+   Caddy with the same configuration, certificates and networks. It checks
+   that the copy serves every site, then adds firewall rules that send **new**
+   connections for this host's ports 80 and 443 (TCP and UDP) to the copy.
+   Established ones stay on the old edge.
+2. The old edge is stopped, which frees the ports, and Zyphron's Caddy is
+   started again with the real ports.
+3. `handover.sh finish` checks that whichever container now publishes 443
+   serves every site, removes the rules, and stops the copy once its requests
+   are done.
 
-The new edge must already hold valid certificates for every site: ACME
-challenges reach whichever edge owns 80/443, so it cannot obtain them in
-advance by itself. Copy the old Caddy's data directory (`/data/caddy`) into the
-new one before the switch.
+The undo is the same three steps with the two edges swapped.
+
+- Visitors keep their own address: the packets are forwarded to the container,
+  not proxied.
+- Containers' own connections to other sites on ports 80 and 443 (payment
+  APIs, ACME) are left alone, and containers can still reach this server's
+  sites by their public names.
+- Rules are tagged `zyphron-edge-handover`; only those are ever removed. They
+  do not survive a reboot, nor does the switch need to: finish it in one
+  sitting.
+- A check that fails moves no traffic, or moves it back.
+
+## Before
+
+- Zyphron's Caddy runs beside the old edge: in `/etc/zyphron/system.yaml` its
+  `ports` are
+
+  ```yaml
+  ports:
+    - {host_ip: 127.0.0.1, host: 8081, container: 80}
+    - {host_ip: 127.0.0.1, host: 8444, container: 443}
+  ```
+
+  and it has `update: recreate` (the shipped file does). Without it the agent
+  refuses to change the ports, and says so in `journalctl -u zyphron-agent`.
+
+- It has every site the old edge has, and **valid certificates for all of
+  them**. ACME challenges reach whichever edge owns ports 80 and 443, so it
+  cannot get them by itself yet: copy the old Caddy's `/data/caddy/certificates`
+  into its data volume, or use DNS-01.
+- `conntrack` is installed (`apt-get install conntrack`), so HTTP/3 visitors
+  move at once instead of after a timeout.
+- Pick a quiet hour: WebSockets and other connections that stay open are cut
+  when their edge stops, and their clients reconnect. Deploy nothing until the
+  end.
 
 ## Commands
 
 ```sh
-# 0. check the new edge answers locally
-curl -sI http://127.0.0.1:8081/ -H 'Host: example.com'
+export CHECK_HOSTS="example.com www.example.com"    # every site
 
-# 1. switch (prints what it verified). It refuses to change anything unless
-#    HTTP answers on 8081 and every site in CHECK_HOSTS completes a TLS
-#    handshake with a valid certificate on 8444; after the switch it checks
-#    both again through the public address and rolls back if either fails.
-sudo CHECK_HOSTS="example.com www.example.com" deploy/edge-handover/handover.sh 8081 8444
-
-# 2. watch from outside the server for a few minutes, then stop the old edge
-docker stop -t 30 <old-edge-container>
-
-# rollback (old edge first, then the rules)
-docker start <old-edge-container>
-sudo deploy/edge-handover/rollback.sh
+sudo -E ./handover.sh switch
+# watch from outside for a few minutes, then:
+docker stop -t 60 <old-edge>
+# in /etc/zyphron/system.yaml: zyphron-caddy's ports back to 80, 443 and 443/udp
+sudo systemctl restart zyphron-agent
+docker ps --filter label=art.zyphron.service=zyphron-caddy   # publishes 80 and 443?
+sudo -E ./handover.sh finish
 ```
 
-Both scripts are idempotent. `PUBLIC_ADDR=<address>` overrides the address
-`handover.sh` verifies through (default: the source address of the default
-route). If that check fails, the script rolls back by itself. `INSECURE_TLS=1`
-skips certificate validation; only the rehearsal (internal CA) uses it.
+`docker stop` keeps the old edge's container, for the undo. If its restart
+policy is `always`, set it to `unless-stopped` first (`docker update`), or a
+reboot would start it again.
 
-## Making it permanent
+**Undo before `finish`:** `docker start <old-edge>` (if Zyphron's Caddy already
+has the real ports, put the 8081/8444 ones back first), then `finish`.
 
-iptables rules do not survive a reboot. After the handover is verified,
-Zyphron's Caddy is moved to ports 80/443 directly (publish the real ports, then
-run `rollback.sh`); the redirect exists only to make the switch gap-free.
+**Undo after `finish`:** `switch`; put the 8081/8444 ports back in
+`system.yaml` and restart the agent; `docker start <old-edge>`; `finish`.
+
+Every command is safe to run again. `handover.sh status` says where things
+are. `PUBLIC_ADDR` and `PUBLIC_ADDR6` override the addresses the script checks
+through (default: this host's source addresses towards the internet).

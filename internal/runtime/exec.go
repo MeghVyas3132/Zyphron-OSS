@@ -7,9 +7,13 @@ import (
 	"io"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
 // LabelJob marks short-lived job containers. The reconciler ignores them.
@@ -20,8 +24,9 @@ type Job struct {
 	Image   string
 	Cmd     []string
 	Env     map[string]string
-	Binds   []string // "host:container[:ro]"
-	User    string   // "uid:gid"; empty means the image default
+	Binds   []string     // "host:container[:ro]"; Docker creates a missing host path
+	Mounts  []plan.Mount // host paths that must exist: a missing one is an error
+	User    string       // "uid:gid"; empty means the image default
 	Network string
 	// Networks are joined too, before the job starts (Network is the first).
 	Networks []string
@@ -44,12 +49,22 @@ func (j Job) hostConfig() *container.HostConfig {
 	if j.MemoryMB > 0 {
 		hc.MemorySwap = hc.Memory // no swap beyond the limit
 	}
+	for _, m := range j.Mounts {
+		hc.Mounts = append(hc.Mounts, mount.Mount{Type: mount.TypeBind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
+	}
 	if j.Pids > 0 {
 		hc.PidsLimit = &j.Pids
 	}
 	if j.Network != "" {
 		hc.NetworkMode = container.NetworkMode(j.Network)
 	}
+	return hc
+}
+
+// jobHost is j's host config with the log limits every container gets.
+func (d *Docker) jobHost(ctx context.Context, j Job) *container.HostConfig {
+	hc := j.hostConfig()
+	hc.LogConfig = d.logConfig(ctx)
 	return hc
 }
 
@@ -75,7 +90,7 @@ type Execer interface {
 func (d *Docker) StartJob(ctx context.Context, name string, j Job) (string, error) {
 	cfg := &container.Config{Image: j.Image, Cmd: j.Cmd, Env: envList(j.Env), User: j.User, WorkingDir: j.Workdir,
 		Labels: j.labels()}
-	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: j.hostConfig()})
+	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: d.jobHost(ctx, j)})
 	if err != nil {
 		return "", fmt.Errorf("create job %s: %w", name, err)
 	}
@@ -88,9 +103,13 @@ func (d *Docker) StartJob(ctx context.Context, name string, j Job) (string, erro
 
 // Exec runs cmd in a running container and returns its exit code.
 func (d *Docker) Exec(ctx context.Context, containerName string, cmd []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	created, err := d.cli.ExecCreate(ctx, containerName, client.ExecCreateOptions{
-		Cmd: cmd, AttachStdin: stdin != nil, AttachStdout: true, AttachStderr: true,
-	})
+	opts := client.ExecCreateOptions{Cmd: cmd, AttachStdin: stdin != nil, AttachStdout: true, AttachStderr: true}
+	created, err := d.cli.ExecCreate(ctx, containerName, opts)
+	if cerrdefs.IsNotFound(err) {
+		if id := d.component(ctx, containerName); id != "" {
+			created, err = d.cli.ExecCreate(ctx, id, opts)
+		}
+	}
 	if err != nil {
 		return -1, fmt.Errorf("exec in %s: %w", containerName, err)
 	}
@@ -118,6 +137,21 @@ func (d *Docker) Exec(ctx context.Context, containerName string, cmd []string, s
 	}
 }
 
+// component is the running container of a system component, "" when there is
+// none: its name ends in a hash that changes with its settings.
+func (d *Docker) component(ctx context.Context, service string) string {
+	obs, err := d.List(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, o := range obs {
+		if o.Running && o.Labels[LabelSystem] == "true" && o.Labels[LabelService] == service {
+			return o.ID
+		}
+	}
+	return ""
+}
+
 // RunJob runs j to completion, streaming stdin in and output out, and removes
 // the container afterwards. When ctx ends the container is killed at once.
 func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
@@ -133,7 +167,7 @@ func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, std
 	// cancelled call returned without its id, and nothing would remove it. A
 	// ctx already done is handled below, by removing what was created.
 	cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-	created, err := d.cli.ContainerCreate(cctx, client.ContainerCreateOptions{Config: cfg, HostConfig: j.hostConfig()})
+	created, err := d.cli.ContainerCreate(cctx, client.ContainerCreateOptions{Config: cfg, HostConfig: d.jobHost(cctx, j)})
 	ccancel()
 	if err != nil {
 		return -1, fmt.Errorf("create job %s: %w", j.Image, err)

@@ -19,6 +19,8 @@ const (
 	KindAdoptedMissing = "incident.adopted_missing"
 	KindAdoptedDrift   = "incident.adopted_drift"
 	KindAdoptedDown    = "incident.adopted_down"
+	// KindAdoptedSettings: a network, limit or restart policy did not apply.
+	KindAdoptedSettings = "incident.adopted_settings"
 )
 
 // adoptState remembers what was reported about adopted containers, so each
@@ -27,6 +29,7 @@ type adoptState struct {
 	missing map[string]bool
 	down    map[string]bool
 	drift   map[string]string // name -> the drift last reported
+	failed  map[string]bool   // live settings that did not apply
 }
 
 // pass applies the live settings of adopted containers (networks, limits,
@@ -34,7 +37,7 @@ type adoptState struct {
 // starts, stops, restarts or removes a container.
 func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Adopter, adopted []plan.Adopted) ([]release.Event, map[string]plan.ObservedAdopted) {
 	if s.missing == nil {
-		s.missing, s.down, s.drift = map[string]bool{}, map[string]bool{}, map[string]string{}
+		s.missing, s.down, s.drift, s.failed = map[string]bool{}, map[string]bool{}, map[string]string{}, map[string]bool{}
 	}
 	var evs []release.Event
 	seen := map[string]plan.ObservedAdopted{}
@@ -72,14 +75,33 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 		}
 		s.down[a.Name] = down
 		before := in // networks and restart policy as found, before the live changes below
+		var errs []error
 		for _, n := range a.Networks {
-			if rt.EnsureNetwork(ctx, n) == nil {
-				_ = ad.Connect(ctx, n, in.ID)
+			err := rt.EnsureNetwork(ctx, n)
+			if err == nil {
+				err = ad.Connect(ctx, n, in.ID)
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("network %s: %w", n, err))
 			}
 		}
 		// Limits and a policy not given keep the container's own.
 		if (a.MemoryMB != 0 && in.MemoryMB != a.MemoryMB) || (a.CPUs != 0 && in.CPUs != a.CPUs) || (a.Restart != "" && a.Restart != in.Restart) {
-			_ = ad.Update(ctx, in.ID, a.MemoryMB, a.CPUs, a.Restart)
+			if err := ad.Update(ctx, in.ID, a.MemoryMB, a.CPUs, a.Restart); err != nil {
+				errs = append(errs, fmt.Errorf("limits: %w", err))
+			}
+		}
+		if ctx.Err() != nil {
+			return evs, seen // stopping: these failures are ours
+		}
+		// Tried again every pass, reported once: the message may differ each time.
+		switch failed := len(errs) > 0; {
+		case failed && !s.failed[a.Name]:
+			event(a, KindAdoptedSettings, fmt.Sprintf("adopted container %s keeps running, but its settings did not apply: %v", a.Name, errors.Join(errs...)))
+			s.failed[a.Name] = true
+		case !failed && s.failed[a.Name]:
+			event(a, KindAdoptedSettings+".resolved", fmt.Sprintf("the settings of adopted container %s apply again", a.Name))
+			s.failed[a.Name] = false
 		}
 		if down {
 			continue // a stopped container shows no ports: neither recorded nor compared

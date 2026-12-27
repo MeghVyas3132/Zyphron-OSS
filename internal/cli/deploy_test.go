@@ -238,3 +238,32 @@ func TestProjectsCloudflare(t *testing.T) {
 		t.Fatal("on|off not enforced")
 	}
 }
+
+func TestServicesSetHTTPRules(t *testing.T) {
+	var rc recorder
+	srv := rc.server(t, http.StatusOK, `{"revision":3}`)
+	set := func(args ...string) error {
+		_, err := run(t, append([]string{"services", "set", "shop/web", "--server", srv.URL, "--token", "t"}, args...)...)
+		return err
+	}
+	if err := set("--request-header", "X-Real-IP: {client_ip}", "--request-header", "-Cf-Connecting-Ip",
+		"--response-header", "X-Frame-Options: DENY", "--redirect", "/old/* /new/* 301"); err != nil {
+		t.Fatal(err)
+	}
+	if want := `PUT /v1/projects/shop/services/web Bearer t {"http":{"request_headers":{"Cf-Connecting-Ip":"","X-Real-IP":"{client_ip}"},` +
+		`"response_headers":{"X-Frame-Options":"DENY"},"redirects":[{"from":"/old/*","to":"/new/*","status":301}]}}`; rc.reqs[0] != want {
+		t.Fatalf("request %q", rc.reqs[0])
+	}
+	if err := set("--clear", "http"); err != nil || rc.reqs[1] != `PUT /v1/projects/shop/services/web Bearer t {"http":null}` {
+		t.Fatalf("clear: %v %q", err, rc.reqs)
+	}
+	for _, bad := range [][]string{{"--request-header", "NoValue"}, {"--response-header", "X-Empty:"}, {"--redirect", "/only"},
+		{"--redirect", "/a /b x"}, {"--redirect", "/a /b 200"}, {"--clear", "http", "--redirect", "/a /b"}} {
+		if err := set(bad...); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	if len(rc.reqs) != 2 {
+		t.Errorf("a refused rule was sent: %q", rc.reqs[2:])
+	}
+}

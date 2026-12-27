@@ -237,3 +237,33 @@ func TestAdoptedSurvivesReconcileAndCleanup(t *testing.T) {
 		t.Fatalf("adopted container gone or stopped: %+v %v", o, ok)
 	}
 }
+
+// A network that cannot be joined means apps cannot reach the database: it is
+// reported once, and again when it works.
+func TestAdoptedSettingsFailureReported(t *testing.T) {
+	rt := runtime.NewFake()
+	id := legacyDB(rt)
+	s := &adoptState{}
+	pass := func() []string {
+		evs, _ := s.pass(context.Background(), rt, rt, []plan.Adopted{adoptedDB(id, nil)})
+		var out []string
+		for _, e := range evs {
+			out = append(out, e.Kind+" "+e.Message)
+		}
+		return out
+	}
+	rt.FailConnect("zyphron-shop", true)
+	if got := pass(); len(got) != 1 || !strings.HasPrefix(got[0], KindAdoptedSettings+" ") || !strings.Contains(got[0], "zyphron-shop") {
+		t.Fatalf("failure: %q", got)
+	}
+	if in, _ := rt.Inspect(context.Background(), id); in.MemoryMB != 512 {
+		t.Fatal("a failed network kept the limits from applying")
+	}
+	if got := pass(); len(got) != 0 {
+		t.Fatalf("reported twice: %q", got)
+	}
+	rt.FailConnect("zyphron-shop", false)
+	if got := pass(); len(got) != 1 || !strings.HasPrefix(got[0], KindAdoptedSettings+".resolved ") {
+		t.Fatalf("recovery: %q", got)
+	}
+}

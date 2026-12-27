@@ -8,8 +8,10 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -27,6 +29,12 @@ type Docker struct {
 	// List shows only containers with it (see LabelScope). Production leaves
 	// it empty.
 	Scope string
+	// IPv6Network is created with IPv6 on: Caddy's, or every IPv6 visitor would
+	// appear with Docker's gateway address.
+	IPv6Network string
+
+	logMu     sync.Mutex
+	logDriver string // the daemon's default log driver, once known
 }
 
 // NewDocker connects using the standard DOCKER_HOST environment.
@@ -55,10 +63,14 @@ func (d *Docker) List(ctx context.Context) ([]Observed, error) {
 		if len(s.Names) > 0 {
 			name = strings.TrimPrefix(s.Names[0], "/")
 		}
-		out = append(out, Observed{
+		o := Observed{
 			ID: s.ID, Name: name, Image: s.Image, Labels: s.Labels,
 			Running: s.State == container.StateRunning,
-		})
+		}
+		if s.NetworkSettings != nil {
+			o.Networks = slices.Sorted(maps.Keys(s.NetworkSettings.Networks))
+		}
+		out = append(out, o)
 	}
 	return out, nil
 }
@@ -110,8 +122,10 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 		}
 	}
 	host := &container.HostConfig{
+		LogConfig:     d.logConfig(ctx),
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyMode(c.Restart)},
 		OomScoreAdj:   c.OOMScoreAdj,
+		Sysctls:       c.Sysctls,
 		Resources: container.Resources{
 			Memory:   int64(c.MemoryMB) * 1024 * 1024,
 			NanoCPUs: int64(c.CPUs * 1e9),
@@ -164,12 +178,16 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 	if len(c.Networks) > 0 {
 		host.NetworkMode = container.NetworkMode(c.Networks[0])
 		netCfg = &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{}}
-		for _, n := range c.Networks {
+		for i, n := range c.Networks {
 			aliases := c.Aliases
 			if len(aliases) == 0 {
 				aliases = []string{c.Service}
 			}
-			netCfg.EndpointsConfig[n] = &network.EndpointSettings{Aliases: aliases}
+			ep := &network.EndpointSettings{Aliases: aliases}
+			if i > 0 {
+				ep.GwPriority = secondaryNetwork
+			}
+			netCfg.EndpointsConfig[n] = ep
 		}
 	}
 	res, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
@@ -211,11 +229,54 @@ func (d *Docker) EnsureNetwork(ctx context.Context, name string) error {
 	} else if !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("inspect network %s: %w", name, err)
 	}
-	_, err := d.cli.NetworkCreate(ctx, name, client.NetworkCreateOptions{
-		Driver: "bridge", Labels: map[string]string{"art.zyphron.managed": "true"},
-	})
+	labels := map[string]string{LabelManaged: "true"}
+	if d.Scope != "" {
+		labels[LabelScope] = d.Scope
+	}
+	opts := client.NetworkCreateOptions{Driver: "bridge", Labels: labels}
+	if name == d.IPv6Network {
+		on := true
+		opts.EnableIPv6 = &on
+	}
+	_, err := d.cli.NetworkCreate(ctx, name, opts)
+	if err != nil && opts.EnableIPv6 != nil && !cerrdefs.IsConflict(err) {
+		opts.EnableIPv6 = nil // a host with IPv6 turned off has no IPv6 visitors either
+		_, err = d.cli.NetworkCreate(ctx, name, opts)
+	}
 	if err != nil && !cerrdefs.IsConflict(err) {
+		if strings.Contains(err.Error(), "address pools") {
+			err = fmt.Errorf("%w (Docker has no free subnet: add default-address-pools to /etc/docker/daemon.json, see docs/INSTALL.md)", err)
+		}
 		return fmt.Errorf("create network %s: %w", name, err)
+	}
+	return nil
+}
+
+// secondaryNetwork is the gateway priority of every network but a container's
+// first: its default route and published ports stay on the first one, whatever
+// the names (Docker 28 and later; older ones go by name).
+const secondaryNetwork = -1
+
+// ManagedNetworks implements Networker.
+func (d *Docker) ManagedNetworks(ctx context.Context) ([]string, error) {
+	res, err := d.cli.NetworkList(ctx, client.NetworkListOptions{Filters: client.Filters{}.Add("label", LabelManaged+"=true")})
+	if err != nil {
+		return nil, fmt.Errorf("list networks: %w", err)
+	}
+	var out []string
+	for _, n := range res.Items {
+		if n.Labels[LabelScope] == d.Scope {
+			out = append(out, n.Name)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// Disconnect implements Networker; not attached is not an error.
+func (d *Docker) Disconnect(ctx context.Context, network, id string) error {
+	if _, err := d.cli.NetworkDisconnect(ctx, network, client.NetworkDisconnectOptions{Container: id}); err != nil && !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("disconnect %s from %s: %w", id, network, err)
 	}
 	return nil
 }
@@ -238,21 +299,73 @@ func (d *Docker) HasImage(ctx context.Context, image string) (bool, error) {
 	return true, nil
 }
 
+// HasVolume reports whether the named volume exists.
+func (d *Docker) HasVolume(ctx context.Context, name string) (bool, error) {
+	if _, err := d.cli.VolumeInspect(ctx, name, client.VolumeInspectOptions{}); err != nil {
+		if cerrdefs.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("inspect volume %s: %w", name, err)
+	}
+	return true, nil
+}
+
 func (d *Docker) Healthy(ctx context.Context, id string) (bool, error) {
 	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return false, fmt.Errorf("inspect %s: %w", id, err)
 	}
-	st := res.Container.State
+	return healthyState(res.Container.State, res.Container.RestartCount, time.Now()), nil
+}
+
+// stableAfterRestart is how long a container without a health check must run
+// after a crash to count as healthy again. Docker never resets the restart
+// count of a running container, so the count alone cannot tell a crash last
+// month from a restart loop.
+const stableAfterRestart = 30 * time.Second
+
+// healthyState decides health from Docker's state. With a health check its
+// result counts. Without one: running, and either never restarted (callers
+// also require it to hold for a settle period) or up for stableAfterRestart
+// since the last restart.
+func healthyState(st *container.State, restarts int, now time.Time) bool {
 	if st == nil || !st.Running {
-		return false, nil
+		return false
 	}
-	if st.Health == nil || st.Health.Status == container.NoHealthcheck {
-		// No health check: running, not in a restart loop, never restarted. The
-		// reconciler also requires this to hold for a settle period.
-		return !st.Restarting && res.Container.RestartCount == 0, nil
+	if st.Health != nil && st.Health.Status != container.NoHealthcheck {
+		return st.Health.Status == container.Healthy
 	}
-	return st.Health.Status == container.Healthy, nil
+	if st.Restarting {
+		return false
+	}
+	if restarts == 0 {
+		return true
+	}
+	started, err := time.Parse(time.RFC3339Nano, st.StartedAt)
+	return err == nil && now.Sub(started) >= stableAfterRestart
+}
+
+// logConfig bounds a new container's log on disk.
+func (d *Docker) logConfig(ctx context.Context) container.LogConfig {
+	d.logMu.Lock()
+	defer d.logMu.Unlock()
+	if d.logDriver == "" {
+		// An error leaves the daemon's defaults; the next container asks again.
+		if res, err := d.cli.Info(ctx, client.InfoOptions{}); err == nil {
+			d.logDriver = res.Info.LoggingDriver
+		}
+	}
+	return logLimits(d.logDriver)
+}
+
+// logLimits caps Docker's json-file logs, which otherwise grow until the disk
+// is full, at 50 MB a container. Other drivers rotate or ship logs
+// themselves and stay as the host's owner set them.
+func logLimits(driver string) container.LogConfig {
+	if driver != "json-file" {
+		return container.LogConfig{}
+	}
+	return container.LogConfig{Type: driver, Config: map[string]string{"max-size": "10m", "max-file": "5"}}
 }
 
 // readEnvFile reads KEY=VALUE lines; blank lines and # comments are skipped.

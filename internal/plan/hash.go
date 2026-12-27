@@ -7,8 +7,10 @@ import (
 )
 
 // SpecHash identifies a container's full spec. Equal specs hash equally;
-// encoding/json sorts map keys, so env insertion order does not matter.
+// encoding/json sorts map keys, so env insertion order does not matter. Update
+// is left out: it says how to roll out a change and is not one itself.
 func (c Container) SpecHash() string {
+	c.Update = ""
 	b, err := json.Marshal(c)
 	if err != nil {
 		// Container holds only JSON-safe types; this cannot happen.

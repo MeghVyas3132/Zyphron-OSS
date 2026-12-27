@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"reflect"
@@ -37,7 +38,7 @@ func TestCompileFirstDeploy(t *testing.T) {
 		t.Fatalf("service = %+v", s)
 	}
 	c := s.Candidate.Container
-	if c.Image != "web:r1" || c.Env["A"] != "1" || c.MemoryMB != 512 || !slices.Equal(c.Networks, []string{"zyphron"}) {
+	if c.Image != "web:r1" || c.Env["A"] != "1" || c.MemoryMB != 512 || !slices.Equal(c.Networks, []string{"zyphron-app-demo"}) {
 		t.Fatalf("container template = %+v", c)
 	}
 	if s.HealthPath != "/healthz" {
@@ -48,6 +49,9 @@ func TestCompileFirstDeploy(t *testing.T) {
 	}
 	if !slices.Equal(p.Networks, []string{"zyphron"}) {
 		t.Fatalf("networks = %v", p.Networks)
+	}
+	if !slices.Equal(p.ProjectNetworks, []string{"zyphron-app-demo"}) {
+		t.Fatalf("project networks = %v", p.ProjectNetworks)
 	}
 	if len(p.Routes) != 1 || p.Routes[0].Hosts[0] != "demo.zyphron.art" || p.Routes[0].HealthPath != "/healthz" ||
 		p.Routes[0].Upstreams[0] != (plan.Upstream{Service: "demo-web", Port: 8080, Weight: 1}) {
@@ -471,7 +475,7 @@ func TestCompileAdopted(t *testing.T) {
 		{Name: "legacy-db-1", ID: "abc", ComposeProject: "legacy", ComposeService: "db", MemoryMB: 512, Restart: "unless-stopped", Spec: spec}}}}}
 	p := Compile(snap, base)
 	want := []plan.Adopted{{Name: "legacy-db-1", Project: "shop", ID: "abc", ComposeProject: "legacy", ComposeService: "db",
-		Networks: []string{"zyphron"}, MemoryMB: 512, Restart: "unless-stopped", Spec: spec}}
+		Networks: []string{"zyphron-app-shop"}, MemoryMB: 512, Restart: "unless-stopped", Spec: spec}}
 	if !reflect.DeepEqual(p.Adopted, want) {
 		t.Fatalf("adopted %+v", p.Adopted)
 	}
@@ -490,7 +494,7 @@ func TestCompileVolumesAndCommand(t *testing.T) {
 	p := Compile(snap, base)
 	c := p.Services[0].Stable.Container
 	if !reflect.DeepEqual(c.Volumes, vols) || !reflect.DeepEqual(c.Command, []string{"grafana", "server"}) ||
-		!reflect.DeepEqual(c.Networks, []string{"zyphron", "monitoring_default"}) {
+		!reflect.DeepEqual(c.Networks, []string{"zyphron-app-mon", "monitoring_default"}) {
 		t.Fatalf("container %+v", c)
 	}
 	if len(p.Services[0].Cron) != 1 || p.Services[0].Cron[0].Name != "backup" {
@@ -498,5 +502,80 @@ func TestCompileVolumesAndCommand(t *testing.T) {
 	}
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Projects do not share a network, and a preview (code of an open pull
+// request) shares none with production, adopted databases included.
+func TestCompileIsolatesProjectsAndPreviews(t *testing.T) {
+	preview := Service{Name: "pr7-web", PreviewPR: 7, PreviewOf: "web", Port: 8080, Networks: []string{"legacy_default", "project:blog"},
+		Stable: &Release{ID: "r9", Image: "web:pr7"}}
+	linked := web("r1", "")
+	linked.Networks = []string{"legacy_default", "project:blog"}
+	p := Compile(Snapshot{Projects: []Project{
+		{Name: "shop", Services: []Service{linked, preview}, Adopted: []plan.Adopted{{Name: "shop-db"}}},
+		{Name: "blog", Services: []Service{web("r2", "")}},
+		{Name: "empty"},
+		{Name: "dbs", Adopted: []plan.Adopted{{Name: "minio"}}},
+		{Name: SelfProject, Services: []Service{{Name: SelfService, Port: 7800, Stable: &Release{ID: "r3", Image: "z"}}}},
+	}}, base)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, s := range p.Services {
+		got[s.ID()] = s.Stable.Container.Networks
+	}
+	for _, a := range p.Adopted {
+		got[a.Name] = a.Networks
+	}
+	want := map[string][]string{
+		"shop-web":       {"zyphron-app-shop", "legacy_default", "zyphron-app-blog"},
+		"shop-pr7-web":   {"zyphron-preview-shop"},
+		"shop-db":        {"zyphron-app-shop"},
+		"blog-web":       {"zyphron-app-blog"},
+		"minio":          {"zyphron-app-dbs"},
+		"zyphron-server": {"zyphron", "zyphron-db", "zyphron-build"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("networks\n got %v\nwant %v", got, want)
+	}
+	if w := []string{"zyphron-app-shop", "zyphron-preview-shop", "zyphron-app-blog", "zyphron-app-dbs"}; !slices.Equal(p.ProjectNetworks, w) {
+		t.Fatalf("project networks %v, want %v", p.ProjectNetworks, w)
+	}
+	if !slices.Equal(p.Networks, []string{"zyphron"}) {
+		t.Fatalf("networks %v", p.Networks)
+	}
+}
+
+func TestCheckLinks(t *testing.T) {
+	snap := Snapshot{Projects: []Project{{Name: "shop"}, {Name: "blog"}}}
+	if err := CheckLinks(snap, Service{Networks: []string{"legacy_default", "project:blog"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckLinks(snap, Service{Networks: []string{"project:nope"}}); err == nil {
+		t.Fatal("a link to an unknown project was accepted")
+	}
+}
+
+// Header rules and redirects are the production site's: a preview gets none
+// (a redirect to the live site would make it untestable).
+func TestCompileHTTPRules(t *testing.T) {
+	s := web("shop/web:1", "")
+	s.HTTP = &plan.HTTPRules{ResponseHeaders: map[string]string{"X-Frame-Options": "DENY"}}
+	pr := preview(s, 7, "shop/web:pr7")
+	pr.HTTP = s.HTTP
+	p := Compile(Snapshot{Projects: []Project{{Name: "shop", Services: []Service{s, pr}}}}, Base{Domain: "example.com", Network: "zyphron"})
+	if len(p.Routes) != 2 {
+		t.Fatalf("routes %+v", p.Routes)
+	}
+	for _, r := range p.Routes {
+		if live := !strings.HasPrefix(r.Hosts[0], "pr-"); live != (r.HTTP != nil) {
+			t.Errorf("%v: http rules %+v", r.Hosts, r.HTTP)
+		}
+	}
+	s.HTTP = &plan.HTTPRules{RequestHeaders: map[string]string{"bad name": "x"}}
+	if err := CheckService("shop", s); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad rule: %v", err)
 	}
 }

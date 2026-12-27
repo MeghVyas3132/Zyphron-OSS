@@ -29,7 +29,7 @@ type Base struct {
 	Domain          string       // base domain, e.g. zyphron.art; "" uses sslip.io names under PublicIP
 	PublicIP        netip.Addr   // the server's public address (quick start without a domain)
 	OtherIPs        []netip.Addr // its further public addresses (dual stack): custom domains may point at any
-	Network         string       // network every app container joins
+	Network         string       // Caddy's network; each project gets its own next to it (ProjectNetwork)
 	DefaultMemoryMB int          // memory limit for services that set none
 	Self            SelfHost     // the host side of Zyphron's own server container (zero: an install's defaults)
 }
@@ -108,17 +108,18 @@ type Service struct {
 	MaxMemoryMB    int     // the OOM rule raises memory up to this; 0: MaxMemory's default
 	Stack          string  // the framework its build detected ("" for a Dockerfile)
 	HealthPath     string
-	Domains        []string       // custom domains that are routed (verified, or failing in their grace)
-	ReleaseCommand []string       // runs before the candidate takes traffic
-	Volumes        []plan.Mount   // mounted into every version (never into previews)
-	Command        []string       // overrides the image's command; nil keeps it
-	Networks       []string       // joined besides the app network (never by previews)
-	Cron           []plan.CronJob // run by the agent in the stable version (never by previews)
-	RequireTests   bool           // pipelines deploy only with passing tests
-	PreviewPR      int            // a pull request's preview: its number (0: not a preview)
-	PreviewOf      string         // a preview's production service
-	Stable         *Release       // last promoted release
-	Candidate      *Release       // release in progress
+	Domains        []string        // custom domains that are routed (verified, or failing in their grace)
+	ReleaseCommand []string        // runs before the candidate takes traffic
+	Volumes        []plan.Mount    // mounted into every version (never into previews)
+	Command        []string        // overrides the image's command; nil keeps it
+	Networks       []string        // joined besides the project's network (never by previews); "project:<name>" links to another project's
+	Cron           []plan.CronJob  // run by the agent in the stable version (never by previews)
+	HTTP           *plan.HTTPRules // header rules and redirects of its hosts (never of previews'); live, not per release
+	RequireTests   bool            // pipelines deploy only with passing tests
+	PreviewPR      int             // a pull request's preview: its number (0: not a preview)
+	PreviewOf      string          // a preview's production service
+	Stable         *Release        // last promoted release
+	Candidate      *Release        // release in progress
 	Action         string
 	ActionRevision int64
 }
@@ -167,10 +168,16 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 	p := plan.Plan{Networks: []string{base.Network}}
 	var clashes []Clash
 	owner := map[string]string{}
+	use := func(network string) string {
+		if network != "" && !slices.Contains(p.ProjectNetworks, network) {
+			p.ProjectNetworks = append(p.ProjectNetworks, network)
+		}
+		return network
+	}
 	for _, proj := range snap.Projects {
 		for _, a := range proj.Adopted {
 			a.Project = proj.Name
-			a.Networks = []string{base.Network}
+			a.Networks = []string{use(base.ProjectNetwork(proj.Name))}
 			p.Adopted = append(p.Adopted, a)
 		}
 		bareTaken := false
@@ -178,8 +185,19 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 			if s.Stable == nil && s.Candidate == nil {
 				continue // nothing built yet
 			}
-			if s.PreviewPR != 0 {
+			self := proj.Name == SelfProject && s.Name == SelfService
+			network := base.ProjectNetwork(proj.Name)
+			switch {
+			case s.PreviewPR != 0:
 				s.ReleaseCommand = nil // a preview never runs migrations
+				// Nor does it reach production: anyone who can open a pull request runs code in it.
+				network, s.Networks = base.PreviewNetwork(proj.Name), nil
+				s.HTTP = nil
+			case self:
+				network = base.Network // no app shares Caddy's own network
+			}
+			if !self {
+				use(network)
 			}
 			ps := plan.Service{Project: proj.Name, Name: s.Name, Port: s.Port, Replicas: s.Replicas, HealthPath: s.HealthPath,
 				Strategy: s.Strategy, Action: s.Action, ActionRevision: s.ActionRevision}
@@ -192,15 +210,14 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 			}
 			ps.Release = &pol
 			if s.Stable != nil {
-				ps.Stable = version(s, *s.Stable, base, nil)
+				ps.Stable = version(s, *s.Stable, base, network, nil)
 			}
 			if s.Candidate != nil {
-				ps.Candidate = version(s, *s.Candidate, base, s.ReleaseCommand)
+				ps.Candidate = version(s, *s.Candidate, base, network, s.ReleaseCommand)
 				if s.Candidate.Strategy != "" {
 					ps.Strategy = s.Candidate.Strategy
 				}
 			}
-			self := proj.Name == SelfProject && s.Name == SelfService
 			if self {
 				ps.SelfDeploy, ps.Strategy = true, plan.StrategyBlueGreen
 				for _, v := range []*plan.Version{ps.Stable, ps.Candidate} {
@@ -238,7 +255,7 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 			if len(kept) == 0 {
 				continue
 			}
-			p.Routes = append(p.Routes, plan.Route{Hosts: kept, HealthPath: s.HealthPath, Cloudflare: proj.Cloudflare, Internal: self,
+			p.Routes = append(p.Routes, plan.Route{Hosts: kept, HealthPath: s.HealthPath, Cloudflare: proj.Cloudflare, Internal: self, HTTP: s.HTTP,
 				Preview:   s.PreviewPR != 0,
 				Upstreams: []plan.Upstream{{Service: ps.ID(), Port: s.Port, Weight: 1}}})
 		}
@@ -246,9 +263,54 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 	return p, clashes
 }
 
-func version(s Service, r Release, base Base, cmd []string) *plan.Version {
+// ProjectNetwork is the network of project's production containers.
+//
+// It sorts after Network on purpose: Docker gives a container on several
+// networks its default route (and published ports) on the first by name, and
+// Caddy's must stay on its own network.
+func (b Base) ProjectNetwork(project string) string { return b.derived("app", project) }
+
+// PreviewNetwork is the network of project's pull request previews.
+func (b Base) PreviewNetwork(project string) string { return b.derived("preview", project) }
+
+func (b Base) derived(kind, project string) string {
+	if b.Network == "" {
+		return ""
+	}
+	return b.Network + "-" + kind + "-" + project
+}
+
+// linkPrefix marks a service network that is another project's.
+const linkPrefix = "project:"
+
+// CheckLinks refuses a service linked to a project that does not exist.
+func CheckLinks(snap Snapshot, s Service) error {
+	for _, n := range s.Networks {
+		name, ok := strings.CutPrefix(n, linkPrefix)
+		if ok && !slices.ContainsFunc(snap.Projects, func(p Project) bool { return p.Name == name }) {
+			return fmt.Errorf("%w: network %s: no project %q", ErrInvalid, n, name)
+		}
+	}
+	return nil
+}
+
+// networksOf is a version's networks: its own, then the service's further ones.
+func networksOf(s Service, base Base, network string) []string {
+	out := []string{network}
+	for _, n := range s.Networks {
+		if other, ok := strings.CutPrefix(n, linkPrefix); ok {
+			n = base.ProjectNetwork(other)
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func version(s Service, r Release, base Base, network string, cmd []string) *plan.Version {
 	return &plan.Version{ReleaseID: r.ID, ReleaseCommand: cmd, Container: plan.Container{
-		Image: r.Image, Env: maps.Clone(s.Env), Networks: append([]string{base.Network}, s.Networks...),
+		Image: r.Image, Env: maps.Clone(s.Env), Networks: networksOf(s, base, network),
 		Volumes: slices.Clone(s.Volumes), Command: slices.Clone(s.Command),
 		MemoryMB: memory(s, base), CPUs: cpus(s), Restart: "unless-stopped",
 	}}
@@ -419,10 +481,13 @@ const (
 // blue-green, one replica (the agent keeps the previous one warm to switch
 // back), and its migrations run at its own start, never as a release command.
 func CheckService(project string, s Service) error {
+	if err := s.HTTP.Validate(); err != nil { // also of a worker, whose route the plan check never sees
+		return fmt.Errorf("%w: http: %v", ErrInvalid, err)
+	}
 	if project != SelfProject || s.Name != SelfService {
 		for _, n := range s.Networks {
 			if strings.HasPrefix(n, "zyphron") {
-				return fmt.Errorf("%w: network %s is Zyphron's own (its database, builds or the app network every service already joins)", ErrInvalid, n)
+				return fmt.Errorf("%w: network %s is Zyphron's own (its database, builds or edge, or a project's; to reach another project use project:<name>)", ErrInvalid, n)
 			}
 		}
 		return nil

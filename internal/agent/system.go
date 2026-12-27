@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -60,11 +62,28 @@ func LoadSystemProfile(path, profile string) (plan.Plan, error) {
 	}
 	for i := range p.Containers {
 		p.Containers[i].System = true
+		p.Containers[i].Sysctls = knownSysctls(p.Containers[i].Sysctls, "/proc/sys")
 	}
 	if err := p.Validate(); err != nil {
 		return plan.Plan{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return p, nil
+}
+
+// knownSysctls leaves out the settings this kernel does not have: a container
+// that asks for one does not start.
+func knownSysctls(want map[string]string, procSys string) map[string]string {
+	var out map[string]string
+	for k, v := range want {
+		if _, err := os.Stat(filepath.Join(procSys, filepath.FromSlash(strings.ReplaceAll(k, ".", "/")))); err != nil {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // byProfile drops the containers whose `profiles` leave profile out, and the
@@ -114,7 +133,7 @@ func byProfile(doc any, profile string) (any, error) {
 // the server plan's containers, networks and routes. A server container that
 // reuses a system service name is dropped and reported under that name.
 func MergeSystem(system, server plan.Plan) (plan.Plan, map[string]error) {
-	out := plan.Plan{Revision: server.Revision, Routes: server.Routes}
+	out := plan.Plan{Revision: server.Revision, Routes: server.Routes, ProjectNetworks: server.ProjectNetworks}
 	errs := map[string]error{}
 	taken := map[string]bool{}
 	for _, c := range system.Containers {

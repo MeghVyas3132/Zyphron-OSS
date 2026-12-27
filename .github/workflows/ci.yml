@@ -21,6 +21,11 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
+      - name: every platform a release ships for compiles
+        run: |
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/zyphron
+          done
       - run: go test -race ./...
       - name: let rootless BuildKit create its user namespace (as install.sh does)
         run: |
@@ -30,6 +35,8 @@ jobs:
         env:
           ZYPHRON_TEST_APPARMOR: zyphron-buildkit
         run: go test -race -tags integration -timeout 30m ./...
+      - name: edge handover rehearsal
+        run: make test-rehearsal
 
   caddy-image:
     strategy:
@@ -50,6 +57,9 @@ jobs:
           for p in $(go run ./internal/proxy/cmd/providers); do
             echo "$mods" | grep -qx "dns.providers.$p" || { echo "missing dns.providers.$p"; exit 1; }
           done
+
+      - name: a configuration reload drops no connection
+        run: ZYPHRON_CADDY_IMAGE=zyphron-caddy:ci go test -count=1 -tags integration -run TestCaddyReload -v ./internal/proxy
 
   server-image:
     strategy:

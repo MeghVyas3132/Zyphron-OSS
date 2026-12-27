@@ -1,97 +1,257 @@
 #!/usr/bin/env bash
-# Hand ports 80 and 443 over to a new edge proxy without dropping requests.
+# Move ports 80 and 443 between two edge proxies without dropping requests.
 #
-#   handover.sh <new_http_port> <new_https_port>
+#   handover.sh switch   a temporary copy of Zyphron's Caddy takes the traffic
+#   handover.sh finish   whichever container publishes 80/443 now takes it over
+#   handover.sh status
 #
-# New TCP connections to this host's ports 80/443 are redirected to the new
-# edge's ports. Established connections stay on the old edge (connection
-# tracking), so stopping it gracefully afterwards finishes them cleanly.
-# Safe to run twice. Undo with rollback.sh.
+# Between the two, stop the old edge and start the new one: README.md has the
+# steps, and the undo, which is the same two commands in the other direction.
+# Safe to run again after an interruption.
 set -euo pipefail
 
 TAG=zyphron-edge-handover
-
-usage() { echo "usage: $0 <new_http_port> <new_https_port>" >&2; exit 2; }
-[[ $# -eq 2 ]] || usage
-NEW_HTTP=$1
-NEW_HTTPS=$2
-for p in "$NEW_HTTP" "$NEW_HTTPS"; do
-  if ! [[ $p =~ ^[0-9]+$ ]] || ((p < 1 || p > 65535)); then usage; fi
-done
-[[ $(id -u) -eq 0 ]] || { echo "must run as root" >&2; exit 1; }
-
-# CHECK_HOSTS: space-separated site names the new edge serves over HTTPS; each
-# must complete a TLS handshake (SNI) before and after the switch. Without it
-# the HTTPS port is probed with no SNI. INSECURE_TLS=1 skips certificate
-# validation (rehearsals with an internal CA only).
+EDGE=${EDGE:-zyphron-caddy}     # Zyphron's Caddy, which the copy is made from
+TEMP=zyphron-caddy-handover     # the copy
+DRAIN=${DRAIN:-60}              # seconds a stopped Caddy has to finish requests
+# CHECK_HOSTS: every site, space-separated. Each must complete a TLS handshake
+# with a valid certificate before any traffic moves. INSECURE_TLS=1 accepts any
+# certificate (rehearsals with an internal CA only).
 CHECK_HOSTS=${CHECK_HOSTS:-}
-curl_tls=(curl -s -o /dev/null -m 5 -w '%{http_code}')
-[[ ${INSECURE_TLS:-0} == 1 ]] && curl_tls+=(-k)
 
-answers_http() { # addr port
-  local code
-  code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://$1:$2/" || true)
-  [[ $code != 000 ]]
+die() { echo "handover: $*" >&2; exit 1; }
+usage() { sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+
+tls=(curl -s -o /dev/null -m 5 -w '%{http_code}')
+[[ ${INSECURE_TLS:-0} == 1 ]] && tls+=(-k)
+
+running() { [[ $(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) == true ]]; }
+
+# The agent's name for its Caddy ends in a hash that changes with its settings.
+find_edge() {
+  local n
+  docker inspect "$EDGE" >/dev/null 2>&1 && return
+  n=$(docker ps --filter "label=art.zyphron.system=true" --filter "label=art.zyphron.service=$EDGE" --format '{{.Names}}')
+  [[ $n != *$'\n'* ]] || die "two $EDGE containers are running: the agent is replacing it; try again in a moment"
+  EDGE=${n:-$EDGE}
 }
-answers_https() { # addr port -> every CHECK_HOSTS site completes TLS there
-  local code h
-  if [[ -z $CHECK_HOSTS ]]; then
-    code=$("${curl_tls[@]}" "https://$1:$2/" || true)
-    [[ $code != 000 ]]
-    return
-  fi
+
+# gateway NAME: the network that holds the container's default route.
+gateway() {
+  docker inspect -f '{{range $n, $e := .NetworkSettings.Networks}}{{$e.GwPriority}} {{$n}}{{"\n"}}{{end}}' "$1" |
+    sort -k1,1nr -k2,2 | awk 'NF {print $2; exit}'
+}
+address() { # NAME 4|6: "" when it has none
+  local field=IPAddress a
+  [[ $2 == 6 ]] && field=GlobalIPv6Address
+  a=$(docker inspect -f "{{with index .NetworkSettings.Networks \"$(gateway "$1")\"}}{{.$field}}{{end}}" "$1") || return
+  # Docker 29 prints "invalid IP" for an address that is not set.
+  case $a in *[.:]*) echo "$a" ;; esac
+}
+
+# serves ADDRESS: HTTP answers there, and every site over HTTPS.
+serves() {
+  local a=$1 h code
+  [[ $a == *:* ]] && a="[$a]"
+  code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://$a/" || true)
+  [[ $code != 000 ]] || { echo "  no HTTP answer on $a" >&2; return 1; }
   for h in $CHECK_HOSTS; do
-    code=$("${curl_tls[@]}" --resolve "$h:$2:$1" "https://$h:$2/" || true)
-    if [[ $code == 000 ]]; then
-      echo "  $h: no TLS answer on $1:$2" >&2
-      return 1
-    fi
+    code=$("${tls[@]}" --resolve "$h:443:$a" "https://$h/" || true)
+    [[ $code != 000 ]] || { echo "  $h: no valid TLS answer on $a" >&2; return 1; }
+    [[ $code != 5* ]] || { echo "  $h answers $code on $a" >&2; return 1; }
+  done
+}
+wait_serves() { # ADDRESS SECONDS
+  local end=$((SECONDS + $2))
+  until serves "$1" 2>/dev/null; do
+    ((SECONDS < end)) || { serves "$1"; return 1; }
+    sleep 1
   done
 }
 
-answers_http 127.0.0.1 "$NEW_HTTP" || { echo "new edge does not answer HTTP on 127.0.0.1:$NEW_HTTP; nothing changed" >&2; exit 1; }
-answers_https 127.0.0.1 "$NEW_HTTPS" || { echo "new edge does not answer HTTPS on 127.0.0.1:$NEW_HTTPS; nothing changed" >&2; exit 1; }
-
-ensure() { # table chain rule-spec... : insert at the top unless already present
-  local table=$1 chain=$2
-  shift 2
-  if ! iptables -t "$table" -C "$chain" "$@" -m comment --comment "$TAG" 2>/dev/null; then
-    iptables -t "$table" -I "$chain" 1 "$@" -m comment --comment "$TAG"
+public() { # 4|6: this host's public address, "" when it has none
+  if [[ $1 == 6 ]]; then
+    [[ -n ${PUBLIC_ADDR6:-} ]] && { echo "$PUBLIC_ADDR6"; return; }
+    { ip -6 route get 2606:4700:4700::1111 2>/dev/null || true; } |
+      awk '{for (i = 1; i < NF; i++) if ($i == "src" && $(i+1) !~ /^f[cde]/) {print $(i+1); exit}}'
+  else
+    [[ -n ${PUBLIC_ADDR:-} ]] && { echo "$PUBLIC_ADDR"; return; }
+    { ip -4 route get 1.1.1.1 2>/dev/null || true; } |
+      awk '{for (i = 1; i < NF; i++) if ($i == "src") {print $(i+1); exit}}'
   fi
 }
 
-add_rule() { # chain port to_port [extra match...]
-  local chain=$1 port=$2 to=$3
+ipt() { # 4|6 args...
+  local v=$1
+  shift
+  if [[ $v == 6 ]]; then ip6tables -w 10 "$@"; else iptables -w 10 "$@"; fi
+}
+ensure() { # 4|6 table chain spec...: at the top, unless it is there
+  local v=$1 table=$2 chain=$3
   shift 3
-  ensure nat "$chain" -p tcp --dport "$port" "$@" -j REDIRECT --to-ports "$to"
+  ipt "$v" -t "$table" -C "$chain" "$@" -m comment --comment "$TAG" 2>/dev/null ||
+    ipt "$v" -t "$table" -I "$chain" 1 "$@" -m comment --comment "$TAG"
 }
 
-# A redirect rewrites the destination port before the INPUT chain sees it, and a
-# host firewall that only opens 22/80/443 would reject it. Accept only
-# connections that were redirected: the alternate ports stay closed to direct
-# access from outside.
-ensure filter INPUT -p tcp --dport "$NEW_HTTP" -m conntrack --ctstate DNAT -j ACCEPT
-ensure filter INPUT -p tcp --dport "$NEW_HTTPS" -m conntrack --ctstate DNAT -j ACCEPT
+# add_rules 4|6 ADDRESS: new connections to this host's 80 and 443 go to
+# ADDRESS. Established ones stay where they are (connection tracking).
+add_rules() {
+  local v=$1 to=$2 lo=127.0.0.0/8 dest p proto port
+  dest=$to
+  [[ $v == 6 ]] && { dest="[$to]"; lo=::1/128; }
+  # First what lets them through, then what sends them there. DOCKER-USER runs
+  # before Docker's own rules, which drop what no container published. The
+  # host's INPUT chain never sees a forwarded connection.
+  for p in tcp/80 tcp/443 udp/443; do
+    proto=${p%/*} port=${p#*/}
+    ensure "$v" filter DOCKER-USER -d "$to" -p "$proto" --dport "$port" -m conntrack --ctstate DNAT -j ACCEPT || return 1
+  done
+  # A container calling one of the sites through the public address: without
+  # this the answer would come straight back from an address it never called.
+  # Only containers of the same network: everyone else keeps their address.
+  ensure "$v" nat POSTROUTING -s "$(subnet "$v")" -d "$to" \
+    -m conntrack --ctstate DNAT -j MASQUERADE || return 1
+  # Only connections addressed to this host: containers' own calls to other
+  # sites on 80 and 443 (payment APIs, ACME) are left alone.
+  for p in udp/443 tcp/80 tcp/443; do
+    proto=${p%/*} port=${p#*/}
+    ensure "$v" nat PREROUTING -m addrtype --dst-type LOCAL -p "$proto" --dport "$port" -j DNAT --to-destination "$dest:$port" || return 1
+    ensure "$v" nat OUTPUT ! -d "$lo" -m addrtype --dst-type LOCAL -p "$proto" --dport "$port" -j DNAT --to-destination "$dest:$port" || return 1
+  done
+}
+subnet() { # 4|6: of the copy's network
+  docker network inspect -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' "$(gateway "$TEMP")" |
+    if [[ $1 == 6 ]]; then grep ':'; else grep -v ':' | grep .; fi | head -1
+}
 
-# Traffic from outside. Inserted first, so it wins over Docker's DOCKER jump.
-# Only connections addressed to this host: without the addrtype match, every
-# container's outbound connection to any address on :80/:443 (payment APIs,
-# ACME, other containers) would be captured too.
-add_rule PREROUTING 80 "$NEW_HTTP" -m addrtype --dst-type LOCAL
-add_rule PREROUTING 443 "$NEW_HTTPS" -m addrtype --dst-type LOCAL
-# Traffic from this host to its own public address, matching Docker's own OUTPUT rule.
-add_rule OUTPUT 80 "$NEW_HTTP" ! -d 127.0.0.0/8 -m addrtype --dst-type LOCAL
-add_rule OUTPUT 443 "$NEW_HTTPS" ! -d 127.0.0.0/8 -m addrtype --dst-type LOCAL
+remove_rules() { # nat first, so nothing is forwarded once it would be refused
+  local v tc table chain rule
+  local -a spec
+  for v in 4 6; do
+    for tc in nat:PREROUTING nat:OUTPUT nat:POSTROUTING filter:DOCKER-USER; do
+      table=${tc%%:*} chain=${tc#*:}
+      while read -r rule; do
+        [[ -n $rule ]] || continue
+        read -r -a spec <<<"${rule#-A "$chain" }"
+        ipt "$v" -t "$table" -D "$chain" "${spec[@]}"
+      done < <(ipt "$v" -t "$table" -S "$chain" 2>/dev/null | grep -F -- "--comment $TAG" || true)
+    done
+  done
+}
+rules() { { ipt 4 -t nat -S PREROUTING; ipt 6 -t nat -S PREROUTING 2>/dev/null || true; } | grep -cF -- "--comment $TAG" || true; }
 
-ADDR=${PUBLIC_ADDR:-$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}')}
-if [[ -n $ADDR ]]; then
-  if ! answers_http "$ADDR" 80 || ! answers_https "$ADDR" 443; then
-    echo "ports 80/443 on $ADDR do not answer after the switch; rolling back" >&2
-    "$(dirname "$0")/rollback.sh"
-    exit 1
+verify_public() {
+  local v a
+  for v in 4 6; do
+    a=$(public $v)
+    [[ -n $a ]] || continue
+    # IPv6 only counts when the copy has an address there.
+    [[ $v == 4 || -n $(address "$1" 6) ]] || continue
+    wait_serves "$a" 10 || return 1
+    echo "$a answers for: http ${CHECK_HOSTS:-(no CHECK_HOSTS given)}"
+  done
+}
+
+start_copy() {
+  local nets n first image cfg file sysctls=()
+  find_edge
+  running "$EDGE" || die "$EDGE is not running; nothing changed"
+  docker rm -f "$TEMP" >/dev/null 2>&1 || true
+  image=$(docker inspect -f '{{.Image}}' "$EDGE")
+  first=$(gateway "$EDGE")
+  while read -r n; do
+    [[ -z $n ]] || sysctls+=(--sysctl "$n")
+  done < <(docker inspect -f '{{range $k, $v := .HostConfig.Sysctls}}{{$k}}={{$v}}{{println}}{{end}}' "$EDGE")
+  cfg=$(docker exec "$EDGE" cat /config/caddy/autosave.json) || die "cannot read the configuration $EDGE runs; nothing changed"
+  # The same certificates (Caddy instances may share their storage) and
+  # configuration. Its own admin socket and access log: neither directory is
+  # mounted. The environment holds the DNS token: never on a command line.
+  docker create --name "$TEMP" --label "$TAG=true" --restart unless-stopped --memory 512m \
+    --log-opt max-size=10m --log-opt max-file=2 "${sysctls[@]}" \
+    --network "name=$first,gw-priority=1" \
+    --env-file <(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$EDGE" | grep .) \
+    --mount "type=volume,source=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$EDGE"),target=/data" \
+    --entrypoint sh "$image" -c \
+    'mkdir -p /run/zyphron/caddy /var/log/zyphron/caddy && exec caddy run --config /etc/zyphron-handover.json' >/dev/null
+  file=$(mktemp)
+  printf '%s' "$cfg" >"$file"
+  docker cp -q "$file" "$TEMP:/etc/zyphron-handover.json"
+  rm -f "$file"
+  nets=$(docker inspect -f '{{range $n, $e := .NetworkSettings.Networks}}{{println $n}}{{end}}' "$EDGE")
+  for n in $nets; do
+    [[ $n == "$first" ]] || docker network connect --gw-priority -1 "$n" "$TEMP"
+  done
+  docker start "$TEMP" >/dev/null
+}
+cmd_switch() {
+  local a4 a6
+  [[ -n $CHECK_HOSTS ]] || die "set CHECK_HOSTS to every site the server has; nothing changed"
+  ipt 4 -S DOCKER-USER >/dev/null 2>&1 || die "no DOCKER-USER chain (is Docker managing iptables?); nothing changed"
+  if [[ $(rules) != 0 ]]; then
+    running "$TEMP" && a4=$(address "$TEMP" 4) && serves "$a4" && verify_public "$TEMP" && { echo "already switched"; return; }
+    die "rules are in place but $TEMP does not serve every site; run 'finish' with an edge on 80/443"
   fi
-  echo "ports 80 and 443 on $ADDR answer through the new edge"
-fi
+  trap 'docker rm -f "$TEMP" >/dev/null 2>&1 || true' EXIT # whatever fails before traffic moves
+  start_copy
+  a4=$(address "$TEMP" 4) a6=$(address "$TEMP" 6)
+  if ! wait_serves "$a4" 30 || { [[ -n $a6 ]] && ! wait_serves "$a6" 10; }; then
+    docker logs --tail 20 "$TEMP" >&2 || true
+    die "the copy of $EDGE does not serve every site; no traffic was moved"
+  fi
+  # An IPv6 visitor would otherwise lose the site when the old edge stops.
+  if [[ -z $a6 && -n $(public 6) ]]; then
+    echo "handover: warning: this host has IPv6 but $(gateway "$TEMP") has not: IPv6 visitors stay with whatever publishes 80/443" >&2
+  fi
+  # From here on the copy may carry visitors: it goes only after the rules.
+  trap 'remove_rules; docker stop -t "$DRAIN" "$TEMP" >/dev/null; docker rm "$TEMP" >/dev/null' EXIT
+  if ! { add_rules 4 "$a4" && { [[ -z $a6 ]] || add_rules 6 "$a6"; } && verify_public "$TEMP"; }; then
+    die "the sites do not answer through the copy; switching back"
+  fi
+  trap - EXIT
+  echo "switched: new connections go to $TEMP"
+}
 
-echo "handover done: 80 -> $NEW_HTTP, 443 -> $NEW_HTTPS"
-echo "stop the old edge gracefully when ready; undo with: $(cd "$(dirname "$0")" && pwd)/rollback.sh"
+cmd_finish() {
+  local to a v n temps=()
+  if [[ $(rules) == 0 ]] && ! docker inspect "$TEMP" >/dev/null 2>&1; then echo "nothing to finish"; return; fi
+  [[ -n $CHECK_HOSTS ]] || die "set CHECK_HOSTS to every site the server has; nothing changed"
+  to=
+  while read -r n; do
+    [[ $(docker port "$n" 443/tcp 2>/dev/null) =~ :443($|[[:space:]]) ]] && to=$n
+  done < <(docker ps --filter publish=443/tcp --format '{{.Names}}')
+  [[ -n $to ]] || die "no running container publishes port 443; start the edge that takes over first"
+  for v in 4 6; do
+    a=$(address "$to" $v)
+    [[ -z $a ]] || wait_serves "$a" 30 || die "$to does not serve every site; $TEMP keeps the traffic"
+  done
+  remove_rules
+  if ! verify_public "$to"; then
+    add_rules 4 "$(address "$TEMP" 4)"
+    a=$(address "$TEMP" 6)
+    [[ -z $a ]] || add_rules 6 "$a"
+    die "the sites do not answer through $to; $TEMP has the traffic again"
+  fi
+  for v in 4 6; do temps+=("$(address "$TEMP" $v)"); done
+  docker stop -t "$DRAIN" "$TEMP" >/dev/null
+  docker rm "$TEMP" >/dev/null
+  # The kernel does not see HTTP/3 connections end: forget those to the copy,
+  # or a visitor's next packets would go to an address that is gone.
+  if command -v conntrack >/dev/null; then
+    [[ -z ${temps[0]} ]] || conntrack -D -f ipv4 -p udp --reply-src "${temps[0]}" >/dev/null 2>&1 || true
+    [[ -z ${temps[1]} ]] || conntrack -D -f ipv6 -p udp --reply-src "${temps[1]}" >/dev/null 2>&1 || true
+  fi
+  echo "finished: $to serves ports 80 and 443"
+}
+
+cmd_status() {
+  local n
+  n=$(rules)
+  if [[ $n == 0 ]]; then echo "no handover in progress"; else echo "$TEMP has the traffic ($n rules)"; fi
+  docker ps --filter publish=443/tcp --format 'publishing 443: {{.Names}} ({{.Status}})'
+}
+
+[[ $# -eq 1 ]] || usage
+case $1 in switch | finish | status) ;; *) usage ;; esac
+[[ $(id -u) -eq 0 ]] || die "must run as root"
+for c in docker curl ip iptables; do command -v "$c" >/dev/null || die "$c is required"; done
+"cmd_$1"

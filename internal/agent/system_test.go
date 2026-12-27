@@ -211,3 +211,19 @@ func TestSystemComponentsByProfile(t *testing.T) {
 		t.Fatalf("unknown profile in the file: %v", err)
 	}
 }
+
+// Asking for a kernel setting an older kernel lacks stops the container from
+// starting: Caddy must run there too.
+func TestSysctlsTheKernelLacksAreLeftOut(t *testing.T) {
+	sys := t.TempDir()
+	if err := writeFile(filepath.Join(sys, "net/ipv4/tcp_a"), "0"); err != nil {
+		t.Fatal(err)
+	}
+	got := knownSysctls(map[string]string{"net.ipv4.tcp_a": "1", "net.ipv4.tcp_b": "1"}, sys)
+	if len(got) != 1 || got["net.ipv4.tcp_a"] != "1" {
+		t.Fatalf("sysctls %v", got)
+	}
+	if knownSysctls(map[string]string{"net.ipv4.tcp_b": "1"}, sys) != nil {
+		t.Fatal("an empty map changes the spec")
+	}
+}

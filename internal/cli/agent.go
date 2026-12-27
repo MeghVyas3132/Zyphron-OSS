@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -13,7 +14,9 @@ import (
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/proxy"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -38,7 +41,7 @@ func newAgentCmd() *cobra.Command {
 	var dnsSettingsPath, dnsSecretPath, masterKeyPath, runDir string
 	var mail mailSettings
 	var ballastFloor int
-	var internalListen string
+	var internalListen, backupConfig string
 	var diskPaths []string
 	cmd := &cobra.Command{
 		Use:   "agent",
@@ -68,10 +71,14 @@ func newAgentCmd() *cobra.Command {
 				return err
 			}
 			defer func() { _ = rt.Close() }()
+			rt.IPv6Network = edgeNetwork(system)
 			// The token file may not exist yet (before `zyphron server init`): the agent
 			// then enforces system components only and picks the token up when it appears.
 			cfg := agent.Config{ServerURL: server, TokenFile: tokenFile, StatePath: state,
-				Interval: interval, Runtime: rt, System: system, Logger: log, Jobs: rt, JobSourceRoot: jobSources}
+				Interval: interval, Runtime: rt, System: system, Edge: caddyComponent, Logger: log, Jobs: rt, JobSourceRoot: jobSources}
+			if backupConfig != "" {
+				cfg.Backups = &backup.Scheduler{ConfigPath: backupConfig, StatePath: filepath.Join(filepath.Dir(state), "backup.json"), Docker: rt, Log: log}
+			}
 			if caddyAdmin != "" {
 				cfg.Proxy = proxy.Applier{
 					Client:       proxy.Client{Admin: caddyAdmin},
@@ -116,6 +123,7 @@ func newAgentCmd() *cobra.Command {
 	f.StringVar(&state, "state", "/var/lib/zyphron/agent/plan.json", "where the last plan is kept")
 	f.StringVar(&systemPath, "system", agent.DefaultSystemPath, "bootstrap components file (missing = none)")
 	f.StringVar(&profile, "profile", envOr("ZYPHRON_PROFILE", agent.ProfileFull), "install profile: lite runs no BuildKit and no registry, full runs everything (or ZYPHRON_PROFILE)")
+	f.StringVar(&backupConfig, "backup-config", backup.DefaultConfigPath, `backup settings: the agent backs up on their schedule (missing or "" = no backups)`)
 	f.DurationVar(&interval, "interval", 15*time.Second, "reconcile interval")
 	f.StringVar(&caddyAdmin, "caddy-admin", defaultCaddyAdmin, `Caddy admin endpoint as the agent reaches it ("" = don't manage Caddy)`)
 	f.StringVar(&caddyListen, "caddy-admin-listen", defaultCaddyAdminListen, "Caddy admin listen address as Caddy sees it")
@@ -149,4 +157,14 @@ func cloudflareRanges() []string {
 		out = append(out, p.String())
 	}
 	return out
+}
+
+// edgeNetwork is the network Caddy's published ports are on, "" without Caddy.
+func edgeNetwork(system plan.Plan) string {
+	for _, c := range system.Containers {
+		if c.Service == caddyComponent && len(c.Networks) > 0 {
+			return c.Networks[0]
+		}
+	}
+	return ""
 }

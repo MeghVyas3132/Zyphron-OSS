@@ -86,3 +86,35 @@ func TestJobJoinsFurtherNetworks(t *testing.T) {
 		t.Fatalf("job did not reach %s on its second network: code %d, %v, %s", peer, code, err, out.String())
 	}
 }
+
+// The agent names a component's container with a suffix that changes with its
+// settings; backups name the component ("zyphron-postgres").
+func TestExecFindsAComponentByItsService(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rt, err := NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := "zy-comp-" + time.Now().Format("150405")
+	rt.Scope = service
+	if err := rt.Pull(ctx, "alpine:3.22"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := rt.Create(ctx, plan.Container{Service: service, Name: service + "-ab12cd34", Image: "alpine:3.22", Command: []string{"sleep", "60"}},
+		map[string]string{LabelSystem: "true", LabelService: service})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
+	if err := rt.Start(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if code, err := rt.Exec(ctx, service, []string{"echo", "found"}, nil, &out, nil); err != nil || code != 0 || out.String() != "found\n" {
+		t.Fatalf("%d %v %q", code, err, out.String())
+	}
+	if _, err := rt.Exec(ctx, service+"-nope", []string{"true"}, nil, nil, nil); err == nil || !strings.Contains(err.Error(), service+"-nope") {
+		t.Fatalf("a container that does not exist: %v", err)
+	}
+}

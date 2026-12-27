@@ -199,7 +199,7 @@ func TestE2EReleases(t *testing.T) {
 	defer func() { stopAgent(); <-agentDone }()
 	go func() {
 		defer close(agentDone)
-		_ = agent.Run(agentCtx, agent.Config{
+		_ = agent.Run(agentCtx, agent.Config{Edge: "zy-e2e-rel-caddy-" + suffix,
 			ServerURL: srv.URL, Token: agentTok, StatePath: filepath.Join(t.TempDir(), "plan.json"),
 			Interval: 2 * time.Second, LongPoll: 5 * time.Second, RetryMin: 200 * time.Millisecond, RetryMax: time.Second,
 			Runtime: rt, Jobs: rt, Probe: proxy.Prober{Addr: fmt.Sprintf("http://127.0.0.1:%d", probePort)}, AccessLog: filepath.Join(logDir, "access.log"), ReleaseTick: 500 * time.Millisecond,

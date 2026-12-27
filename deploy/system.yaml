@@ -27,6 +27,8 @@ containers:
 
   - service: zyphron-caddy
     name: zyphron-caddy
+    # install.sh puts Zyphron's build here (deploy/caddy): stock Caddy drops the
+    # connections that have not sent their request yet whenever a deploy reloads it.
     image: caddy:2.11-alpine
     networks: [zyphron]
     # --resume reloads the last config the agent loaded, so a restart keeps every route.
@@ -50,6 +52,12 @@ containers:
       - {host: 80, container: 80}
       - {host: 443, container: 443}
       - {host: 443, container: 443, proto: udp}
+    # A change here, or `zyphron dns set`, restarts Caddy when the agent restarts:
+    # two cannot share the ports. deploy/edge-handover does it without downtime.
+    update: recreate
+    # Every deploy loads a new configuration, on new listening sockets: Linux
+    # 5.14 and later moves the connections waiting on the old ones over.
+    sysctls: {net.ipv4.tcp_migrate_req: "1"}
     memory_mb: 256
     restart: unless-stopped
 

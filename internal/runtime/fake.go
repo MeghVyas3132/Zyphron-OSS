@@ -15,19 +15,20 @@ import (
 // container names. Calls records every mutating call in order, e.g.
 // "create web-1a2b", "start <id>", "stop <id>".
 type Fake struct {
-	mu         sync.Mutex
-	next       int
-	containers map[string]*Observed
-	networks   map[string]bool
-	failPull   map[string]bool
-	failStart  map[string]bool
-	unhealthy  map[string]bool
-	crashAfter map[string]int // image -> healthy checks left before the container exits
-	images     map[string]bool
-	blockPull  map[string]chan struct{}
-	detail     map[string]*Inspected // containers seeded with AddInspected
-	imageDefs  map[string]ImageDefaults
-	Calls      []string
+	mu          sync.Mutex
+	next        int
+	containers  map[string]*Observed
+	networks    map[string]bool
+	failPull    map[string]bool
+	failStart   map[string]bool
+	unhealthy   map[string]bool
+	crashAfter  map[string]int // image -> healthy checks left before the container exits
+	images      map[string]bool
+	blockPull   map[string]chan struct{}
+	detail      map[string]*Inspected // containers seeded with AddInspected
+	imageDefs   map[string]ImageDefaults
+	failConnect map[string]bool
+	Calls       []string
 }
 
 // NewFake returns an empty fake runtime.
@@ -81,6 +82,9 @@ func (f *Fake) List(context.Context) ([]Observed, error) {
 	for _, o := range f.containers {
 		c := *o
 		c.Labels = maps.Clone(o.Labels)
+		if d, ok := f.detail[c.ID]; ok {
+			c.Networks = slices.Clone(d.Networks)
+		}
 		out = append(out, c)
 	}
 	return out, nil
@@ -143,7 +147,8 @@ func (f *Fake) Create(_ context.Context, c plan.Container, labels map[string]str
 	}
 	f.next++
 	id := fmt.Sprintf("c%d", f.next)
-	f.containers[id] = &Observed{ID: id, Name: c.Name, Image: c.Image, Labels: maps.Clone(labels)}
+	f.containers[id] = &Observed{ID: id, Name: c.Name, Image: c.Image, Labels: maps.Clone(labels),
+		Networks: slices.Sorted(slices.Values(c.Networks))}
 	f.Calls = append(f.Calls, "create "+c.Name)
 	return id, nil
 }
@@ -221,6 +226,8 @@ func (f *Fake) Healthy(_ context.Context, id string) (bool, error) {
 
 var _ Runtime = (*Fake)(nil)
 var _ Runtime = (*Docker)(nil)
+var _ Networker = (*Fake)(nil)
+var _ Networker = (*Docker)(nil)
 
 // AddInspected seeds a container Zyphron did not create, with its full detail
 // (for the Adopter methods).
@@ -267,20 +274,54 @@ func (f *Fake) Inspect(_ context.Context, ref string) (Inspected, error) {
 	return Inspected{}, fmt.Errorf("%s: %w", ref, ErrNoContainer)
 }
 
-// Connect implements Adopter.
+// Connect implements Adopter and Networker.
 func (f *Fake) Connect(_ context.Context, network, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	d, ok := f.detail[id]
+	o, ok := f.containers[id]
 	if !ok {
 		return fmt.Errorf("%s: %w", id, ErrNoContainer)
 	}
-	if !slices.Contains(d.Networks, network) {
-		d.Networks = append(d.Networks, network)
-		slices.Sort(d.Networks)
+	if f.failConnect[network] {
+		return fmt.Errorf("connect %s to %s: fake failure", id, network)
+	}
+	nets := &o.Networks
+	if d, ok := f.detail[id]; ok {
+		nets = &d.Networks
+	}
+	if !slices.Contains(*nets, network) {
+		*nets = slices.Sorted(slices.Values(append(slices.Clone(*nets), network)))
 		f.Calls = append(f.Calls, "connect "+network+" "+id)
 	}
 	return nil
+}
+
+// FailConnect makes connecting to network fail (fail false: work again).
+func (f *Fake) FailConnect(network string, fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failConnect == nil {
+		f.failConnect = map[string]bool{}
+	}
+	f.failConnect[network] = fail
+}
+
+// Disconnect implements Networker.
+func (f *Fake) Disconnect(_ context.Context, network, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if o, ok := f.containers[id]; ok {
+		o.Networks = slices.DeleteFunc(slices.Clone(o.Networks), func(n string) bool { return n == network })
+		f.Calls = append(f.Calls, "disconnect "+network+" "+id)
+	}
+	return nil
+}
+
+// ManagedNetworks implements Networker.
+func (f *Fake) ManagedNetworks(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(maps.Keys(f.networks)), nil
 }
 
 // Update implements Adopter.
