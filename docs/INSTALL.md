@@ -377,7 +377,7 @@ sudo install -m 0644 deploy/systemd/zyphron-watch.service /etc/systemd/system/
 sudo systemctl enable --now zyphron-watch
 ```
 
-## Header rules and redirects
+## Header rules, redirects, paths and compression
 
 Each service can have header rules and redirects, which Caddy applies to all of
 its hosts at once, without a deploy (previews get none):
@@ -390,11 +390,27 @@ zyphron services set shop/web \
 zyphron services set shop/web --clear http    # remove them all
 ```
 
-The three flags together replace the service's whole set of rules, so give all
-of them each time. `-NAME` removes a header; `{client_ip}`, `{host}` and
+The flags of this section together replace the service's whole set of rules, so
+give all of them each time. `-NAME` removes a header; `{client_ip}`, `{host}` and
 `{scheme}` are filled in and any other brace is plain text. A redirect is
 `FROM TO [STATUS]` (302 by default): one path, or everything under one with
 `/*`, optionally on one host. The query is kept.
+
+`--path` treats some paths of the service's hosts differently, and `--compress`
+compresses answers (zstd or gzip, when the visitor accepts it):
+
+```sh
+zyphron services set shop/web --compress \
+  --path '/api/* billing-api-1:3000 strip' \
+  --path '/metrics 404' \
+  --path '/assets/* header Cache-Control: public, max-age=31536000'
+```
+
+A path rule is one of `PATH NAME:PORT [strip]` (another service or adopted
+container answers; `strip` removes the path's prefix first), `PATH STATUS` (an
+empty answer) or `PATH header NAME: VALUE`. The name is the one
+`zyphron adopted list` or the plan shows. Requests get 503 while nothing runs
+behind it.
 
 ## Networks between projects
 
@@ -461,7 +477,7 @@ passwords: after a restore on another server set those again (`alter role app
 password '...'`). `user` must be able to read everything, and to own what it
 restores: usually the superuser. For Supabase that is `supabase_admin`, and
 `restore_image` is the same `supabase/postgres` image as the container's, which
-has its extensions. Backups made by v0.1.0 lack owners and privileges: run
+has its extensions. Backups made before this existed lack owners and privileges: run
 `zyphron backup run` once after an upgrade.
 
 **Keep two things somewhere other than this server:** the restic password (a

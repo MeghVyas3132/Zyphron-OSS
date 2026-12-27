@@ -429,8 +429,11 @@ func Run(ctx context.Context, cfg Config) error {
 				log.Error("ignoring invalid plan from server", "revision", p.Revision, "err", err)
 				continue
 			}
-			if have && p.Revision <= current.Revision {
-				log.Warn("ignoring a plan that is not newer than the stored one; was the server reset?",
+			if have && p.Revision == current.Revision {
+				continue // sent again, as on every reconnect
+			}
+			if have && p.Revision < current.Revision {
+				log.Warn("ignoring a plan older than the stored one; was the server reset?",
 					"offered", p.Revision, "stored", current.Revision)
 				continue
 			}
