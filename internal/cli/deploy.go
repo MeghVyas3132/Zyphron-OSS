@@ -92,6 +92,8 @@ server's memory), and so do header rules and redirects; the other settings apply
 		clear                             []string
 		reqHeaders, respHeaders           []string
 		redirects                         []string
+		paths                             []string
+		compress                          bool
 		heal, requireTests                bool
 	)
 	f := set.Flags()
@@ -110,10 +112,12 @@ server's memory), and so do header rules and redirects; the other settings apply
 	f.StringArrayVar(&crons, "cron", nil, "NAME|SCHEDULE|COMMAND[|TIMEZONE], run in the stable version (repeatable; replaces the list)")
 	f.BoolVar(&heal, "heal", true, "restart a copy that stops answering (false: only report it)")
 	f.BoolVar(&requireTests, "require-tests", false, "deploy only commits whose tests pass")
-	f.StringSliceVar(&clear, "clear", nil, "empty these: volumes, networks, cron, command, http (header rules and redirects)")
-	f.StringArrayVar(&reqHeaders, "request-header", nil, `'NAME: VALUE' set on requests to the app, or -NAME to remove it; {client_ip}, {host} and {scheme} are filled in (repeatable). This and the next two replace all of the service's HTTP rules, at once`)
+	f.StringSliceVar(&clear, "clear", nil, "empty these: volumes, networks, cron, command, http (header rules, redirects, paths and compression)")
+	f.StringArrayVar(&reqHeaders, "request-header", nil, `'NAME: VALUE' set on requests to the app, or -NAME to remove it; {client_ip}, {host} and {scheme} are filled in (repeatable). This and the next four replace all of the service's HTTP rules, at once`)
 	f.StringArrayVar(&respHeaders, "response-header", nil, "'NAME: VALUE' set on the app's answers, or -NAME to remove it (repeatable)")
 	f.StringArrayVar(&redirects, "redirect", nil, "'FROM TO [STATUS]', e.g. '/old/* /new/* 301' or 'www.example.com/* https://example.com/* 308' (default 302; repeatable)")
+	f.StringArrayVar(&paths, "path", nil, "'PATH NAME:PORT [strip]' sends a path to another service (<project>-<service>) or adopted container, 'PATH STATUS' answers it, 'PATH header NAME: VALUE' sets a header on it; e.g. '/api/* shop-api:8080 strip', '/admin/* 404' (first match wins; repeatable)")
+	f.BoolVar(&compress, "compress", false, "compress text answers the app did not")
 	set.RunE = func(cmd *cobra.Command, args []string) error {
 		project, service, err := target(args[0])
 		if err != nil {
@@ -188,7 +192,7 @@ server's memory), and so do header rules and redirects; the other settings apply
 			}
 			body["cron"] = cs
 		}
-		rules, err := plan.ParseHTTPRules(reqHeaders, respHeaders, redirects)
+		rules, err := plan.ParseHTTPRules(reqHeaders, respHeaders, redirects, paths, compress)
 		if err != nil {
 			return err
 		}

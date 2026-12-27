@@ -290,12 +290,14 @@ func TestCaddyHTTPRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	suffix := time.Now().Format("150405")
-	netName, web := "zyphron-rules-it-"+suffix, "zy-rules-web-"+suffix
+	netName, web, api := "zyphron-rules-it-"+suffix, "zy-rules-web-"+suffix, "zy-rules-api-"+suffix
 	if err := rt.EnsureNetwork(ctx, netName); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
-	run(t, ctx, rt, plan.Container{Service: web, Name: web, Image: "traefik/whoami:v1.10", Networks: []string{netName}})
+	for _, n := range []string{web, api} {
+		run(t, ctx, rt, plan.Container{Service: n, Name: n, Image: "traefik/whoami:v1.10", Env: map[string]string{"WHOAMI_NAME": n}, Networks: []string{netName}})
+	}
 	adminPort, httpPort := freePort(t), freePort(t)
 	boot := `{"admin":{"listen":"0.0.0.0:2019","origins":["127.0.0.1:` + fmt.Sprint(adminPort) + `"]}}`
 	run(t, ctx, rt, plan.Container{Service: "caddy-rules", Name: "zy-rules-caddy-" + suffix, Image: "caddy:2.11-alpine",
@@ -321,6 +323,13 @@ func TestCaddyHTTPRules(t *testing.T) {
 			{From: "/docs/*", To: "https://docs.example.com/v2/*", Status: 301},
 			{From: "www.rules.test/*", To: "https://rules.test/*", Status: 308},
 			{From: "/gone/*", To: "/?from=gone"},
+		},
+		Compress: true,
+		Paths: []plan.PathRule{
+			{Path: "/api/v1/admin*", Status: 404},
+			{Path: "/api/v1/*", Header: "X-Api", Value: "1"},
+			{Path: "/api/v1/*", Service: api, Port: 80, StripPrefix: true},
+			{Path: "/raw/*", Service: api, Port: 80},
 		}}
 	if err := rules.Validate(); err != nil {
 		t.Fatal(err)
@@ -370,9 +379,28 @@ func TestCaddyHTTPRules(t *testing.T) {
 		{"rules.test", "/gone/x?y=1", 302, "/?from=gone"},
 		{"rules.test", "/older", 200, ""},
 		{"rules.test", "/new", 200, ""},
+		{"rules.test", "/api/v1/admin/users", 404, ""},
+		{"rules.test", "/api/v1/%61dmin", 404, ""},
+		{"rules.test", "/api/v1//admin", 404, ""},
+		{"rules.test", "/API/v1/x/../admin", 404, ""},
 	} {
 		if resp, _ := get(r.host, r.path); resp.StatusCode != r.status || resp.Header.Get("Location") != r.to {
 			t.Errorf("%s%s: %d %q, want %d %q", r.host, r.path, resp.StatusCode, resp.Header.Get("Location"), r.status, r.to)
+		}
+	}
+	for _, r := range []struct{ path, name, sees, header string }{
+		{"/api/v1/users?q=a%20b", api, "GET /users?q=a%20b HTTP", "1"},
+		{"/api/v1/", api, "GET / HTTP", "1"},
+		{"/api/v1/a%2Fb", api, "GET /a%2Fb HTTP", "1"},
+		{"/raw/x", api, "GET /raw/x HTTP", ""},
+		{"/api/v2/x", web, "GET /api/v2/x HTTP", ""},
+	} {
+		resp, body := get("rules.test", r.path)
+		if !strings.Contains(body, "Name: "+r.name) || !strings.Contains(body, r.sees) || resp.Header.Get("X-Api") != r.header {
+			t.Errorf("%s: X-Api %q, want %s seeing %q:\n%s", r.path, resp.Header.Get("X-Api"), r.name, r.sees, body)
+		}
+		if strings.Contains(body, "6.6.6.6") {
+			t.Errorf("%s: the request header rules do not hold on a path", r.path)
 		}
 	}
 }

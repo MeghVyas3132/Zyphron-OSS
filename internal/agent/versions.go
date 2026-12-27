@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"slices"
+
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
@@ -58,4 +60,26 @@ func expandUpstreams(r plan.Route, services map[string]plan.Service, running map
 		}
 	}
 	return out
+}
+
+// expandPaths resolves the services of path rules like a route's own. One with
+// nothing running answers 503: its requests are not the app's.
+func expandPaths(h *plan.HTTPRules, services map[string]plan.Service, running map[string]bool, weights map[string]map[string]int) *plan.HTTPRules {
+	if h == nil || len(h.Paths) == 0 {
+		return h
+	}
+	c := *h
+	c.Paths = slices.Clone(h.Paths)
+	for i, p := range c.Paths {
+		if p.Service == "" {
+			continue
+		}
+		up := expandUpstreams(plan.Route{Upstreams: []plan.Upstream{{Service: p.Service, Port: p.Port, Weight: 1}}}, services, running, weights)
+		if len(up) == 0 {
+			p = plan.PathRule{Path: p.Path, Status: 503}
+		}
+		p.Upstreams = up
+		c.Paths[i] = p
+	}
+	return &c
 }

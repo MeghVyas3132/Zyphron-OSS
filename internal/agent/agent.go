@@ -672,6 +672,7 @@ func effectiveRoutes(ctx context.Context, rt runtime.Runtime, p plan.Plan, weigh
 	for _, r := range p.Routes {
 		r.Upstreams = expandUpstreams(r, services, running, weights)
 		if len(r.Upstreams) > 0 {
+			r.HTTP = expandPaths(r.HTTP, services, running, weights)
 			out = append(out, r)
 		}
 	}

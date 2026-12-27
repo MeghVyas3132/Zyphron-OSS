@@ -18,6 +18,59 @@ type HTTPRules struct {
 	ResponseHeaders map[string]string `json:"response_headers,omitempty"`
 	// Redirects are tried in order, before the app.
 	Redirects []Redirect `json:"redirects,omitempty"`
+	// Paths are tried in order, after the redirects and before the app; the
+	// first that answers wins.
+	Paths []PathRule `json:"paths,omitempty"`
+	// Compress compresses text answers the app did not (zstd, gzip). Off by
+	// default: an object store's signed answers must pass as they are.
+	Compress bool `json:"compress,omitempty"`
+}
+
+// PathRule treats one path, or everything under one, apart from the app. It
+// does one of three things: hand the request to another service or container
+// (Service and Port), answer with Status, or set Header on the answer and let
+// the request go on.
+type PathRule struct {
+	Path string `json:"path"` // "/robots.txt", "/api/*" or "/app.*"
+	// Service is a service of the plan ("<project>-<service>") or an adopted container.
+	Service     string `json:"service,omitempty"`
+	Port        int    `json:"port,omitempty"`
+	StripPrefix bool   `json:"strip_prefix,omitempty"` // "/api/*": the service sees /x for /api/x
+	Status      int    `json:"status,omitempty"`
+	Header      string `json:"header,omitempty"`
+	Value       string `json:"value,omitempty"`
+	// Upstreams is Service resolved to running containers, by the agent only: a
+	// plan that sets it is refused.
+	Upstreams []Upstream `json:"upstreams,omitempty"`
+}
+
+func (r PathRule) validate() error {
+	prefix, wild := strings.CutSuffix(r.Path, "*")
+	does := 0
+	for _, x := range []bool{r.Service != "" || r.Port != 0, r.Status != 0, r.Header != ""} {
+		if x {
+			does++
+		}
+	}
+	switch {
+	case !strings.HasPrefix(r.Path, "/"):
+		return errors.New("the path must start with /")
+	case strings.ContainsAny(prefix, "*?#{}\\ ") || strings.Contains(prefix, "//") || strings.ContainsFunc(prefix, func(c rune) bool { return c < ' ' || c == 0x7f }):
+		return errors.New("the path must be plain, or end in *")
+	case r.Upstreams != nil:
+		return errors.New("upstreams cannot be set")
+	case does != 1:
+		return errors.New("want a service and its port, a status, or a header")
+	case r.Status != 0 && (r.Status < 400 || r.Status > 599):
+		return fmt.Errorf("status %d: want 400 to 599", r.Status)
+	case (r.Service != "" || r.Port != 0) && (!dockerName.MatchString(r.Service) || r.Port < 1 || r.Port > 65535):
+		return errors.New("want NAME:PORT, a service (<project>-<service>) or an adopted container")
+	case r.StripPrefix && (r.Service == "" || !wild || !strings.HasSuffix(prefix, "/") || prefix == "/"):
+		return errors.New("strip needs a service and a path such as /api/*")
+	case r.Header != "" && r.Value == "":
+		return errors.New("the header needs a value")
+	}
+	return nil
 }
 
 // Redirect answers requests for From with a redirect to To; the query is kept.
@@ -52,7 +105,13 @@ func (h *HTTPRules) Validate() error {
 	if h == nil {
 		return nil
 	}
-	for _, m := range []map[string]string{h.RequestHeaders, h.ResponseHeaders} {
+	maps := []map[string]string{h.RequestHeaders, h.ResponseHeaders}
+	for _, r := range h.Paths {
+		if r.Header != "" {
+			maps = append(maps, map[string]string{r.Header: r.Value})
+		}
+	}
+	for _, m := range maps {
 		for k, v := range m {
 			switch {
 			case !headerName.MatchString(k):
@@ -62,6 +121,11 @@ func (h *HTTPRules) Validate() error {
 			case strings.ContainsFunc(v, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }):
 				return fmt.Errorf("header %s: control characters in its value", k)
 			}
+		}
+	}
+	for _, r := range h.Paths {
+		if err := r.validate(); err != nil {
+			return fmt.Errorf("path %s: %w", r.Path, err)
 		}
 	}
 	for _, r := range h.Redirects {

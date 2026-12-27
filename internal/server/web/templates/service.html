@@ -87,8 +87,11 @@
 <form hx-post="{{$base}}/http" hx-swap="none" class="form-grid">
   <div class="field"><label for="request-headers">Headers sent to the app, one per line</label><textarea class="textarea" id="request-headers" name="request_headers" rows="3" autocomplete="off" spellcheck="false" placeholder="X-Real-IP: {client_ip}…">{{with .Service.HTTP}}{{headers .RequestHeaders}}{{end}}</textarea></div>
   <div class="field"><label for="response-headers">Headers added to its answers, one per line</label><textarea class="textarea" id="response-headers" name="response_headers" rows="3" autocomplete="off" spellcheck="false" placeholder="X-Frame-Options: DENY…">{{with .Service.HTTP}}{{headers .ResponseHeaders}}{{end}}</textarea></div>
+  <div class="field field-wide"><label for="paths">Paths that go elsewhere, one per line</label><textarea class="textarea" id="paths" name="paths" rows="3" autocomplete="off" spellcheck="false" placeholder="/api/* shop-api:8080 strip…" aria-describedby="paths-help">{{with .Service.HTTP}}{{range .Paths}}{{.}}
+{{end}}{{end}}</textarea><p id="paths-help">Path, then a service or adopted container and its port; <code>strip</code> removes the prefix. Or a status, such as <code>/admin/* 404</code>. The first match wins.</p></div>
   <div class="field field-wide"><label for="redirects">Redirects, one per line</label><textarea class="textarea" id="redirects" name="redirects" rows="3" autocomplete="off" spellcheck="false" placeholder="/old/* /new/* 301…" aria-describedby="redirects-help">{{with .Service.HTTP}}{{range .Redirects}}{{.From}} {{.To}}{{if .Status}} {{.Status}}{{end}}
 {{end}}{{end}}</textarea><p id="redirects-help">From, to, and optionally 301, 302, 307 or 308. A line such as <code>-Server</code> above removes that header.</p></div>
+  <label class="check"><input type="checkbox" class="input" name="compress"{{with .Service.HTTP}}{{if .Compress}} checked{{end}}{{end}}> Compress text answers (leave off for an object store)</label>
   {{template "error"}}
   <div class="form-end"><button type="submit" class="btn">Save rules</button><p class="muted">These apply at once.</p></div>
 </form></details>{{end}}

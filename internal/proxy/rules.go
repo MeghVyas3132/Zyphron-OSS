@@ -58,6 +58,10 @@ func httpHandlers(r *plan.HTTPRules) []any {
 		}
 		out = append(out, map[string]any{"handler": "subroute", "routes": routes})
 	}
+	if r.Compress {
+		out = append(out, map[string]any{"handler": "encode", "encodings": map[string]any{"zstd": map[string]any{}, "gzip": map[string]any{}},
+			"prefer": []string{"zstd", "gzip"}})
+	}
 	return out
 }
 
@@ -85,4 +89,31 @@ func redirectRoute(r plan.Redirect) map[string]any {
 	handle = append(handle, map[string]any{"handler": "static_response", "status_code": status,
 		"headers": map[string]any{"Location": []string{location}}})
 	return map[string]any{"match": []any{match}, "handle": handle, "terminal": true}
+}
+
+// pathRoutes renders path rules; logged adds what the access log needs.
+func pathRoutes(h *plan.HTTPRules, upstreamAddr func(service string, port int) string, logged func(map[string]any) []any) []any {
+	out := make([]any, 0, len(h.Paths))
+	for _, p := range h.Paths {
+		var handle []any
+		switch {
+		case p.Header != "":
+			ops := headerOps(map[string]string{p.Header: p.Value})
+			ops["deferred"] = true
+			handle = []any{map[string]any{"handler": "headers", "response": ops}}
+		case p.Status != 0:
+			handle = []any{map[string]any{"handler": "static_response", "status_code": p.Status}}
+		default:
+			if p.StripPrefix {
+				handle = append(handle, map[string]any{"handler": "rewrite", "strip_path_prefix": strings.TrimSuffix(p.Path, "/*")})
+			}
+			ups := p.Upstreams
+			if len(ups) == 0 { // names a container as it is
+				ups = []plan.Upstream{{Service: p.Service, Port: p.Port, Weight: 1}}
+			}
+			handle = append(handle, logged(proxyHandler(ups, "", h, upstreamAddr))...)
+		}
+		out = append(out, map[string]any{"match": []any{map[string]any{"path": []string{p.Path}}}, "handle": handle, "terminal": p.Header == ""})
+	}
+	return out
 }
