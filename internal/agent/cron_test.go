@@ -199,3 +199,19 @@ func TestCronSkippedReportedOnce(t *testing.T) {
 		t.Fatalf("events %v", k)
 	}
 }
+
+// A job removed while it was failing is no open problem, and one added later
+// under its name is reported afresh.
+func TestCronRemovedWhileFailing(t *testing.T) {
+	jobs, log := &cronJobs{code: 1}, &eventLog{}
+	at := time.Date(2026, 12, 7, 3, 0, 0, 0, time.UTC)
+	c := newCronRunner(jobs, log.put, at)
+	svc := cronService(plan.CronJob{Name: "clean", Schedule: "* * * * *", Command: []string{"x"}})
+	for i, services := range [][]plan.Service{{svc}, {svc}, {cronService()}, {svc}} {
+		c.tick(context.Background(), at.Add(time.Duration(i+1)*time.Minute), services)
+		c.wait()
+	}
+	if got := strings.Join(log.kinds(), " "); got != "cron.failed cron.failed.resolved cron.failed" {
+		t.Fatal(got)
+	}
+}

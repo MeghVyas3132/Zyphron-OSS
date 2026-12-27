@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -126,7 +127,7 @@ func newSite(t *testing.T) *site {
 		t.Fatal(err)
 	}
 	base := compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256}
-	apiH, _ := api.NewServer(api.Config{Store: d, Model: d, Domains: d, Adopted: d, Base: base})
+	apiH, _ := api.NewServer(api.Config{Store: d, Model: d, Domains: d, Adopted: d, Ops: d, Base: base})
 	var h http.Handler
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	t.Cleanup(srv.Close)
@@ -295,7 +296,7 @@ func TestDashboardActions(t *testing.T) {
 	if code, body, _ := b.do("POST", "/passkey/"+tok+"/finish", key.create(t, "localhost", b.challenge("/passkey/"+tok))); code != http.StatusOK {
 		t.Fatalf("%d %s", code, body)
 	}
-	for _, p := range []string{"/app/", "/app/runs", "/app/activity", "/app/settings"} { // an empty install
+	for _, p := range []string{"/app/", "/app/runs", "/app/activity", "/app/incidents", "/app/settings"} { // an empty install
 		if code, body, _ := b.do("GET", p, ""); code != http.StatusOK {
 			t.Errorf("%s: %d %s", p, code, body)
 		}
@@ -338,6 +339,47 @@ func TestDashboardActions(t *testing.T) {
 	}
 	if code, _, _ := b.do("GET", "/app/projects/nope", ""); code != http.StatusNotFound {
 		t.Errorf("a project that does not exist: %d", code)
+	}
+	// What the forms save, they show again exactly, so saving a page unchanged
+	// changes nothing.
+	post(web+"/container", url.Values{"command": {"sh -c 'a && b'"}, "release_command": {`app "x y"`}, "volumes": {"data:/d\r\n/etc/x:/x:ro\r\n"}, "networks": {"legacy_default"}}.Encode(), http.StatusNoContent)
+	post(web+"/container", url.Values{"command": {"sh -c 'a"}}.Encode(), http.StatusBadRequest)
+	post(web+"/http", url.Values{"request_headers": {"X-Ip: {client_ip}"}, "response_headers": {"-Server\r\nX-A: b"}, "redirects": {"/a /b 301\n/c /d"}}.Encode(), http.StatusNoContent)
+	post(web+"/http", "redirects=nowhere", http.StatusBadRequest)
+	snap, err := s.d.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := snap.Projects[0].Services[0]
+	if len(svc.Command) != 3 || svc.Command[2] != "a && b" || len(svc.Volumes) != 2 || !svc.Volumes[1].ReadOnly || svc.NoHeal != true ||
+		len(svc.HTTP.Redirects) != 2 || svc.HTTP.Redirects[0].Status != 301 {
+		t.Errorf("saved %+v %+v", svc, svc.HTTP)
+	}
+	_, body, _ = b.do("GET", "/app/projects/shop/web", "")
+	body = html.UnescapeString(body)
+	for _, want := range []string{"sh -c 'a && b'", "app 'x y'", "data:/d\n/etc/x:/x:ro\n", "legacy_default", "X-Ip: {client_ip}", "-Server\nX-A: b", "/a /b 301\n/c /d\n"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the service page lacks %q", want)
+		}
+	}
+	post(web+"/http", "", http.StatusNoContent) // empty: no rules
+
+	post(web+"/delete", "confirm=shop", http.StatusBadRequest)
+	if hd := post(web+"/delete", "confirm=web", http.StatusNoContent); !strings.Contains(hd.Get("HX-Trigger"), "/app/projects/shop") {
+		t.Errorf("after deleting: %v", hd)
+	}
+	if code, _, _ := b.do("GET", "/app/projects/shop/web", ""); code != http.StatusNotFound {
+		t.Errorf("a deleted service: %d", code)
+	}
+	post("/app/projects/shop/delete", "confirm=shop", http.StatusNoContent)
+	if code, _, _ := b.do("GET", "/app/projects/shop", ""); code != http.StatusNotFound {
+		t.Errorf("a deleted project: %d", code)
+	}
+	// Another site cannot delete with the owner's cookie.
+	req, _ := http.NewRequest("POST", s.url+"/app/projects/shop/delete", strings.NewReader("confirm=shop"))
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	if resp, err := b.c.Do(req); err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a cross-site delete: %v %v", resp, err)
 	}
 	// The session opens the pages, never the API.
 	if code, _, _ := b.do("GET", "/v1/events", ""); code != http.StatusUnauthorized {

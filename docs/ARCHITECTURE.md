@@ -93,6 +93,27 @@ three times in 30 minutes gets ×1.5 memory (up to its ceiling, once an hour,
 when the host has the headroom), otherwise an incident. Host pressure (memory,
 disk, CPU PSI) raises events with 15-minute hysteresis.
 
+**Care.** Between releases the agent asks every copy of every live service for
+its health path through Caddy, every 15 seconds. One that fails for a minute is
+restarted, one copy at a time, at most three times before Zyphron gives up,
+emails the owner and tries once an hour. Each problem is one incident: opened,
+closed when it is over, with what was done in between, and remembered across
+restarts of the agent and the server. Rules keep it from doing harm: a service in
+release is left to the release, adopted containers and Zyphron's own components
+are never restarted, and when every app fails at once (Caddy, a network, a shared
+database) nothing is. The same loop reports server errors above 5 % outside
+releases, Docker being unreachable, disks that fill within three days, inodes,
+failed systemd units, a pending reboot, waiting security updates and an
+unsynchronised clock. It changes nothing on the host.
+
+**Upkeep.** The agent removes images it pulled itself once nothing has needed
+them for a week (a day under 20 % free disk). The server keeps 90 days of
+activity and runs, 30 days of build output, a year of audit log and 200 plan
+revisions, and emails a report on Mondays.
+
+**Deleting.** Deleting a service or project takes it out of the plan; the agent
+stops and removes its containers. Named volumes are never deleted.
+
 **Adopting an existing container.** The agent records the running container's
 full spec and attaches to it by ID. From then on it monitors it, backs it up
 (`docker exec` dumps or volume snapshots), connects networks and updates limits

@@ -37,6 +37,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/domains"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/ops"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/watchdog"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/web"
 )
@@ -203,12 +204,13 @@ func newServerCmd() *cobra.Command {
 				runs = nil
 			}
 			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runs, RunStore: d, GitHub: ghCfg, Log: log,
-				Base: base, Domains: d, Adopted: d, Cloudflare: cf,
+				Base: base, Domains: d, Adopted: d, Ops: d, Cloudflare: cf,
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
 			runner.Releaser, runner.Preview, runner.SetStack = releaser, releaser.Preview, d.SetStack
 			go domainPoller(base, d, listeners, releaser, log).Run(ctx)
-			go (&watchdog.Watchdog{Store: d, Feed: recordAndNotify(d, listeners, log), Log: log}).Run(ctx)
+			go (&watchdog.Watchdog{Store: d, Feed: recordAndNotify(d, listeners, log), Log: log, Open: openKinds(d)}).Run(ctx)
+			go upkeep(ctx, d, recordAndNotify(d, listeners, log), log)
 			if hook != nil {
 				hook.PRs = releaser // a closed pull request's preview is removed
 			}
@@ -454,6 +456,60 @@ func retention(registryURL string, m registry.Model, log *slog.Logger) func(cont
 	return func(ctx context.Context) {
 		if err := registry.RetainAll(ctx, registry.Client{Base: registryURL}, m, 5); err != nil {
 			log.Error("image retention", "err", err)
+		}
+	}
+}
+
+// openKinds is the kinds of the problems that are open now.
+func openKinds(d *db.DB) func(context.Context) ([]string, error) {
+	return func(ctx context.Context) ([]string, error) {
+		evs, err := d.OpenProblems(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]string, 0, len(evs))
+		for _, e := range evs {
+			out = append(out, e.Kind)
+		}
+		return out, nil
+	}
+}
+
+// upkeep looks after Zyphron's own history until ctx ends: once a day it
+// deletes what is past its time, and on Mondays it sends the week's report.
+func upkeep(ctx context.Context, d *db.DB, feed func(context.Context, []release.Event), log *slog.Logger) {
+	var pruned time.Time
+	reported := ""
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		now := time.Now()
+		if now.Sub(pruned) >= 24*time.Hour {
+			if n, err := d.Prune(ctx, now); err != nil {
+				if ctx.Err() == nil {
+					log.Error("delete old history", "err", err)
+				}
+			} else {
+				pruned = now
+				if n > 0 {
+					log.Info("old history deleted", "rows", n)
+				}
+			}
+		}
+		if day := now.UTC().Format(time.DateOnly); day != reported {
+			e, due, err := ops.Weekly(now, func(from, to time.Time) (ops.Report, error) { return api.Report(ctx, d, from, to) })
+			switch {
+			case err != nil && ctx.Err() == nil:
+				log.Error("weekly report", "err", err)
+			case due: // stored under the week's id: a restart does not send it again
+				feed(ctx, []release.Event{e})
+				reported = day
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }

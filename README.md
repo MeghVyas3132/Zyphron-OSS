@@ -67,9 +67,13 @@ Zyphron, without ever being restarted. [Runbook](docs/MIGRATION.md).
 | Secrets Manager | encrypted, versioned secrets |
 | ECR | private image registry that keeps rollback images (zot) |
 
-**SRE in the box** *(partly built)*. Built: incident and decision emails, host
-pressure and OOM rules, certificate-expiry alerts, and `zyphron watch`, an
-outside-in watcher on a second machine. Planned (phase 4): incidents with timelines, uptime and SLOs with error budgets,
+**SRE in the box** *(partly built)*. Built: the agent checks every copy of every
+app around the clock, restarts one that hangs, and tells you when that does not
+help. Incidents with timelines, a weekly report, memory raised after OOM kills,
+warnings before a disk fills or a certificate expires, for failed system units,
+pending reboots and security updates, old images cleaned up, and `zyphron watch`, an
+outside-in watcher on a second machine. It works by rules, not by a language
+model, and says what it did each time. Planned (phase 4): uptime and SLOs with error budgets,
 a public status page, outside-in monitoring, stress testing with generated traffic
 (k6) and chaos testing. Every automatic decision, from a rollback to raising a
 memory limit, is emailed and shown in the dashboard.
@@ -99,7 +103,7 @@ If a self-update goes bad, its agent reverts it automatically.
 | What you install | PHP or Node app plus several services | one Go binary plus standard components |
 
 Comparison based on public docs and reviews as of December 2026. Zyphron's
-incidents/SLOs/status page, tracing, chaos testing and rebuild-from-backups are
+SLOs, status page, tracing, chaos testing and rebuild-from-backups are
 planned (phases 4–5), not built yet.
 
 ## How it works
@@ -144,7 +148,7 @@ Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-
 | 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, CLI, self-deploy | built |
 | 2. Migration | move the reference server's apps into Zyphron with zero downtime, adopting its databases without restarts | tools built and rehearsed on a VM; the migration itself is next |
 | 3. Own AWS | managed databases, buckets, functions, queues | planned |
-| 4. SRE layer | SLOs, status page, outside-in checks, tracing, stress, chaos | planned |
+| 4. SRE layer | self-healing, incidents, upkeep, reports; SLOs, status page, tracing, stress, chaos | first four built, the rest planned |
 | 5. High availability | second node, rebuild-from-scratch drill | planned |
 
 Version 1 is phases 0–2. See [ROADMAP](docs/ROADMAP.md).

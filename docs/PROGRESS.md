@@ -31,10 +31,18 @@ Updated at the end of every work session.
 - 2026-12-27: Phase 1d is built: landing page, login page (no sign-up), dashboard for projects, releases, runs
   with live output, domains, environment, cron jobs, activity and settings; `zyphron server passkey`;
   `docs/openapi.yaml`. Skipped from the design: recovery codes (D16). Read-only in the dashboard, set with the
-  CLI: volumes, commands, networks, header rules. Not possible anywhere yet: deleting a project or a service.
+  CLI: volumes, commands, networks, header rules (editable since, see below).
 - 2026-12-27: `go-rewrite` (PR #6) and the dashboard (PR #7) are merged into `main`, and v0.1.0 is the first
   release. Fixed on the way, all in tests: restored files were not cleaned up on Linux, and two tests read Docker's
   state while it was still changing.
+- 2026-12-27, branch `sre-agent`: the agent looks after what runs ([ARCHITECTURE](ARCHITECTURE.md#3-key-flows), D18):
+  live checks that restart hung copies, incidents with timelines, host upkeep checks, image and history cleanup,
+  a weekly report; `zyphron status`, `incidents`, `report`. Projects and services can be deleted (dashboard, CLI, API).
+  Every service setting but the release policy can be changed in the dashboard. An end-to-end test runs an app's life through the
+  dashboard and the CLI: create, set up, deploy, hang, heal, delete. Found and fixed in the audit: problems of
+  released containers, removed cron jobs and dropped releases stayed open for ever; a client that hung up during
+  a deletion could leave the containers running; an adopted container's problem never showed on the overview;
+  one out-of-memory kill counted twice when Docker reported the death first.
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   the reference server's own apps (the rehearsal uses three generic ones).
 - Next: rehearse the reference server's apps on the replica, then the migration, led by the owner

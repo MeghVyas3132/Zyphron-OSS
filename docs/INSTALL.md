@@ -233,7 +233,7 @@ ZYPHRON_RESEND_KEY_FILE=/etc/zyphron/secrets/resend.key
 
 ZYPHRON_MAIL_FROM="Zyphron <ops@example.com>"
 ZYPHRON_MAIL_TO=you@example.com
-# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised, host pressure, certificates, cron jobs, backups)
+# optional: which events email (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised, host pressure, certificates, cron jobs, backups, restarts that did not help, the weekly report)
 ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
 ```
 
@@ -319,6 +319,38 @@ sudo systemctl restart zyphron-agent
 
 The agent keeps using `http://127.0.0.1:7800`, which Caddy now sends to
 whichever server version is current.
+
+## Around the clock
+
+The agent looks after live apps without being asked. Every 15 seconds it requests
+each copy's health path (`/` without one) through Caddy; one that fails for a
+minute is restarted. After three restarts that do not help you get an email, and
+Zyphron tries once an hour. Give every service a health path that checks what it
+needs: that is what Zyphron judges by.
+
+```sh
+zyphron status                 # what runs, what is wrong, how the server is doing
+zyphron incidents --timeline   # each problem and what was done about it
+zyphron report --days 30       # the report that is emailed on Mondays
+zyphron services set shop/web --heal=false   # report this one, never restart it
+```
+
+The dashboard has the same under Incidents. On the host it watches disks, inodes,
+memory, CPU, failed systemd units, the clock, pending reboots and security updates,
+and leaves acting on those to you; Ubuntu's `unattended-upgrades` installs the last.
+Agent flags: `--care=false` turns restarts and live checks off, `--clean-images=false`
+the removal of old images.
+
+## Deleting
+
+```sh
+zyphron services delete shop/web   # asks for the name; --yes for scripts
+zyphron projects delete shop
+```
+
+or at the bottom of the service's or project's page. Containers, releases,
+variables and domains go; named volumes stay (`docker volume rm` deletes one). A
+project that holds adopted containers is refused until you release them.
 
 ## Watching from outside
 

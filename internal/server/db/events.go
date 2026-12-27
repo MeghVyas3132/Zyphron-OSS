@@ -66,9 +66,9 @@ func insertEvents(ctx context.Context, tx pgx.Tx, evs []release.Event) ([]releas
 			}
 			nums = b
 		}
-		tag, err := tx.Exec(ctx, `insert into events (id, service, release, kind, message, numbers, at)
-			values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing`,
-			e.ID, e.Service, e.Release, e.Kind, e.Message, nums, e.At)
+		tag, err := tx.Exec(ctx, `insert into events (id, service, release, kind, message, numbers, at, subject)
+			values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (id) do nothing`,
+			e.ID, e.Service, e.Release, e.Kind, e.Message, nums, e.At, e.Subject)
 		if err != nil {
 			return nil, err
 		}

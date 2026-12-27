@@ -71,6 +71,23 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '400': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+    delete:
+      operationId: deleteProject
+      summary: 'Delete a project with its services, releases and domains; volumes are kept'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Deleted"}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /v1/projects/{p}/services/{s}:
     parameters:
       - {name: p, in: path, required: true, description: project, schema: {type: string}}
@@ -94,6 +111,20 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteService
+      summary: 'Delete a service with its previews, releases and domains; volumes are kept'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Deleted"}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /v1/projects/{p}/services/{s}/deploy:
     parameters:
       - {name: p, in: path, required: true, description: project, schema: {type: string}}
@@ -330,6 +361,48 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /v1/status:
+    get:
+      operationId: status
+      summary: 'What runs, what is wrong and how the server is doing'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Status"}
+        '401': {$ref: '#/components/responses/Error'}
+  /v1/incidents:
+    get:
+      operationId: listIncidents
+      summary: 'Problems, newest first, with what happened during each'
+      x-token: owner
+      parameters:
+        - {name: days, in: query, description: How far back; open ones are always listed, schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Incident"}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /v1/report:
+    get:
+      operationId: report
+      summary: 'Releases, incidents and what Zyphron did, over a period'
+      x-token: owner
+      parameters:
+        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 90, default: 7}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Report"}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
   /v1/events:
     get:
       operationId: listEvents
@@ -650,6 +723,7 @@ components:
         health_path: {type: string}
         release_command: {type: array, items: {type: string}, description: Runs before the new version takes traffic}
         require_tests: {type: boolean}
+        no_heal: {type: boolean, description: Report a copy that stops answering without restarting it}
         command: {type: array, items: {type: string}}
         networks: {type: array, items: {type: string}}
         volumes:
@@ -701,12 +775,70 @@ components:
         created_at: {type: string, format: date-time}
         finished_at: {type: string, format: date-time}
         summary: {type: object}
+    Deleted:
+      type: object
+      properties:
+        services: {type: array, items: {type: string}}
+        kept_volumes: {type: array, items: {type: string}, description: Named volumes that still hold the services' data}
+        revision: {type: integer}
+    Host:
+      type: object
+      properties:
+        memory_total: {type: integer}
+        memory_available: {type: integer}
+        cpu_pressure: {type: number, description: Percent of the last minute tasks waited for a CPU}
+        disks: {type: array, items: {type: object, properties: {path: {type: string}, total: {type: integer}, free: {type: integer}}}}
+    Status:
+      type: object
+      properties:
+        ok: {type: boolean, description: Nothing needs the owner}
+        agent_seen: {type: string, format: date-time}
+        agent_late: {type: boolean}
+        agent_errors: {type: object, additionalProperties: {type: string}}
+        host: {$ref: '#/components/schemas/Host'}
+        watch_seen: {type: string, format: date-time}
+        sites_down: {type: array, items: {type: string}}
+        problems: {type: array, items: {$ref: '#/components/schemas/Event'}}
+        services:
+          type: array
+          items:
+            type: object
+            properties: {project: {type: string}, name: {type: string}, state: {type: string, enum: [live, releasing, problem, empty]}, release: {type: string}, image: {type: string}}
+    Incident:
+      type: object
+      properties:
+        id: {type: integer}
+        service: {type: string}
+        subject: {type: string, description: 'Which one: a cron job, a disk, a site'}
+        kind: {type: string}
+        message: {type: string}
+        started_at: {type: string, format: date-time}
+        ended_at: {type: string, format: date-time, description: Missing while it is open}
+        events: {type: array, items: {$ref: '#/components/schemas/Event'}}
+    Report:
+      type: object
+      properties:
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        promoted: {type: integer}
+        rolled_back: {type: integer}
+        failed: {type: integer}
+        incidents: {type: integer}
+        trouble: {type: array, items: {type: object, properties: {service: {type: string}, incidents: {type: integer}, seconds: {type: integer}}}}
+        restarts: {type: integer}
+        raises: {type: integer}
+        images: {type: integer}
+        images_bytes: {type: integer}
+        open: {type: array, items: {$ref: '#/components/schemas/Incident'}}
+        host: {$ref: '#/components/schemas/Host'}
+        text: {type: string, description: The report as it is emailed}
     Event:
       type: object
       properties:
         seq: {type: integer}
         id: {type: string}
         service: {type: string, description: '<project>-<service>, or host'}
+        subject: {type: string}
         release: {type: string}
         kind: {type: string, examples: [release.promoted, release.rolled_back, incident.oom]}
         message: {type: string}

@@ -72,7 +72,9 @@ and a fresh amd64 and arm64 server can be installed with one command.
 ## Later
 - **Phase 3 — Own AWS:** managed databases, Garage buckets, scale-to-zero
   functions, NATS queues, cron UI, database branching.
-- **Phase 4 — SRE layer:** incidents, SLOs and error budgets, status page, full
-  outside-in monitoring, tracing, stress and chaos testing.
+- **Phase 4 — SRE layer:** SLOs and error budgets, status page, full
+  outside-in monitoring, tracing, stress and chaos testing. Built early
+  (2026-12-27): live health checks that restart hung copies, incidents with
+  timelines, host upkeep checks, cleanup, the weekly report.
 - **Phase 5 — High availability:** second node, multi-node agent, a
   rebuild-from-scratch drill.

@@ -1,0 +1,197 @@
+package cli
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/ops"
+)
+
+func opsCommands() []*cobra.Command {
+	return []*cobra.Command{newStatusCmd(), newIncidentsCmd(), newReportCmd()}
+}
+
+func newStatusCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "status", Short: "What runs, what is wrong, and how the server is doing", Args: cobra.NoArgs}
+	c := ownerFlags(cmd)
+	var asJSON bool
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the server's answer as JSON")
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		var raw json.RawMessage
+		if err := c.call(cmd.Context(), "GET", "/v1/status", nil, &raw); err != nil {
+			return err
+		}
+		w := cmd.OutOrStdout()
+		if asJSON {
+			_, err := fmt.Fprintln(w, string(raw))
+			return err
+		}
+		var st struct {
+			OK          bool                  `json:"ok"`
+			AgentSeen   *time.Time            `json:"agent_seen"`
+			AgentLate   bool                  `json:"agent_late"`
+			AgentErrors map[string]string     `json:"agent_errors"`
+			Host        *plan.HostReading     `json:"host"`
+			WatchSeen   *time.Time            `json:"watch_seen"`
+			SitesDown   []string              `json:"sites_down"`
+			Problems    []compile.StoredEvent `json:"problems"`
+			Services    []struct {
+				Project, Name, State, Release, Image string
+			} `json:"services"`
+		}
+		if err := json.Unmarshal(raw, &st); err != nil {
+			return err
+		}
+		if st.OK {
+			_, _ = fmt.Fprintln(w, "Everything is running.")
+		} else {
+			_, _ = fmt.Fprintln(w, "Something needs you:")
+		}
+		switch {
+		case st.AgentSeen == nil:
+			_, _ = fmt.Fprintln(w, "  the agent has never reported (systemctl status zyphron-agent)")
+		case st.AgentLate:
+			_, _ = fmt.Fprintf(w, "  the agent last reported %s ago (systemctl status zyphron-agent)\n", ops.Span(time.Since(*st.AgentSeen)))
+		}
+		for what, err := range st.AgentErrors {
+			_, _ = fmt.Fprintf(w, "  the agent could not apply %s: %s\n", what, err)
+		}
+		for _, u := range st.SitesDown {
+			_, _ = fmt.Fprintf(w, "  %s is down as seen from outside\n", u)
+		}
+		for _, p := range st.Problems {
+			_, _ = fmt.Fprintf(w, "  %s: %s (%s ago)\n", p.Service, p.Message, ops.Span(time.Since(p.At)))
+		}
+		if len(st.Services) > 0 {
+			_, _ = fmt.Fprintln(w)
+			tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+			_, _ = fmt.Fprintln(tw, "SERVICE\tSTATE\tRELEASE\tIMAGE")
+			for _, s := range st.Services {
+				_, _ = fmt.Fprintf(tw, "%s/%s\t%s\t%s\t%s\n", s.Project, s.Name, s.State, s.Release, s.Image)
+			}
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+		}
+		if h := st.Host; h != nil {
+			gb := func(n uint64) float64 { return float64(n) / (1 << 30) }
+			_, _ = fmt.Fprintf(w, "\nServer: %.1f of %.1f GB memory free", gb(h.MemoryAvailable), gb(h.MemoryTotal))
+			for _, d := range h.Disks {
+				_, _ = fmt.Fprintf(w, ", %s %.0f of %.0f GB free", d.Path, gb(d.Free), gb(d.Total))
+			}
+			_, _ = fmt.Fprintln(w)
+		}
+		if st.WatchSeen == nil {
+			_, _ = fmt.Fprintln(w, "No outside monitor: run `zyphron watch` on a second machine to hear when this whole server is unreachable.")
+		}
+		return nil
+	}
+	return cmd
+}
+
+func newIncidentsCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "incidents", Short: "List problems, how long they lasted and what Zyphron did about them", Args: cobra.NoArgs}
+	c := ownerFlags(cmd)
+	var days int
+	var timeline bool
+	cmd.Flags().IntVar(&days, "days", 7, "how far back, 1 to 90")
+	cmd.Flags().BoolVar(&timeline, "timeline", false, "show everything that happened during each")
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		var list []ops.Incident
+		if err := c.call(cmd.Context(), "GET", fmt.Sprintf("/v1/incidents?days=%d", days), nil, &list); err != nil {
+			return err
+		}
+		w := cmd.OutOrStdout()
+		if len(list) == 0 {
+			_, err := fmt.Fprintf(w, "No incidents in the last %d days.\n", days)
+			return err
+		}
+		for _, i := range list {
+			state := "open for " + ops.Span(i.Took(time.Now()))
+			if ops.Momentary(i.Kind) {
+				state = "reported"
+			} else if i.EndedAt != nil {
+				state = "over after " + ops.Span(i.Took(time.Now()))
+			}
+			_, _ = fmt.Fprintf(w, "%s  %s  %s, %s\n    %s\n", i.StartedAt.Local().Format("2006-01-02 15:04"), i.Name(), i.Kind, state, i.Message)
+			if timeline {
+				for _, e := range i.Events {
+					_, _ = fmt.Fprintf(w, "      %s  %-28s %s\n", e.At.Local().Format("01-02 15:04:05"), e.Kind, e.Message)
+				}
+			}
+		}
+		return nil
+	}
+	return cmd
+}
+
+func newReportCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "report", Short: "Sum up releases, incidents and what Zyphron did (also emailed on Mondays)", Args: cobra.NoArgs}
+	c := ownerFlags(cmd)
+	var days int
+	cmd.Flags().IntVar(&days, "days", 7, "how far back, 1 to 90")
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		var out struct{ Text string }
+		if err := c.call(cmd.Context(), "GET", fmt.Sprintf("/v1/report?days=%d", days), nil, &out); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), out.Text)
+		return err
+	}
+	return cmd
+}
+
+// newDeleteCmd deletes a project, or a service given as <project>/<service>.
+func newDeleteCmd(use, short, long string, path func(arg string) (string, error)) *cobra.Command {
+	cmd := &cobra.Command{Use: use, Short: short, Long: long, Args: cobra.ExactArgs(1)}
+	c := ownerFlags(cmd)
+	var yes bool
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		p, err := path(args[0])
+		if err != nil {
+			return err
+		}
+		if !yes {
+			if err := typeToConfirm(cmd.InOrStdin(), cmd.OutOrStdout(), args[0]); err != nil {
+				return err
+			}
+		}
+		var out struct {
+			Services    []string `json:"services"`
+			KeptVolumes []string `json:"kept_volumes"`
+		}
+		if err := c.call(cmd.Context(), "DELETE", p, nil, &out); err != nil {
+			return err
+		}
+		w := cmd.OutOrStdout()
+		_, _ = fmt.Fprintf(w, "%s deleted; the agent stops its containers now\n", args[0])
+		if len(out.KeptVolumes) > 0 {
+			_, _ = fmt.Fprintf(w, "its data is kept in these volumes: %s (docker volume rm deletes one)\n", strings.Join(out.KeptVolumes, ", "))
+		}
+		return nil
+	}
+	return cmd
+}
+
+func typeToConfirm(in io.Reader, out io.Writer, name string) error {
+	_, _ = fmt.Fprintf(out, "This deletes %s, its releases, variables and domains. It cannot be undone; volumes are kept.\nType %s to go on: ", name, name)
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if strings.TrimSpace(line) != name {
+		return errors.New("nothing was deleted")
+	}
+	return nil
+}

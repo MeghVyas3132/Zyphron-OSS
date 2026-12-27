@@ -33,6 +33,9 @@ type Docker struct {
 	// appear with Docker's gateway address.
 	IPv6Network string
 
+	// OnPull, when set, is told of every image fetched.
+	OnPull func(image string)
+
 	logMu     sync.Mutex
 	logDriver string // the daemon's default log driver, once known
 }
@@ -85,6 +88,9 @@ func (d *Docker) Pull(ctx context.Context, image string) error {
 		return fmt.Errorf("pull %s: %w", image, err)
 	}
 	_, _ = io.Copy(io.Discard, resp)
+	if d.OnPull != nil {
+		d.OnPull(image)
+	}
 	return nil
 }
 
@@ -212,6 +218,32 @@ func (d *Docker) Stop(ctx context.Context, id string, timeout time.Duration) err
 		return fmt.Errorf("stop %s: %w", id, err)
 	}
 	return nil
+}
+
+// Restart restarts a container in place: same container, same settings.
+func (d *Docker) Restart(ctx context.Context, id string, timeout time.Duration) error {
+	secs := int(timeout.Seconds())
+	if _, err := d.cli.ContainerRestart(ctx, id, client.ContainerRestartOptions{Timeout: &secs}); err != nil {
+		return fmt.Errorf("restart %s: %w", id, err)
+	}
+	return nil
+}
+
+// RemoveImage deletes a local image and returns its size (layers other images
+// share are kept, so less may come free). Docker refuses one a container uses.
+// An image that is already gone is no error.
+func (d *Docker) RemoveImage(ctx context.Context, ref string) (int64, error) {
+	in, err := d.cli.ImageInspect(ctx, ref)
+	if cerrdefs.IsNotFound(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("inspect image %s: %w", ref, err)
+	}
+	if _, err := d.cli.ImageRemove(ctx, ref, client.ImageRemoveOptions{PruneChildren: true}); err != nil && !cerrdefs.IsNotFound(err) {
+		return 0, fmt.Errorf("remove image %s: %w", ref, err)
+	}
+	return in.Size, nil
 }
 
 func (d *Docker) Remove(ctx context.Context, id string) error {

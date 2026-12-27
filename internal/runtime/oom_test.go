@@ -35,4 +35,18 @@ func TestOOMDetector(t *testing.T) {
 	if _, ok := d.event("f", "die", "137", "svc", t0.Add(10*time.Minute)); !ok {
 		t.Fatal("a stale kill event hid an OOM kill")
 	}
+	// Docker may report the death before the OOM kill: still one kill.
+	at := t0.Add(20 * time.Minute)
+	if _, ok := d.event("g", "die", "137", "svc", at); !ok {
+		t.Fatal("not seen")
+	}
+	if _, ok := d.event("g", "oom", "", "svc", at.Add(5*time.Millisecond)); ok {
+		t.Fatal("one kill counted twice")
+	}
+	if _, ok := d.event("g", "die", "137", "svc", at.Add(3*time.Second)); !ok {
+		t.Fatal("a late oom event hid the next kill")
+	}
+	if _, ok := d.event("g", "oom", "", "svc", at.Add(6*time.Second)); !ok {
+		t.Fatal("the next kill was not seen")
+	}
 }

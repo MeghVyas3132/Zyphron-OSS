@@ -32,6 +32,14 @@ func (h *handler) mountActions(app *http.ServeMux) {
 	app.HandleFunc("POST /app/projects/{p}/adopted/{name}/forget", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodDelete, projectPath(r)+"/adopted/"+url.PathEscape(r.PathValue("name")), nil, "Container released; it keeps running", "")
 	})
+	app.HandleFunc("POST /app/projects/{p}/delete", func(w http.ResponseWriter, r *http.Request) {
+		h.remove(w, r, r.PathValue("p"), projectPath(r), "/app/")
+	})
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/delete", func(w http.ResponseWriter, r *http.Request) {
+		h.remove(w, r, r.PathValue("s"), servicePath(r), "/app/projects/"+url.PathEscape(r.PathValue("p")))
+	})
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/container", h.saveContainer)
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/http", h.saveHTTP)
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/deploy", h.deploy)
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/rollback", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodPost, servicePath(r)+"/rollback", map[string]string{"release": r.FormValue("release")}, "Rolling back", "")
@@ -242,7 +250,8 @@ func (h *handler) createService(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) saveService(w http.ResponseWriter, r *http.Request) {
-	body := map[string]any{"health_path": field(r, "health_path"), "strategy": field(r, "strategy"), "require_tests": r.FormValue("require_tests") == "on"}
+	body := map[string]any{"health_path": field(r, "health_path"), "strategy": field(r, "strategy"), "require_tests": r.FormValue("require_tests") == "on",
+		"no_heal": r.FormValue("heal") != "on"}
 	for _, f := range [][2]string{{"port", "Port"}, {"replicas", "Replicas"}, {"memory_mb", "Memory"}, {"max_memory_mb", "Highest memory"}, {"cpus", "CPUs"}} {
 		if err := number(r, body, f[0], f[1]); err != nil {
 			h.refuse(w, http.StatusBadRequest, err.Error())
@@ -250,6 +259,50 @@ func (h *handler) saveService(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.act(w, r, http.MethodPut, servicePath(r), body, "Settings saved", "")
+}
+
+// remove deletes a service or project whose name was typed to confirm it.
+func (h *handler) remove(w http.ResponseWriter, r *http.Request, name, path, goTo string) {
+	if field(r, "confirm") != name {
+		h.refuse(w, http.StatusBadRequest, "That is not its name: type "+name)
+		return
+	}
+	h.act(w, r, http.MethodDelete, path, nil, name+" deleted", goTo)
+}
+
+// lines reads a field with one entry per line.
+func lines(r *http.Request, name string) []string {
+	out := []string{}
+	for _, l := range strings.Split(r.FormValue(name), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func (h *handler) saveContainer(w http.ResponseWriter, r *http.Request) {
+	body := map[string]any{"networks": lines(r, "networks")}
+	var err error
+	if body["command"], err = plan.SplitCommand(r.FormValue("command")); err == nil {
+		if body["release_command"], err = plan.SplitCommand(r.FormValue("release_command")); err == nil {
+			body["volumes"], err = plan.ParseMounts(lines(r, "volumes"))
+		}
+	}
+	if err != nil {
+		h.refuse(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	h.act(w, r, http.MethodPut, servicePath(r), body, "Saved; the next deploy uses it", "")
+}
+
+func (h *handler) saveHTTP(w http.ResponseWriter, r *http.Request) {
+	rules, err := plan.ParseHTTPRules(lines(r, "request_headers"), lines(r, "response_headers"), lines(r, "redirects"))
+	if err != nil {
+		h.refuse(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	h.act(w, r, http.MethodPut, servicePath(r), map[string]any{"http": rules}, "Rules saved; they apply now", "")
 }
 
 func (h *handler) deploy(w http.ResponseWriter, r *http.Request) {
@@ -290,8 +343,13 @@ func (h *handler) addCron(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, http.StatusConflict, err.Error())
 		return
 	}
+	command, err := plan.SplitCommand(r.FormValue("command"))
+	if err != nil {
+		h.refuse(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	jobs = append(slices.Clone(jobs), plan.CronJob{Name: field(r, "name"), Schedule: field(r, "schedule"),
-		Command: strings.Fields(r.FormValue("command")), Timezone: field(r, "timezone")})
+		Command: command, Timezone: field(r, "timezone")})
 	h.act(w, r, http.MethodPut, servicePath(r), map[string]any{"cron": jobs}, "Cron job added", "")
 }
 

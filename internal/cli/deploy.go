@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -62,7 +61,15 @@ CF-Connecting-IP, from Cloudflare only. Needs a Cloudflare token
 		}
 		return nil
 	}
-	cmd.AddCommand(create, cf)
+	del := newDeleteCmd("delete <project>", "Delete a project with its services, releases and domains",
+		"Delete a project with its services, releases, variables and domains. The agent\nstops their containers. Volumes are kept, and so is what the activity feed says.",
+		func(arg string) (string, error) {
+			if arg == "" || strings.Contains(arg, "/") {
+				return "", errors.New("give a project's name; services are deleted with `zyphron services delete`")
+			}
+			return "/v1/projects/" + arg, nil
+		})
+	cmd.AddCommand(create, cf, del)
 	return cmd
 }
 
@@ -85,6 +92,7 @@ server's memory), and so do header rules and redirects; the other settings apply
 		clear                             []string
 		reqHeaders, respHeaders           []string
 		redirects                         []string
+		heal, requireTests                bool
 	)
 	f := set.Flags()
 	f.IntVar(&port, "port", 0, "container port to route to (0: a worker, no route)")
@@ -100,6 +108,8 @@ server's memory), and so do header rules and redirects; the other settings apply
 	f.StringArrayVar(&volumes, "volume", nil, "SOURCE:TARGET[:ro], a named volume or host path (repeatable; replaces the list)")
 	f.StringArrayVar(&networks, "network", nil, "a further network to join: an old Compose project's, or project:<name> to reach another project (repeatable; replaces the list)")
 	f.StringArrayVar(&crons, "cron", nil, "NAME|SCHEDULE|COMMAND[|TIMEZONE], run in the stable version (repeatable; replaces the list)")
+	f.BoolVar(&heal, "heal", true, "restart a copy that stops answering (false: only report it)")
+	f.BoolVar(&requireTests, "require-tests", false, "deploy only commits whose tests pass")
 	f.StringSliceVar(&clear, "clear", nil, "empty these: volumes, networks, cron, command, http (header rules and redirects)")
 	f.StringArrayVar(&reqHeaders, "request-header", nil, `'NAME: VALUE' set on requests to the app, or -NAME to remove it; {client_ip}, {host} and {scheme} are filled in (repeatable). This and the next two replace all of the service's HTTP rules, at once`)
 	f.StringArrayVar(&respHeaders, "response-header", nil, "'NAME: VALUE' set on the app's answers, or -NAME to remove it (repeatable)")
@@ -122,6 +132,12 @@ server's memory), and so do header rules and redirects; the other settings apply
 				body[f.key] = f.value
 			}
 		}
+		if cmd.Flags().Changed("heal") {
+			body["no_heal"] = !heal
+		}
+		if cmd.Flags().Changed("require-tests") {
+			body["require_tests"] = requireTests
+		}
 		if len(env) > 0 {
 			m := map[string]string{}
 			for _, kv := range env {
@@ -134,19 +150,19 @@ server's memory), and so do header rules and redirects; the other settings apply
 			body["env"] = m
 		}
 		if cmd.Flags().Changed("release-command") {
-			body["release_command"] = strings.Fields(cmdl)
+			if body["release_command"], err = plan.SplitCommand(cmdl); err != nil {
+				return fmt.Errorf("--release-command: %w", err)
+			}
 		}
 		if cmd.Flags().Changed("command") {
-			body["command"] = strings.Fields(command)
+			if body["command"], err = plan.SplitCommand(command); err != nil {
+				return fmt.Errorf("--command: %w", err)
+			}
 		}
 		if len(volumes) > 0 {
-			var ms []plan.Mount
-			for _, v := range volumes {
-				parts := strings.Split(v, ":")
-				if len(parts) < 2 || len(parts) > 3 || (len(parts) == 3 && parts[2] != "ro") {
-					return fmt.Errorf("--volume %q: want SOURCE:TARGET[:ro]", v)
-				}
-				ms = append(ms, plan.Mount{Source: parts[0], Target: parts[1], ReadOnly: len(parts) == 3})
+			ms, err := plan.ParseMounts(volumes)
+			if err != nil {
+				return fmt.Errorf("--volume %w", err)
 			}
 			body["volumes"] = ms
 		}
@@ -160,7 +176,11 @@ server's memory), and so do header rules and redirects; the other settings apply
 				if len(parts) < 3 || len(parts) > 4 {
 					return fmt.Errorf("--cron %q: want NAME|SCHEDULE|COMMAND[|TIMEZONE]", c)
 				}
-				j := plan.CronJob{Name: parts[0], Schedule: parts[1], Command: strings.Fields(parts[2])}
+				run, err := plan.SplitCommand(parts[2])
+				if err != nil {
+					return fmt.Errorf("--cron %q: %w", c, err)
+				}
+				j := plan.CronJob{Name: parts[0], Schedule: parts[1], Command: run}
 				if len(parts) == 4 {
 					j.Timezone = parts[3]
 				}
@@ -168,7 +188,7 @@ server's memory), and so do header rules and redirects; the other settings apply
 			}
 			body["cron"] = cs
 		}
-		rules, err := httpRules(reqHeaders, respHeaders, redirects)
+		rules, err := plan.ParseHTTPRules(reqHeaders, respHeaders, redirects)
 		if err != nil {
 			return err
 		}
@@ -195,53 +215,15 @@ server's memory), and so do header rules and redirects; the other settings apply
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "service %s/%s saved (plan revision %d)\n", project, service, out.Revision)
 		return err
 	}
-	cmd.AddCommand(set)
+	del := newDeleteCmd("delete <project>/<service>", "Delete a service with its releases, previews and domains",
+		"Delete a service with its releases, previews, variables and domains. The agent\nstops its containers. Volumes are kept, and so is what the activity feed says.",
+		func(arg string) (string, error) {
+			project, service, err := target(arg)
+			return servicePath(project, service), err
+		})
+	cmd.AddCommand(set, del)
 	cmd.AddCommand(linkCommands()...)
 	return cmd
-}
-
-// httpRules reads the header and redirect flags; nil when none was given.
-func httpRules(request, response, redirects []string) (*plan.HTTPRules, error) {
-	if len(request)+len(response)+len(redirects) == 0 {
-		return nil, nil
-	}
-	headers := func(flag string, in []string) (map[string]string, error) {
-		out := map[string]string{}
-		for _, h := range in {
-			if name, ok := strings.CutPrefix(h, "-"); ok && !strings.Contains(h, ":") {
-				out[name] = ""
-				continue
-			}
-			k, v, ok := strings.Cut(h, ":")
-			if v = strings.TrimSpace(v); !ok || v == "" {
-				return nil, fmt.Errorf("--%s %q: want 'NAME: VALUE', or -NAME to remove it", flag, h)
-			}
-			out[k] = v
-		}
-		return out, nil
-	}
-	var r plan.HTTPRules
-	var err error
-	if r.RequestHeaders, err = headers("request-header", request); err != nil {
-		return nil, err
-	}
-	if r.ResponseHeaders, err = headers("response-header", response); err != nil {
-		return nil, err
-	}
-	for _, s := range redirects {
-		f := strings.Fields(s)
-		if len(f) != 2 && len(f) != 3 {
-			return nil, fmt.Errorf("--redirect %q: want 'FROM TO [STATUS]'", s)
-		}
-		rd := plan.Redirect{From: f[0], To: f[1]}
-		if len(f) == 3 {
-			if rd.Status, err = strconv.Atoi(f[2]); err != nil {
-				return nil, fmt.Errorf("--redirect %q: status %q is not a number", s, f[2])
-			}
-		}
-		r.Redirects = append(r.Redirects, rd)
-	}
-	return &r, r.Validate()
 }
 
 func newDeployCmd() *cobra.Command {

@@ -140,7 +140,11 @@
   .event .lamp { margin-top: 0.375rem; }
   .event > div { min-width: 0; }
   .event time { color: var(--ink-soft); font-size: 0.9375rem; }
-  .event-text { color: var(--ink-soft); overflow-wrap: anywhere; max-width: 72ch; }
+  .event-text { color: var(--ink-soft); overflow-wrap: anywhere; max-width: 72ch; white-space: pre-line; }
+  .event details { margin-top: 0.375rem; }
+  .event summary { cursor: pointer; width: fit-content; text-decoration: underline; text-underline-offset: 0.2em; }
+  .timeline { margin-top: 0.5rem; display: grid; gap: 0.375rem; color: var(--ink-soft); overflow-wrap: anywhere; max-width: 72ch; white-space: pre-line; }
+  .timeline time { font-variant-numeric: tabular-nums; }
   .events + p { margin-top: 0.875rem; }
   .problems { border-left: 6px solid var(--stop); padding-left: 1.25rem; }
   .problems .event:last-child { border-bottom: 0; }
@@ -179,6 +183,8 @@
   .field { gap: 0.375rem; }
   .field label { font: 600 0.9375rem/1.4 var(--label); }
   .form-grid .field, .dialog .field { width: 100%; }
+  .form-grid .field-wide { grid-column: 1 / -1; }
+  .remove .btn { margin-top: 1rem; }
   .field > :is(input, select, textarea):not(#_) { width: 100%; font-size: 1rem; background-color: var(--card); }
   .field > :is(input, select):not(#_) { height: 2.375rem; }
   .field p { font-size: 0.9375rem; color: var(--ink-soft); }
