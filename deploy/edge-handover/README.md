@@ -16,7 +16,7 @@ traffic while they change places:
    that the copy serves every site, then adds firewall rules that send **new**
    connections for this host's ports 80 and 443 (TCP and UDP) to the copy.
    Established ones stay on the old edge.
-2. The old edge is stopped, which frees the ports, and Zyphron's Caddy is
+2. `handover.sh drain` lets the old edge finish what it is sending. It is then stopped, which frees the ports, and Zyphron's Caddy is
    started again with the real ports.
 3. `handover.sh finish` checks that whichever container now publishes 443
    serves every site, removes the rules, and stops the copy once its requests
@@ -65,6 +65,7 @@ export CHECK_HOSTS="example.com www.example.com"    # every site
 
 sudo -E ./handover.sh switch
 # watch from outside for a few minutes, then:
+sudo -E ./handover.sh drain          # downloads in progress reach their visitors
 docker stop -t 60 <old-edge>
 # in /etc/zyphron/system.yaml: zyphron-caddy's ports back to 80, 443 and 443/udp
 sudo systemctl restart zyphron-agent
@@ -76,11 +77,12 @@ sudo -E ./handover.sh finish
 policy is `always`, set it to `unless-stopped` first (`docker update`), or a
 reboot would start it again.
 
-**Undo before `finish`:** `docker start <old-edge>` (if Zyphron's Caddy already
+**Undo before `finish`:** `docker restart <old-edge>` (after `drain` it has no
+sites until then) (if Zyphron's Caddy already
 has the real ports, put the 8081/8444 ones back first), then `finish`.
 
-**Undo after `finish`:** `switch`; put the 8081/8444 ports back in
-`system.yaml` and restart the agent; `docker start <old-edge>`; `finish`.
+**Undo after `finish`:** `switch`; `systemctl stop zyphron-agent`; `drain`; put
+the 8081/8444 ports back in `system.yaml` and start the agent; `docker start <old-edge>`; `finish`.
 
 Every command is safe to run again. `handover.sh status` says where things
 are. `PUBLIC_ADDR` and `PUBLIC_ADDR6` override the addresses the script checks

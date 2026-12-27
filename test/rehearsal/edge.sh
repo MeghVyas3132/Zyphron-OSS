@@ -115,6 +115,7 @@ no_rules || fail "a refused switch left rules"
 if docker inspect zyphron-caddy-handover >/dev/null 2>&1; then fail "a refused switch left the copy"; fi
 echo "ok: a switch with a site missing is refused"
 
+if "$HANDOVER" drain 2>/dev/null; then fail "drained an edge that still has the traffic"; fi
 "$HANDOVER" switch && "$HANDOVER" switch # twice: safe
 [[ $(rules) == 20 ]] || fail "want 20 rules"
 # Containers' own traffic: to another container's port 80, untouched; to the
@@ -126,6 +127,7 @@ for net in zy-reh-old zy-reh-edge zy-reh-app; do
 done
 echo "ok: containers reach each other and the site"
 direct_closed "after the switch"
+"$HANDOVER" drain && "$HANDOVER" drain
 docker stop -t 20 old-edge >/dev/null
 everyone new "switched, old edge stopped"
 
@@ -139,6 +141,7 @@ everyone new "finished: Zyphron's Caddy owns 80 and 443"
 # The undo, the same way back. (Like the agent, stop Caddy before removing it: a
 # killed one does not tell HTTP/3 visitors to reconnect.)
 "$HANDOVER" switch
+"$HANDOVER" drain
 docker stop -t 20 zyphron-caddy >/dev/null && docker rm zyphron-caddy >/dev/null && zyphron_caddy "${beside[@]}"
 docker start old-edge >/dev/null
 "$HANDOVER" finish

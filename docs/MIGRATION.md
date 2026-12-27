@@ -87,8 +87,8 @@ going to the **old containers**; then the ports change hands. No app moves yet.
    ```
 
 7. Hand the ports over with
-   [deploy/edge-handover](../deploy/edge-handover/README.md): `switch`, stop the
-   old edge, real ports for Zyphron's Caddy, `finish`.
+   [deploy/edge-handover](../deploy/edge-handover/README.md): `switch`, `drain`,
+   stop the old edge, real ports for Zyphron's Caddy, `finish`.
 
 - **Check:** k6 on each hostname through the switch; `handover.sh` itself
   checks every site before it moves traffic and after.

@@ -137,10 +137,12 @@ CF
 
 # ------------------------------------------------------------------ visitors
 visitors() {
-  local s
+  local s path
   for s in $SITES; do
     until_ok 60 "$s does not answer behind the old edge" ip netns exec visitor curl -fsS -m 3 https://$s.example.test/
-    ip netns exec visitor "$DIR/visitor" -forge -host $s.example.test -v4 $V4 -from4 $C4 -every 100ms \
+    path=/
+    [[ $s != store ]] || path="/?pad=400000" # downloads that are still on their way when an edge stops
+    ip netns exec visitor "$DIR/visitor" -forge -host $s.example.test -path "$path" -v4 $V4 -from4 $C4 -every 100ms \
       -live $work/$s.live >$work/$s.result 2>&1 &
   done
 }
@@ -272,7 +274,9 @@ PY
   handover
   say "1. undo the edge handover, then do it again"
   $work/release/deploy/edge-handover/handover.sh switch
-  ports beside && systemctl restart zyphron-agent
+  systemctl stop zyphron-agent
+  $work/release/deploy/edge-handover/handover.sh drain
+  ports beside && systemctl start zyphron-agent
   until_ok 60 "Zyphron's Caddy off the real ports" caddy_publishes 8444
   docker start edge-caddy-1 >/dev/null
   $work/release/deploy/edge-handover/handover.sh finish
@@ -283,6 +287,7 @@ PY
 handover() {
   $work/release/deploy/edge-handover/handover.sh switch
   sleep 3
+  $work/release/deploy/edge-handover/handover.sh drain
   docker stop -t 30 edge-caddy-1 >/dev/null
   ports real && systemctl restart zyphron-agent
   until_ok 60 "Zyphron's Caddy on the real ports" caddy_publishes 443

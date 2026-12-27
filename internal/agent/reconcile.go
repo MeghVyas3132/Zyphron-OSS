@@ -292,9 +292,18 @@ func (r *Reconciler) reconcileOne(ctx context.Context, c plan.Container, hash st
 			return "", nil, err
 		}
 	}
+	// From the old one's stop to the new one's start nothing serves: an agent
+	// that is told to stop in between (a restart, its own upgrade) finishes.
+	swap := ctx
 	if recreate {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err // told to stop before anything was touched
+		}
+		var cancel context.CancelFunc
+		swap, cancel = context.WithTimeout(context.WithoutCancel(ctx), r.o.StopTimeout+30*time.Second)
+		defer cancel()
 		for _, old := range others {
-			if err := stopAndRemove(ctx, r.rt, old.ID, r.o); err != nil {
+			if err := stopAndRemove(swap, r.rt, old.ID, r.o); err != nil {
 				return "", nil, err
 			}
 		}
@@ -311,16 +320,20 @@ func (r *Reconciler) reconcileOne(ctx context.Context, c plan.Container, hash st
 	if c.System {
 		labels[LabelSystem] = "true"
 	}
-	id, err := r.rt.Create(ctx, spec, labels)
+	id, err := r.rt.Create(swap, spec, labels)
 	if err != nil {
 		return "", nil, err
 	}
-	if err := r.rt.Start(ctx, id); err != nil {
+	if err := r.rt.Start(swap, id); err != nil {
 		r.cleanup(ctx, id)
 		return "", nil, err
 	}
 	if err := r.waitHealthy(ctx, id); err != nil {
-		r.cleanup(ctx, id)
+		// Stopped while watching the only copy there is: it stays (Caddy holds
+		// the ports), and the next agent finds it.
+		if ctx.Err() == nil || len(others) > 0 {
+			r.cleanup(ctx, id)
+		}
 		return "", nil, err
 	}
 	if len(others) > 0 || recreate {

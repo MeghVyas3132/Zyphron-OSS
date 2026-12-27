@@ -178,6 +178,7 @@ func get(c *http.Client, url, named string) (who, ip string, err error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", "", fmt.Errorf("status %d", resp.StatusCode)
 	}
-	who, ip, _ = strings.Cut(strings.TrimSpace(string(b)), " ")
+	line, _, _ := strings.Cut(string(b), "\n") // the rest is padding
+	who, ip, _ = strings.Cut(strings.TrimSpace(line), " ")
 	return who, ip, nil
 }
