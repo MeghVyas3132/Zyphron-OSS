@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
@@ -34,16 +35,15 @@ func expandUpstreams(r plan.Route, services map[string]plan.Service, running map
 			out = append(out, u)
 			continue
 		}
-		for _, v := range []*plan.Version{s.Stable, s.Candidate} {
-			if v == nil {
-				continue
-			}
-			w := weights[u.Service][v.ReleaseID]
+		// Whatever has traffic, in the plan or not: a release that was just
+		// replaced serves until its traffic has moved.
+		for _, rel := range slices.Sorted(maps.Keys(weights[u.Service])) {
+			w := weights[u.Service][rel]
 			if w <= 0 {
 				continue
 			}
 			var up []string
-			for _, c := range versionContainers(s, *v) {
+			for _, c := range versionContainers(s, plan.Version{ReleaseID: rel}) {
 				if running[c.Name] {
 					up = append(up, c.Name)
 				}

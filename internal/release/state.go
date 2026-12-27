@@ -82,6 +82,10 @@ type State struct {
 	Spec       *plan.Version `json:"spec,omitempty"`
 	StableSpec *plan.Version `json:"stable_spec,omitempty"`
 	Strategy   string        `json:"strategy,omitempty"`
+	// Leaving are releases this one replaced while they still ran, traffic
+	// included. They go once LeaveAt, the drain after the last of it, has passed.
+	Leaving []string  `json:"leaving,omitempty"`
+	LeaveAt time.Time `json:"leave_at,omitzero"`
 }
 
 func statePath(dir, service string) string { return filepath.Join(dir, service+".json") }

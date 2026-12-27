@@ -123,3 +123,13 @@ func TestPlainContainersStillReconcile(t *testing.T) {
 		t.Fatalf("plain containers keep their hashed names: %v", rt.Calls)
 	}
 }
+
+// A new plan names other versions at once; the one with the traffic keeps its
+// upstream until the release machine has moved it, or the site would vanish.
+func TestUpstreamsKeepAReplacedVersion(t *testing.T) {
+	ups := expandUpstreams(route(), map[string]plan.Service{"demo-web": webService(1)},
+		map[string]bool{"demo-web-r1-1": true, "demo-web-r0-1": true}, map[string]map[string]int{"demo-web": {"r0": 100}})
+	if len(ups) != 1 || ups[0].Service != "demo-web-r0-1" || ups[0].Weight != 100 {
+		t.Fatalf("upstreams = %+v", ups)
+	}
+}
