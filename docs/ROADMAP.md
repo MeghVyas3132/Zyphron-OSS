@@ -1,7 +1,7 @@
 # Zyphron — Roadmap
 
 Version 1 = phases 0–2. Status as of 2026-12-27: **Phases 0 and 1 done; Phase 2's tools built
-(the migration on the reference server is next)**.
+(the migration on the reference server is next). First release: v0.1.0**.
 
 ## Phase 0 — Foundation ✅ (2026-12-04)
 - Licence and project hygiene (CONTRIBUTING, CODE_OF_CONDUCT, SECURITY).

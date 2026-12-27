@@ -10,11 +10,11 @@ guesswork: canary releases that promote or roll themselves back based on real
 error rates and latency, zero-downtime deploys, incidents with timelines, and
 off-server backups that are actually restore-tested.
 
-> **Status (2026-12-27): version 1 is built in Go, before its first release.**
+> **Status (2026-12-27): v0.1.0 is the first release of the Go version.**
 > Deploys, CI/CD, self-judging releases, domains and HTTPS, backups, the dashboard, self-deploy and
 > the tools to move a running server in (phases 0–2) are built and tested on amd64
-> and arm64 against real Docker, Postgres and Caddy. Not yet: a tagged release, and the
-> reference server running on it. Features marked *planned* below are not built.
+> and arm64 against real Docker, Postgres and Caddy. It has not run in
+> production yet: moving the reference server onto it is next. Features marked *planned* below are not built.
 >
 > The older TypeScript version of Zyphron is deprecated and kept on the
 > [`legacy-typescript`](https://github.com/MeghVyas3132/Zyphron-OSS/tree/legacy-typescript)
@@ -130,7 +130,7 @@ server with live apps, one of them with paying users. That is the reference
 install, and version 1 counts as done only when everything on it runs through
 Zyphron with zero failed requests.
 
-Install (from the first tagged release): one command on Ubuntu 22.04/24.04 or
+Install: one command on Ubuntu 22.04/24.04 or
 Debian 12/13 with Docker, a `lite` profile for 2 GB servers and a `full` profile
 for larger ones. No telemetry; nothing phones home. See [INSTALL](docs/INSTALL.md).
 
@@ -142,7 +142,7 @@ Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-
 |---|---|---|
 | 0. Foundation | Go agent and server, desired state, Caddy integration, backups | built |
 | 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, CLI, self-deploy | built |
-| 2. Migration | move the reference server's apps into Zyphron with zero downtime, adopting its databases without restarts | tools built; the migration itself is next |
+| 2. Migration | move the reference server's apps into Zyphron with zero downtime, adopting its databases without restarts | tools built and rehearsed on a VM; the migration itself is next |
 | 3. Own AWS | managed databases, buckets, functions, queues | planned |
 | 4. SRE layer | SLOs, status page, outside-in checks, tracing, stress, chaos | planned |
 | 5. High availability | second node, rebuild-from-scratch drill | planned |
@@ -157,6 +157,7 @@ Version 1 is phases 0–2. See [ROADMAP](docs/ROADMAP.md).
 - [Decisions](docs/DECISIONS.md): why Go, why Caddy, why not Kubernetes, and more
 - [Roadmap](docs/ROADMAP.md): phases and "done" criteria
 - [Progress](docs/PROGRESS.md): where the build stands
+- [API](docs/openapi.yaml): the OpenAPI document
 - [Install](docs/INSTALL.md) · [Migration runbook](docs/MIGRATION.md) · [Development](docs/DEVELOPMENT.md)
 - [Older TypeScript version](https://github.com/MeghVyas3132/Zyphron-OSS/tree/legacy-typescript) (deprecated)
 - [Market positioning report](docs/Zyphron%20market%20positioning%20report.md) (May 2026, written for the earlier version)
