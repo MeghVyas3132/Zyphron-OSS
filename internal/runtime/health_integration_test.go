@@ -35,11 +35,13 @@ func TestCrashedOnceRecovers(t *testing.T) {
 	}
 	sawUnready := false
 	for {
-		ok, err := rt.Healthy(ctx, id)
+		// The count first: a crash between the two reads must not pair the
+		// health from before it with the count from after it.
+		res, err := rt.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		res, err := rt.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+		ok, err := rt.Healthy(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
