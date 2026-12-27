@@ -14,6 +14,7 @@ func NewRoot() *cobra.Command {
 	root.AddCommand(newVersionCmd(), newServerCmd(), newAgentCmd(), newPlanCmd(), newBackupCmd())
 	root.AddCommand(releaseCommands()...)
 	root.AddCommand(runCommands()...)
+	root.AddCommand(opsCommands()...)
 	root.AddCommand(newGitHubCmd(), newDomainsCmd(), newDNSCmd(), newBallastCmd(), newWatchCmd(), newAdoptCmd(), newAdoptedCmd(), newImportCmd())
 	return root
 }

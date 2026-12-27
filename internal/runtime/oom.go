@@ -80,18 +80,38 @@ func (d *Docker) forward(ctx context.Context, res client.EventsResult, out chan<
 // die with exit code 137. A SIGKILL from Docker itself (stop, kill, rm -f)
 // is announced by a kill event; the kernel's OOM kill is not. So a die with
 // 137 and no recent kill or oom event for that container is an OOM kill.
+// The two can come in either order, so what follows within oomSame is the same
+// kill.
 type oomDetector struct {
 	killed map[string]time.Time // Docker sent the container a signal
 	oomed  map[string]time.Time // Docker reported an OOM kill
+	last   map[string]time.Time // the last kill counted
 }
+
+const oomSame = time.Second
 
 const oomExplains = 2 * time.Minute // how long a kill or oom event explains a death
 
 func (d *oomDetector) event(id, action, exitCode, service string, at time.Time) (OOMKill, bool) {
-	if d.killed == nil {
-		d.killed, d.oomed = map[string]time.Time{}, map[string]time.Time{}
+	_, announced := d.oomed[id]
+	if !d.isKill(id, action, exitCode, at) {
+		return OOMKill{}, false
 	}
-	for _, m := range []map[string]time.Time{d.killed, d.oomed} {
+	if last, ok := d.last[id]; ok && at.Sub(last).Abs() < oomSame {
+		if action == "oom" && !announced {
+			delete(d.oomed, id) // the death came first: this explains no later one
+		}
+		return OOMKill{}, false
+	}
+	d.last[id] = at
+	return OOMKill{Service: service, At: at}, true
+}
+
+func (d *oomDetector) isKill(id, action, exitCode string, at time.Time) bool {
+	if d.killed == nil {
+		d.killed, d.oomed, d.last = map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
+	}
+	for _, m := range []map[string]time.Time{d.killed, d.oomed, d.last} {
 		for k, t := range m {
 			if at.Sub(t) > oomExplains {
 				delete(m, k)
@@ -103,15 +123,13 @@ func (d *oomDetector) event(id, action, exitCode, service string, at time.Time) 
 		d.killed[id] = at
 	case "oom":
 		d.oomed[id] = at
-		return OOMKill{Service: service, At: at}, true
+		return true
 	case "die":
 		_, killed := d.killed[id]
 		_, oomed := d.oomed[id]
 		delete(d.killed, id)
 		delete(d.oomed, id)
-		if exitCode == "137" && !killed && !oomed {
-			return OOMKill{Service: service, At: at}, true
-		}
+		return exitCode == "137" && !killed && !oomed
 	}
-	return OOMKill{}, false
+	return false
 }

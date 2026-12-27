@@ -271,3 +271,25 @@ func TestSlowPullDoesNotBlockStep(t *testing.T) {
 	unblock()
 	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
 }
+
+// A release dropped while it waited for stable leaves no incident open.
+func TestStableIncidentEndsWithTheRelease(t *testing.T) {
+	h, s := deployed(t, plan.StrategyCanary, 1)
+	h.met.set("r2", healthy(500))
+	h.until(s, KindStep)
+	obs, _ := h.rt.List(context.Background())
+	for _, o := range obs {
+		if o.Labels[LabelRelease] == "r1" {
+			h.rt.Kill(o.ID)
+		}
+	}
+	h.rt.Unhealthy("web:1")
+	h.step(s)
+	h.step(s)
+	s.Candidate = nil
+	h.step(s)
+	h.step(s)
+	if h.count(KindStableUnhealthy) != 1 || h.count(KindStableRecovered) != 1 {
+		t.Fatalf("incident opened %d, ended %d: %v", h.count(KindStableUnhealthy), h.count(KindStableRecovered), h.kinds())
+	}
+}

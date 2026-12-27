@@ -52,4 +52,13 @@
     {{template "error"}}</section>
   <footer>{{template "cancel"}}<button type="submit" class="btn">Add domain</button></footer>
 </form></dialog>
+{{if ne .Name "zyphron"}}<section aria-labelledby="remove" class="remove"><h2 id="remove">Delete {{$p}}</h2>
+  <p class="muted">{{if .Adopted}}Release its adopted containers first; Zyphron did not create them and never stops them.{{else}}Every service in it stops, and its releases, variables and domains go. Volumes keep their data.{{end}}</p>
+  {{if not .Adopted}}<button class="btn" data-variant="destructive" data-size="sm" data-open="delete">Delete this project</button>{{end}}
+</section>
+<dialog id="delete" class="dialog" aria-labelledby="delete-title"><form hx-post="/app/projects/{{$p}}/delete" hx-swap="none">
+  <header><h2 id="delete-title">Delete {{$p}}?</h2><p>{{len .Lines}} service{{if ne (len .Lines) 1}}s stop{{else}} stops{{end}} serving at once. This cannot be undone.</p></header>
+  <section><div class="field"><label for="delete-confirm">Type <b translate="no">{{$p}}</b> to confirm</label><input class="input" id="delete-confirm" name="confirm" type="text" required autocomplete="off" spellcheck="false" autocapitalize="none"></div>{{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn" data-variant="destructive">Delete project</button></footer>
+</form></dialog>{{end}}
 {{end}}{{end}}

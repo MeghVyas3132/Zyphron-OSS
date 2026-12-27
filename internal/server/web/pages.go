@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -22,6 +23,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/domains"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/ops"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/version"
 )
 
@@ -46,31 +48,36 @@ func (h *handler) parse() error {
 			}
 			return "/static/" + name + "?v=" + sum, nil
 		},
-		"icon":     icon,
-		"ago":      ago,
-		"stamp":    func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-		"day":      func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") },
-		"took":     took,
-		"image":    shortImage,
-		"sha":      func(s string) string { return s[:min(len(s), 7)] },
-		"pct":      func(f float64) string { return strconv.FormatFloat(math.Round(f*1000)/10, 'f', -1, 64) + "%" },
-		"gb":       func(b uint64) string { return fmt.Sprintf("%.1f", float64(b)/(1<<30)) },
-		"used":     func(total, free uint64) uint64 { return total - min(free, total) },
-		"num":      func(m map[string]float64, k string) float64 { return m[k] },
-		"has":      func(m map[string]float64, k string) bool { _, ok := m[k]; return ok },
-		"mode":     eventMode,
-		"join":     strings.Join,
-		"kindof":   kindName,
-		"sentence": sentence,
-		"status":   statusName,
-		"b64":      func(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) },
-		"version":  func() string { return version.Version },
-		"add":      func(a, b int) int { return a + b },
+		"icon":      icon,
+		"ago":       ago,
+		"stamp":     func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+		"clock":     func(t time.Time) string { return t.UTC().Format("Jan 2, 15:04:05 UTC") },
+		"day":       func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") },
+		"took":      took,
+		"image":     shortImage,
+		"sha":       func(s string) string { return s[:min(len(s), 7)] },
+		"pct":       func(f float64) string { return strconv.FormatFloat(math.Round(f*1000)/10, 'f', -1, 64) + "%" },
+		"gb":        func(b uint64) string { return fmt.Sprintf("%.1f", float64(b)/(1<<30)) },
+		"used":      func(total, free uint64) uint64 { return total - min(free, total) },
+		"num":       func(m map[string]float64, k string) float64 { return m[k] },
+		"has":       func(m map[string]float64, k string) bool { _, ok := m[k]; return ok },
+		"mode":      eventMode,
+		"join":      strings.Join,
+		"command":   plan.JoinCommand,
+		"headers":   headerLines,
+		"span":      ops.Span,
+		"momentary": ops.Momentary,
+		"kindof":    kindName,
+		"sentence":  sentence,
+		"status":    statusName,
+		"b64":       func(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) },
+		"version":   func() string { return version.Version },
+		"add":       func(a, b int) int { return a + b },
 	}
 	h.pages = map[string]*template.Template{}
 	for name, layout := range map[string]string{"landing": "public", "login": "public", "passkey": "public",
 		"notfound": "app", "overview": "app", "project": "app", "service": "app", "runs": "app", "run": "app",
-		"activity": "app", "settings": "app"} {
+		"activity": "app", "incidents": "app", "settings": "app"} {
 		t, err := template.New(name).Funcs(funcs).ParseFS(templateFiles, "templates/"+layout+".html", "templates/parts.html", "templates/"+name+".html")
 		if err != nil {
 			return err
@@ -147,6 +154,12 @@ var kindNames = map[string]string{
 	"backup.failed": "Backup failed", "backup.test_failed": "Backup test failed",
 	domains.KindVerified: "Domain verified", domains.KindFailing: "Domain failing", domains.KindUnrouted: "Domain unrouted",
 	"preview.closed": "Preview removed", "preview.evicted": "Preview replaced",
+	"incident.service_down": "Not answering", "incident.errors_high": "Too many server errors",
+	"incident.docker_down": "Docker unreachable", "incident.edge_down": "No app reachable", "incident.component_down": "Part of Zyphron down",
+	"care.restarted": "Copy restarted", "care.gave_up": "Restarts did not help", "care.cleaned": "Old images removed",
+	"host.disk_filling": "Disk filling up", "host.inodes_low": "Room for files low", "host.reboot_needed": "Restart needed",
+	"host.unit_failed": "System unit failed", "host.clock_unsynced": "Clock not synchronised", "host.security_updates": "Security updates waiting",
+	"service.deleted": "Service deleted", ops.KindReport: "Weekly report",
 	"notify.email_failed": "Email not sent", "github.report_failed": "GitHub not updated",
 }
 
@@ -168,13 +181,26 @@ func eventMode(kind string) string {
 	case strings.HasSuffix(kind, ".resolved"), kind == release.KindPromoted, kind == release.KindStableRecovered, kind == domains.KindVerified:
 		return "go"
 	case kind == release.KindRolledBack, kind == release.KindFailed, kind == "cert.expired", kind == domains.KindUnrouted,
-		strings.HasSuffix(kind, "failed"), strings.HasPrefix(kind, "incident."):
+		strings.HasSuffix(kind, "failed"), kind == "care.gave_up", strings.HasPrefix(kind, "incident."):
 		return "stop"
 	case strings.HasPrefix(kind, "host."), strings.HasPrefix(kind, "cert."), kind == domains.KindFailing, kind == release.KindPaused,
-		kind == "cron.skipped", kind == release.KindLowTraffic:
+		kind == "cron.skipped", kind == "care.restarted", kind == release.KindLowTraffic:
 		return "wait"
 	}
 	return ""
+}
+
+// headerLines writes header rules as the form takes them, one per line.
+func headerLines(m map[string]string) string {
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		if m[k] == "" {
+			out = append(out, "-"+k)
+		} else {
+			out = append(out, k+": "+m[k])
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // sentence starts a message with a capital, unless it starts with an address
@@ -325,7 +351,7 @@ func (h *handler) board(ctx context.Context, only string) (board, compile.Snapsh
 			}
 		}
 		for _, a := range proj.Adopted {
-			bp.Adopted = append(bp.Adopted, adoptedLine{Adopted: a, Hosts: hosts[a.Name], Problem: problems[a.Name]})
+			bp.Adopted = append(bp.Adopted, adoptedLine{Adopted: a, Hosts: hosts[a.Name], Problem: problems[proj.Name+"-"+a.Name]})
 		}
 		b.Projects = append(b.Projects, bp)
 	}
@@ -650,6 +676,32 @@ func (h *handler) activity(w http.ResponseWriter, r *http.Request) {
 		older = evs[activityPage-1].Seq
 	}
 	h.show(w, "activity", "Activity", "activity", map[string]any{"Events": evs, "Older": older, "Show": f.Kinds, "Service": f.Service, "Before": f.Before})
+}
+
+type incidentsData struct {
+	Report ops.Report
+	Open   []ops.Incident
+	Over   []ops.Incident
+}
+
+// incidents shows a month of problems with what was done about each.
+func (h *handler) incidents(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	evs, err := h.DB.IncidentEvents(r.Context(), now.Add(-db.KeepEvents))
+	if err != nil {
+		h.oops(w, "read the incidents", err)
+		return
+	}
+	d := incidentsData{Report: ops.Build(evs, nil, now.AddDate(0, 0, -7), now)}
+	for _, i := range ops.Incidents(evs) {
+		switch {
+		case i.EndedAt == nil:
+			d.Open = append(d.Open, i)
+		case i.EndedAt.After(now.AddDate(0, 0, -30)) && len(d.Over) < 100:
+			d.Over = append(d.Over, i)
+		}
+	}
+	h.show(w, "incidents", "Incidents", "incidents", d)
 }
 
 type settingsData struct {

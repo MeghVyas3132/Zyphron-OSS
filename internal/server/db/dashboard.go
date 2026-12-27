@@ -190,7 +190,7 @@ type EventFilter struct {
 
 // problemKinds matches everything that needed, or may need, someone's attention.
 const problemKinds = `(kind like 'incident.%' or kind like 'host.%' or kind like 'cert.%' or kind like 'cron.%' or kind like 'backup.%'
-	or kind in ('domain.failing', 'domain.unrouted', 'release.failed', 'release.rolled_back', 'notify.email_failed', 'github.report_failed'))`
+	or kind in ('care.gave_up', 'domain.failing', 'domain.unrouted', 'release.failed', 'release.rolled_back', 'notify.email_failed', 'github.report_failed'))`
 
 // RecentEvents returns the newest events first.
 func (d *DB) RecentEvents(ctx context.Context, f EventFilter) ([]compile.StoredEvent, error) {
@@ -201,7 +201,7 @@ func (d *DB) RecentEvents(ctx context.Context, f EventFilter) ([]compile.StoredE
 	case "problems":
 		kinds = problemKinds
 	}
-	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at from events
+	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at, subject from events
 		where ($1 = '' or service = $1) and ($2 = '' or release = $2) and ($3 = 0 or seq < $3) and `+kinds+`
 		order by seq desc limit $4`, f.Service, f.Release, f.Before, f.Limit)
 	if err != nil {
@@ -210,34 +210,80 @@ func (d *DB) RecentEvents(ctx context.Context, f EventFilter) ([]compile.StoredE
 	return pgx.CollectRows(rows, scanEvent)
 }
 
-// OpenProblems returns the newest event of each problem that has not been
-// reported resolved. One that never gets a "resolved" event (an OOM kill)
-// counts for a day. Sites down are not here: the watcher's last heartbeat
-// says which are.
+// openProblems selects the newest event of each problem that has not been
+// reported resolved. One that is over when it is reported (an OOM kill)
+// counts for a day.
+const openProblems = `select * from (
+		select distinct on (service, problem, subject) * from (
+			select *, case kind when 'incident.stable_recovered' then 'incident.stable_unhealthy'
+				else regexp_replace(kind, '\.resolved$', '') end as problem
+			from events
+			where kind like 'incident.%' or kind like 'host.%' or kind like 'cert.%' or kind like 'cron.%' or kind like 'backup.%'
+		) e order by service, problem, subject, seq desc
+	) newest
+	where kind not like '%.resolved' and kind <> 'incident.stable_recovered'
+		and (at > now() - interval '1 day' or not (kind in ('incident.oom', 'cron.skipped') or kind like 'cert.%'))`
+
+// OpenProblems returns the problems there are now, newest first. Sites down are
+// not here: the watcher's last heartbeat says which are.
 func (d *DB) OpenProblems(ctx context.Context) ([]compile.StoredEvent, error) {
-	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at from (
-			select distinct on (service, problem) * from (
-				select *, case kind when 'incident.stable_recovered' then 'incident.stable_unhealthy'
-					else regexp_replace(kind, '\.resolved$', '') end as problem
-				from events where at > now() - interval '30 days'
-					and (kind like 'incident.%' or kind like 'host.%' or kind like 'cert.%' or kind like 'cron.%' or kind like 'backup.%')
-			) e where problem <> 'incident.site_down' order by service, problem, seq desc
-		) newest
-		where kind not like '%.resolved' and kind <> 'incident.stable_recovered'
-			and (at > now() - interval '1 day' or kind like 'host.%' or kind like 'backup.%' or kind = 'cron.failed'
-				or kind in ('incident.stable_unhealthy', 'incident.agent_silent', 'incident.watch_silent', 'incident.adopted_missing',
-					'incident.adopted_drift', 'incident.adopted_down', 'incident.adopted_settings'))
-		order by seq desc`)
+	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at, subject from (`+openProblems+`) p
+		where problem <> 'incident.site_down' order by seq desc`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, scanEvent)
 }
 
+// IncidentEvents returns the events incidents and reports are made of, since a
+// time, oldest first: problems, what Zyphron did about them, and releases.
+func (d *DB) IncidentEvents(ctx context.Context, since time.Time) ([]compile.StoredEvent, error) {
+	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at, subject from events
+		where at >= $1 and (`+problemKinds+` or kind like 'care.%' or kind like '%.resolved'
+			or kind in ('release.started', 'release.promoted', 'resource.raised', 'incident.stable_recovered'))
+		order by seq`, since)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanEvent)
+}
+
+// How long history is kept.
+const (
+	KeepEvents = 90 * 24 * time.Hour
+	KeepLogs   = 30 * 24 * time.Hour // the output of runs and jobs
+	KeepAudit  = 365 * 24 * time.Hour
+	KeepPlans  = 200 // plan revisions, whatever their age
+)
+
+// Prune deletes history past its time and returns how many rows went. A
+// problem that is still open keeps its event however old it is.
+func (d *DB) Prune(ctx context.Context, now time.Time) (int64, error) {
+	var n int64
+	for _, q := range []struct {
+		sql string
+		arg any
+	}{
+		{`delete from events where at < $1 and seq not in (select seq from (` + openProblems + `) p)`, now.Add(-KeepEvents)},
+		{`delete from run_logs where at < $1`, now.Add(-KeepLogs)},
+		{`delete from runs where created_at < $1 and status not in (` + activeStatuses + `)`, now.Add(-KeepEvents)},
+		{`delete from jobs where finished_at < $1`, now.Add(-KeepLogs)}, // with their logs
+		{`delete from audit_log where at < $1`, now.Add(-KeepAudit)},
+		{`delete from plan_revisions where revision <= (select max(revision) from plan_revisions) - $1`, KeepPlans},
+	} {
+		tag, err := d.pool.Exec(ctx, q.sql, q.arg)
+		if err != nil {
+			return n, fmt.Errorf("prune: %w", err)
+		}
+		n += tag.RowsAffected()
+	}
+	return n, nil
+}
+
 func scanEvent(r pgx.CollectableRow) (compile.StoredEvent, error) {
 	var e compile.StoredEvent
 	var nums []byte
-	if err := r.Scan(&e.Seq, &e.ID, &e.Service, &e.Release, &e.Kind, &e.Message, &nums, &e.At); err != nil {
+	if err := r.Scan(&e.Seq, &e.ID, &e.Service, &e.Release, &e.Kind, &e.Message, &nums, &e.At, &e.Subject); err != nil {
 		return e, err
 	}
 	if nums != nil {

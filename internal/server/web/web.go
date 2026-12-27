@@ -143,6 +143,7 @@ func New(cfg Config) (http.Handler, error) {
 	app.HandleFunc("GET /app/runs/{id}", h.run)
 	app.HandleFunc("GET /app/runs/{id}/logs", h.runLogs)
 	app.HandleFunc("GET /app/activity", h.activity)
+	app.HandleFunc("GET /app/incidents", h.incidents)
 	app.HandleFunc("GET /app/settings", h.settings)
 	app.HandleFunc("GET /app/stream", h.stream)
 	h.mountActions(app)

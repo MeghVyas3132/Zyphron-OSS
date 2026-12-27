@@ -132,3 +132,14 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
 - **The look:** a railway signalling panel, because a canary is a set of points:
   traffic enters on the left and a share of it is sent down the branch to the new
   version. Colour only ever means a state.
+
+## D18. The agent heals by a few bounded rules (2026-12-27)
+- **Decided:** the agent restarts a live copy that stops answering, three times at
+  most, then asks for the owner. It deletes only images it pulled itself. On the
+  host it only reports: no package upgrades, no reboots, no volume deletion.
+- **Considered:** a language model choosing actions (cannot be tested or bounded,
+  and would send logs elsewhere); rolling back on its own outside a release (the
+  cause is then usually not the release); unattended reboots (they are downtime
+  on one server, so the owner picks the moment).
+- **Limits:** it runs on the server it looks after. When that server is gone,
+  only `zyphron watch` on another machine can say so.

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +64,7 @@ func (c *cronRunner) tick(ctx context.Context, now time.Time, services []plan.Se
 		from = minute.Add(-maxCatchUp)
 	}
 	c.last = minute
+	c.forget(services)
 	for _, s := range services {
 		if s.Stable == nil {
 			continue
@@ -83,6 +85,32 @@ func (c *cronRunner) tick(ctx context.Context, now time.Time, services []plan.Se
 				}
 			}
 		}
+	}
+}
+
+// forget closes the failures of jobs that are no longer in the plan: they will
+// never pass again.
+func (c *cronRunner) forget(services []plan.Service) {
+	c.mu.Lock()
+	var evs []release.Event
+	now := time.Now().UTC()
+	for key := range c.failing {
+		id, name, _ := strings.Cut(key, "/")
+		if c.running[key] || slices.ContainsFunc(services, func(s plan.Service) bool {
+			return s.ID() == id && slices.ContainsFunc(s.Cron, func(j plan.CronJob) bool { return j.Name == name })
+		}) {
+			continue
+		}
+		delete(c.failing, key)
+		evs = append(evs, release.Event{ID: fmt.Sprintf("cron-%s-%s-gone-%d", id, name, now.UnixNano()), Service: id, Kind: KindCronFailed + ".resolved",
+			Subject: name, Message: fmt.Sprintf("cron %s of %s was removed", name, id), At: now})
+	}
+	if len(evs) > 0 {
+		_ = saveJSON(c.path, c.failing)
+	}
+	c.mu.Unlock()
+	if len(evs) > 0 {
+		_ = c.put(evs)
 	}
 }
 

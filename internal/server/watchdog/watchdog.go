@@ -32,6 +32,9 @@ type Watchdog struct {
 	AgentAfter time.Duration
 	WatchAfter time.Duration
 	Log        *slog.Logger
+	// Open returns the kinds reported and not resolved before this start, so
+	// they are neither reported twice nor left open. Nil: none.
+	Open func(ctx context.Context) ([]string, error)
 
 	open map[string]bool
 }
@@ -43,7 +46,17 @@ func (w *Watchdog) Tick(ctx context.Context) error {
 		now = w.Now()
 	}
 	if w.open == nil {
-		w.open = map[string]bool{}
+		open := map[string]bool{}
+		if w.Open != nil {
+			kinds, err := w.Open(ctx)
+			if err != nil {
+				return err
+			}
+			for _, k := range kinds {
+				open[k] = true
+			}
+		}
+		w.open = open
 	}
 	var out []release.Event
 	for _, c := range []struct {

@@ -78,6 +78,11 @@ func (s *server) forgetAdopted(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "publish", fmt.Errorf("container forgotten, plan not published: %w", err))
 		return
 	}
+	if evs := s.closing(r.Context(), map[string]bool{project + "-" + name: true}, "Zyphron does not look after it any more"); len(evs) > 0 {
+		if _, err := s.store.RecordEvents(r.Context(), evs); err != nil {
+			s.log.Error("feed", "err", err)
+		}
+	}
 	s.audit(r, "adopted.forget", map[string]any{"project": project, "name": name})
 	w.WriteHeader(http.StatusNoContent)
 }

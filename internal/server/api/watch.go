@@ -109,14 +109,22 @@ func (s *server) watchHeartbeat(w http.ResponseWriter, r *http.Request, ws Watch
 			if p.Error != "" {
 				detail = p.Error
 			}
-			evs = append(evs, release.Event{ID: fmt.Sprintf("site-down-%s-%d", p.URL, now.UnixNano()), Kind: KindSiteDown, At: now,
+			evs = append(evs, release.Event{ID: fmt.Sprintf("site-down-%s-%d", p.URL, now.UnixNano()), Kind: KindSiteDown, Subject: p.URL, At: now,
 				Message: fmt.Sprintf("%s is down as seen from outside (%s)", p.URL, detail)})
 		case p.OK && seen && !ok:
-			evs = append(evs, release.Event{ID: fmt.Sprintf("site-up-%s-%d", p.URL, now.UnixNano()), Kind: KindSiteDown + ".resolved", At: now,
+			evs = append(evs, release.Event{ID: fmt.Sprintf("site-up-%s-%d", p.URL, now.UnixNano()), Kind: KindSiteDown + ".resolved", Subject: p.URL, At: now,
 				Message: fmt.Sprintf("%s answers again from outside (status %d in %d ms)", p.URL, p.Status, p.MS)})
 		}
 		if len(evs) > n {
 			evs[n].Notified = notified
+		}
+	}
+	// A site that was down and is no longer checked (its domain or service was
+	// removed) has no incident any more.
+	for u, ok := range was {
+		if !ok && !slices.ContainsFunc(hb.Probes, func(p watchProbe) bool { return p.URL == u }) {
+			evs = append(evs, release.Event{ID: fmt.Sprintf("site-gone-%s-%d", u, now.UnixNano()), Kind: KindSiteDown + ".resolved", Subject: u, At: now,
+				Message: u + " is not checked any more", Notified: true})
 		}
 	}
 	if len(evs) > 0 {

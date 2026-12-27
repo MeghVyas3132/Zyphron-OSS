@@ -267,3 +267,18 @@ func TestAdoptedSettingsFailureReported(t *testing.T) {
 		t.Fatalf("recovery: %q", got)
 	}
 }
+
+// A container released and adopted again is reported afresh.
+func TestAdoptedAgainStartsAfresh(t *testing.T) {
+	rt := runtime.NewFake()
+	id := legacyDB(rt)
+	a := []plan.Adopted{adoptedDB(id, nil)}
+	rt.Kill(id)
+	s := &adoptState{}
+	for i, list := range [][]plan.Adopted{a, a, nil, a} {
+		evs, _ := s.pass(context.Background(), rt, rt, list)
+		if want := []int{1, 0, 0, 1}[i]; len(evs) != want {
+			t.Fatalf("pass %d: %+v", i, evs)
+		}
+	}
+}

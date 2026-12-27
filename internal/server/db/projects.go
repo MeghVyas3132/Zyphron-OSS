@@ -108,17 +108,18 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 		var id int64
 		err := tx.QueryRow(ctx, `
 			insert into services (project_id, name, port, replicas, strategy, policy, env, memory_mb, cpus, health_path, release_command, require_tests,
-				preview_pr, preview_of, env_sealed, max_memory_mb, volumes, command, networks, cron, http)
-			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21 from projects p where p.name = $1
+				preview_pr, preview_of, env_sealed, max_memory_mb, volumes, command, networks, cron, http, no_heal)
+			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22 from projects p where p.name = $1
 			on conflict (project_id, name) do update set port = excluded.port, replicas = excluded.replicas,
 				strategy = excluded.strategy, policy = excluded.policy, env = excluded.env, env_sealed = excluded.env_sealed,
 				memory_mb = excluded.memory_mb,
 				cpus = excluded.cpus, health_path = excluded.health_path, release_command = excluded.release_command,
 				require_tests = excluded.require_tests, max_memory_mb = excluded.max_memory_mb,
-				volumes = excluded.volumes, command = excluded.command, networks = excluded.networks, cron = excluded.cron, http = excluded.http
+				volumes = excluded.volumes, command = excluded.command, networks = excluded.networks, cron = excluded.cron, http = excluded.http,
+				no_heal = excluded.no_heal
 			returning id`,
 			project, s.Name, s.Port, max(s.Replicas, 1), s.Strategy, policy, envJSON, s.MemoryMB, s.CPUs, s.HealthPath, cmd,
-			s.RequireTests, previewPR, previewOf, sealed, s.MaxMemoryMB, volumes, command, networks, cronJSON, httpJSON).Scan(&id)
+			s.RequireTests, previewPR, previewOf, sealed, s.MaxMemoryMB, volumes, command, networks, cronJSON, httpJSON, s.NoHeal).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("project %s: %w", project, ErrNotFound)
 		}
@@ -233,7 +234,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	rows, err := d.pool.Query(ctx, `
 		select p.name, p.cloudflare_proxied, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
 			s.env_sealed is not null, s.memory_mb, s.cpus, s.max_memory_mb, s.stack,
-			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks, s.cron, s.http,
+			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks, s.cron, s.http, s.no_heal,
 			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id
 				and r.status in ('verified', 'failing')), '{}'),
 			st.id, st.image, c.id, c.image, c.strategy
@@ -261,14 +262,14 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			policy, env, cmd, volumes, command, networks, cronJSON, httpJSON []byte
 			envSealed                                                        bool
 			actionRev                                                        *int64
-			requireTests                                                     *bool
+			requireTests, noHeal                                             *bool
 			previewPR                                                        *int
 			previewOf                                                        *string
 			hosts                                                            []string
 			stableID, stableImage, candID, candImage, candStrategy           *string
 		)
 		if err := rows.Scan(&proj, &cloudflare, &sid, &name, &port, &replicas, &strategy, &policy, &env, &envSealed, &memory, &cpus, &maxMemory, &stack,
-			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &cronJSON, &httpJSON, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
+			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &cronJSON, &httpJSON, &noHeal, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
 			return snap, err
 		}
 		if n := len(snap.Projects); n == 0 || snap.Projects[n-1].Name != proj {
@@ -278,7 +279,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			continue // a project with no services
 		}
 		s := compile.Service{Name: *name, Port: *port, Replicas: *replicas, Strategy: *strategy, MemoryMB: *memory,
-			CPUs: *cpus, MaxMemoryMB: *maxMemory, Stack: *stack, HealthPath: *health, Action: *action, ActionRevision: *actionRev, RequireTests: *requireTests}
+			CPUs: *cpus, MaxMemoryMB: *maxMemory, Stack: *stack, HealthPath: *health, Action: *action, ActionRevision: *actionRev, RequireTests: *requireTests, NoHeal: *noHeal}
 		if previewPR != nil {
 			s.PreviewPR, s.PreviewOf = *previewPR, *previewOf
 		}
@@ -376,7 +377,7 @@ func (d *DB) Releases(ctx context.Context, project, service string) ([]compile.R
 
 // EventsAfter returns up to limit events with a cursor above after, oldest first.
 func (d *DB) EventsAfter(ctx context.Context, after int64, limit int) ([]compile.StoredEvent, error) {
-	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at
+	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at, subject
 		from events where seq > $1 order by seq limit $2`, after, limit)
 	if err != nil {
 		return nil, err
@@ -384,12 +385,20 @@ func (d *DB) EventsAfter(ctx context.Context, after int64, limit int) ([]compile
 	return pgx.CollectRows(rows, scanEvent)
 }
 
-// DeleteService removes a service with its releases and routes (previews).
+// DeleteService removes a service with its releases, routes and previews.
 func (d *DB) DeleteService(ctx context.Context, project, name string) error {
-	err := d.execOne(ctx, `delete from services s using projects p where p.id = s.project_id and p.name = $1 and s.name = $2`,
-		project, name)
+	err := d.execOne(ctx, `delete from services s using projects p where p.id = s.project_id and p.name = $1
+		and (s.name = $2 or s.preview_of = $2)`, project, name)
 	if err != nil {
 		return fmt.Errorf("service %s/%s: %w", project, name, err)
+	}
+	return nil
+}
+
+// DeleteProject removes a project with its services, releases and domains.
+func (d *DB) DeleteProject(ctx context.Context, name string) error {
+	if err := d.execOne(ctx, `delete from projects where name = $1`, name); err != nil {
+		return fmt.Errorf("project %s: %w", name, err)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -44,6 +45,15 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 	if s.Drift == nil {
 		s.Drift = map[string]string{}
 	}
+	// One that was released is no concern any more (the server closes what was
+	// open about it); adopted again, it starts afresh.
+	gone := func(name string) bool {
+		return !slices.ContainsFunc(adopted, func(a plan.Adopted) bool { return a.Name == name })
+	}
+	for _, m := range []map[string]bool{s.Missing, s.Down, s.Failed} {
+		maps.DeleteFunc(m, func(name string, _ bool) bool { return gone(name) })
+	}
+	maps.DeleteFunc(s.Drift, func(name, _ string) bool { return gone(name) })
 	var evs []release.Event
 	seen := map[string]plan.ObservedAdopted{}
 	now := time.Now().UTC()

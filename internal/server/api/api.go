@@ -56,13 +56,21 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 	mux := http.NewServeMux()
 	if s.model != nil {
 		mux.Handle("POST /v1/projects", s.auth("owner", s.createProject))
+		mux.Handle("DELETE /v1/projects/{p}", s.auth("owner", s.deleteProject))
 		mux.Handle("PUT /v1/projects/{p}/services/{s}", s.auth("owner", s.putService))
+		mux.Handle("DELETE /v1/projects/{p}/services/{s}", s.auth("owner", s.deleteService))
 		mux.Handle("POST /v1/projects/{p}/services/{s}/deploy", s.auth("owner", s.deploy))
 		mux.Handle("POST /v1/projects/{p}/services/{s}/rollback", s.auth("owner", s.rollback))
 		mux.Handle("POST /v1/projects/{p}/services/{s}/{action}", s.auth("owner", s.action))
 		mux.Handle("GET /v1/projects/{p}/services/{s}/releases", s.auth("owner", s.listReleases))
 		mux.Handle("GET /v1/events", s.auth("owner", s.listEvents))
 		mux.Handle("POST /v1/agent/resources", s.auth("agent", s.raiseMemory))
+		if cfg.Ops != nil {
+			s.ops = cfg.Ops
+			mux.Handle("GET /v1/status", s.auth("owner", s.status))
+			mux.Handle("GET /v1/incidents", s.auth("owner", s.incidents))
+			mux.Handle("GET /v1/report", s.auth("owner", s.report))
+		}
 		if cfg.Adopted != nil {
 			s.adopted = cfg.Adopted
 			mux.Handle("POST /v1/projects/{p}/adopted", s.auth("owner", s.adopt))
@@ -137,6 +145,7 @@ type server struct {
 	github          *GitHubConfig
 	previewGoneHook func(ctx context.Context, project, service string)
 	domains         DomainStore
+	ops             OpsStore
 	adopted         AdoptStore
 	cloudflare      Proxier
 	states          *setupStates

@@ -48,8 +48,9 @@
   <div class="field"><label for="maxmem">Raise it after a crash up to, MB</label><input class="input" id="maxmem" name="max_memory_mb" type="number" inputmode="numeric" min="0" value="{{if .Service.MaxMemoryMB}}{{.Service.MaxMemoryMB}}{{end}}" placeholder="Default…"></div>
   <div class="field"><label for="cpus">CPUs</label><input class="input" id="cpus" name="cpus" type="number" inputmode="decimal" min="0" step="0.05" value="{{if .Service.CPUs}}{{.Service.CPUs}}{{end}}" placeholder="Default…"></div>
   <label class="check"><input type="checkbox" class="input" name="require_tests"{{if .Service.RequireTests}} checked{{end}}> Only deploy commits whose tests pass</label>
+  <label class="check"><input type="checkbox" class="input" name="heal"{{if not .Service.NoHeal}} checked{{end}}> Restart a copy that stops answering</label>
   {{template "error"}}
-  <div class="form-end"><button type="submit" class="btn">Save settings</button><p class="muted">Port and copies apply at once, the rest with the next deploy.</p></div>
+  <div class="form-end"><button type="submit" class="btn">Save settings</button><p class="muted">Port, copies and restarts apply at once, the rest with the next deploy.</p></div>
 </form></details>
 
 <details class="group"><summary>Environment variables <span class="muted">{{len .EnvNames}}</span></summary>
@@ -71,15 +72,26 @@
   <button class="btn" data-variant="outline" data-size="sm" data-open="cron">Add a cron job</button>
 </details>
 
-{{if or .Service.Volumes .Service.Command .Service.Networks .Service.ReleaseCommand .Service.HTTP}}<details class="group"><summary>Set from the command line</summary>
-  <dl class="facts">
-  {{if .Service.Command}}<div><dt>Command</dt><dd><code>{{join .Service.Command " "}}</code></dd></div>{{end}}
-  {{if .Service.ReleaseCommand}}<div><dt>Before each release</dt><dd><code>{{join .Service.ReleaseCommand " "}}</code></dd></div>{{end}}
-  {{if .Service.Volumes}}<div><dt>Volumes</dt><dd>{{len .Service.Volumes}}</dd></div>{{end}}
-  {{if .Service.Networks}}<div><dt>More networks</dt><dd>{{join .Service.Networks ", "}}</dd></div>{{end}}
-  {{if .Service.HTTP}}<div><dt>Header rules and redirects</dt><dd>Set</dd></div>{{end}}
-  </dl><p class="muted">Change these with <code>zyphron services set {{.Project}}/{{.Name}}</code>.</p>
-</details>{{end}}
+{{if not .SelfProject}}<details class="group"><summary>Commands, volumes and networks</summary>
+<form hx-post="{{$base}}/container" hx-swap="none" class="form-grid">
+  <div class="field"><label for="command">Start command</label><input class="input" id="command" name="command" type="text" autocomplete="off" spellcheck="false" value="{{command .Service.Command}}" placeholder="The image’s own…" aria-describedby="command-help"><p id="command-help">Quotes keep an argument together. No shell runs it unless you name one.</p></div>
+  <div class="field"><label for="release-command">Before each release</label><input class="input" id="release-command" name="release_command" type="text" autocomplete="off" spellcheck="false" value="{{command .Service.ReleaseCommand}}" placeholder="app migrate…" aria-describedby="release-command-help"><p id="release-command-help">Runs once in the new version. If it fails, the release stops there.</p></div>
+  <div class="field"><label for="volumes">Volumes, one per line</label><textarea class="textarea" id="volumes" name="volumes" rows="3" autocomplete="off" spellcheck="false" placeholder="uploads:/app/uploads…" aria-describedby="volumes-help">{{range .Service.Volumes}}{{.}}
+{{end}}</textarea><p id="volumes-help">Name or host path, then where the app sees it. Add <code>:ro</code> for read-only.</p></div>
+  <div class="field"><label for="networks">More networks, one per line</label><textarea class="textarea" id="networks" name="networks" rows="3" autocomplete="off" spellcheck="false" placeholder="project:shop…" aria-describedby="networks-help">{{join .Service.Networks "\n"}}</textarea><p id="networks-help"><code>project:name</code> reaches another project’s services.</p></div>
+  {{template "error"}}
+  <div class="form-end"><button type="submit" class="btn">Save container settings</button><p class="muted">These apply with the next deploy. Removing a volume here keeps its data.</p></div>
+</form></details>{{end}}
+
+{{if not .Worker}}<details class="group"><summary>Header rules and redirects</summary>
+<form hx-post="{{$base}}/http" hx-swap="none" class="form-grid">
+  <div class="field"><label for="request-headers">Headers sent to the app, one per line</label><textarea class="textarea" id="request-headers" name="request_headers" rows="3" autocomplete="off" spellcheck="false" placeholder="X-Real-IP: {client_ip}…">{{with .Service.HTTP}}{{headers .RequestHeaders}}{{end}}</textarea></div>
+  <div class="field"><label for="response-headers">Headers added to its answers, one per line</label><textarea class="textarea" id="response-headers" name="response_headers" rows="3" autocomplete="off" spellcheck="false" placeholder="X-Frame-Options: DENY…">{{with .Service.HTTP}}{{headers .ResponseHeaders}}{{end}}</textarea></div>
+  <div class="field field-wide"><label for="redirects">Redirects, one per line</label><textarea class="textarea" id="redirects" name="redirects" rows="3" autocomplete="off" spellcheck="false" placeholder="/old/* /new/* 301…" aria-describedby="redirects-help">{{with .Service.HTTP}}{{range .Redirects}}{{.From}} {{.To}}{{if .Status}} {{.Status}}{{end}}
+{{end}}{{end}}</textarea><p id="redirects-help">From, to, and optionally 301, 302, 307 or 308. A line such as <code>-Server</code> above removes that header.</p></div>
+  {{template "error"}}
+  <div class="form-end"><button type="submit" class="btn">Save rules</button><p class="muted">These apply at once.</p></div>
+</form></details>{{end}}
 </section>
 
 <dialog id="deploy" class="dialog" aria-labelledby="deploy-title"><form hx-post="{{$base}}/deploy" hx-swap="none">
@@ -114,4 +126,13 @@
   <footer>{{template "cancel"}}<button type="submit" class="btn">Add cron job</button></footer>
 </form></dialog>
 {{end}}
+{{if not .SelfProject}}<section aria-labelledby="remove" class="remove"><h2 id="remove">Delete {{.Name}}</h2>
+  <p class="muted">Its containers stop, its address stops answering, and its releases, variables and domains go. Volumes keep their data.</p>
+  <button class="btn" data-variant="destructive" data-size="sm" data-open="delete">Delete this service</button>
+</section>
+<dialog id="delete" class="dialog" aria-labelledby="delete-title"><form hx-post="{{$base}}/delete" hx-swap="none">
+  <header><h2 id="delete-title">Delete {{.Name}}?</h2><p>It stops serving at once. This cannot be undone.</p></header>
+  <section><div class="field"><label for="delete-confirm">Type <b translate="no">{{.Name}}</b> to confirm</label><input class="input" id="delete-confirm" name="confirm" type="text" required autocomplete="off" spellcheck="false" autocapitalize="none"></div>{{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn" data-variant="destructive">Delete service</button></footer>
+</form></dialog>{{end}}
 {{end}}{{end}}

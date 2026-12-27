@@ -462,6 +462,9 @@ func (p *pass) steady() error {
 			// The server dropped a release in progress: back to stable.
 			_ = p.stop(st.Release, 0)
 		}
+		if st.StableDown { // promoted by the owner, or dropped, while it was held
+			p.emit(KindStableRecovered, "the release that waited for stable is over", nil)
+		}
 		st.Release, st.Phase, st.PausedOf, st.Pending, st.StableDown = "", "", "", "", false
 	}
 	if p.s.Stable == nil {

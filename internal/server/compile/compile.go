@@ -115,6 +115,7 @@ type Service struct {
 	Networks       []string        // joined besides the project's network (never by previews); "project:<name>" links to another project's
 	Cron           []plan.CronJob  // run by the agent in the stable version (never by previews)
 	HTTP           *plan.HTTPRules // header rules and redirects of its hosts (never of previews'); live, not per release
+	NoHeal         bool            // the agent does not restart a copy that stops answering
 	RequireTests   bool            // pipelines deploy only with passing tests
 	PreviewPR      int             // a pull request's preview: its number (0: not a preview)
 	PreviewOf      string          // a preview's production service
@@ -200,7 +201,7 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 				use(network)
 			}
 			ps := plan.Service{Project: proj.Name, Name: s.Name, Port: s.Port, Replicas: s.Replicas, HealthPath: s.HealthPath,
-				Strategy: s.Strategy, Action: s.Action, ActionRevision: s.ActionRevision}
+				Strategy: s.Strategy, Action: s.Action, ActionRevision: s.ActionRevision, NoHeal: s.NoHeal}
 			if s.PreviewPR == 0 {
 				ps.Cron = slices.Clone(s.Cron)
 			}

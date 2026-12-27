@@ -267,6 +267,8 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		if err := removeOrphanVersions(ctx, cfg.Runtime, inPlan); err != nil {
 			log.Error("remove versions of removed services", "err", err)
+		} else if err := machine.Forget(inPlan); err != nil {
+			log.Error("forget removed services", "err", err)
 		}
 		if err := applyProxy(ctx); err != nil {
 			log.Error("proxy", "err", err)
@@ -281,7 +283,7 @@ func Run(ctx context.Context, cfg Config) error {
 	var adoptedSeen map[string]plan.ObservedAdopted
 	apply := func() {
 		// Adopted containers first: a route to one needs it on Caddy's network.
-		if ad, ok := cfg.Runtime.(runtime.Adopter); ok && have && len(current.Adopted) > 0 {
+		if ad, ok := cfg.Runtime.(runtime.Adopter); ok && have {
 			var evs []release.Event
 			evs, adoptedSeen = adopt.pass(ctx, cfg.Runtime, ad, current.Adopted)
 			for _, e := range evs {

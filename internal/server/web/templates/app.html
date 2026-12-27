@@ -17,6 +17,7 @@
   <nav aria-label="Dashboard">
     <a href="/app/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a>
     {{if not .Lite}}<a href="/app/runs"{{if eq .Nav "runs"}} aria-current="page"{{end}}>Runs</a>{{end}}
+    <a href="/app/incidents"{{if eq .Nav "incidents"}} aria-current="page"{{end}}>Incidents</a>
     <a href="/app/activity"{{if eq .Nav "activity"}} aria-current="page"{{end}}>Activity</a>
     <a href="/app/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>
   </nav>

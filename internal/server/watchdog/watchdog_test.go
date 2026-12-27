@@ -93,3 +93,18 @@ func TestWatchSilentOnlyAfterFirstHeartbeat(t *testing.T) {
 		t.Fatalf("back: %v", got)
 	}
 }
+
+// A server that restarts while something is silent neither reports it again nor
+// leaves it open.
+func TestRestartKeepsWhatIsOpen(t *testing.T) {
+	r := newRig()
+	r.w.Open = func(context.Context) ([]string, error) { return []string{KindAgentSilent, "host.disk_low"}, nil }
+	r.s.agent, r.s.hasAgent = r.now.Add(-time.Hour), true
+	if got := r.tick(t); len(got) != 0 {
+		t.Fatalf("reported twice: %v", got)
+	}
+	r.s.agent = r.now
+	if got := r.tick(t); strings.Join(got, ",") != KindAgentSilent+".resolved" {
+		t.Fatalf("%v", got)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
@@ -135,6 +136,31 @@ func saveState(dir string, st *State) error {
 	}
 	defer func() { _ = d.Close() }()
 	return d.Sync()
+}
+
+// Forget deletes the state of services that are not in keep (they were
+// deleted): one created later under the same name starts afresh.
+func (m *Machine) Forget(keep map[string]bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entries, err := os.ReadDir(m.StateDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || keep[id] {
+			continue
+		}
+		delete(m.states, id)
+		if err := os.Remove(filepath.Join(m.StateDir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Weights returns the route weights service id had when its state was last

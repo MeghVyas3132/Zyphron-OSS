@@ -22,7 +22,8 @@ import (
 type Model interface {
 	CreateProject(ctx context.Context, name string) error
 	PutService(ctx context.Context, project string, s compile.Service) error
-	DeleteService(ctx context.Context, project, name string) error
+	DeleteService(ctx context.Context, project, name string) error // with its previews
+	DeleteProject(ctx context.Context, name string) error
 	CreateRelease(ctx context.Context, project, service, image, strategy string) (string, error)
 	SetAction(ctx context.Context, project, service, action string) (int64, error)
 	Snapshot(ctx context.Context) (compile.Snapshot, error)
@@ -48,7 +49,8 @@ type Config struct {
 	Domains       DomainStore   // nil: no custom domain API (needs Model)
 	Adopted       AdoptStore    // nil: no adopted containers (needs Model)
 	Cloudflare    Proxier       // nil: no Cloudflare token; the switch answers 409
-	// PreviewGone runs (in the background) after a preview is removed:
+	Ops           OpsStore      // nil: no status, incidents and report (needs Model)
+	// PreviewGone runs (in the background) after a preview or service is removed:
 	// deleting its images.
 	PreviewGone func(ctx context.Context, project, service string)
 	// AfterPromotion runs (in the background, one at a time) after a release is
@@ -268,7 +270,7 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	fields := map[string]any{"port": &cfg.Port, "replicas": &cfg.Replicas, "strategy": &cfg.Strategy, "policy": &cfg.Policy,
 		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "max_memory_mb": &cfg.MaxMemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath,
 		"release_command": &cfg.ReleaseCommand, "require_tests": &cfg.RequireTests, "volumes": &cfg.Volumes, "command": &cfg.Command,
-		"networks": &cfg.Networks, "cron": &cfg.Cron, "http": &cfg.HTTP}
+		"networks": &cfg.Networks, "cron": &cfg.Cron, "http": &cfg.HTTP, "no_heal": &cfg.NoHeal}
 	if _, ok := raw["hosts"]; ok {
 		writeError(w, http.StatusBadRequest, "custom domains are verified before they are routed: use `zyphron domains add "+project+" <host>`")
 		return
