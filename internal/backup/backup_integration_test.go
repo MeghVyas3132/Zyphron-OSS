@@ -280,6 +280,20 @@ func TestRestoreDatabase(t *testing.T) {
 	}
 }
 
+// ownedTempDir is a temporary directory a restore may fill with root's files:
+// they are handed to the test's user before Go deletes it.
+func ownedTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		owner := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
+		if out, err := exec.Command("docker", "run", "--rm", "-v", dir+":/d", "postgres:17-alpine", "chown", "-R", owner, "/d").CombinedOutput(); err != nil {
+			t.Errorf("hand %s over: %v %s", dir, err, out)
+		}
+	})
+	return dir
+}
+
 // Named volumes are backed up and restored; a missing one is an error, not an
 // empty snapshot. Old snapshots go, per source.
 func TestVolumesAndRetention(t *testing.T) {
@@ -314,7 +328,7 @@ func TestVolumesAndRetention(t *testing.T) {
 	if _, err := Run(e.ctx, e.d, root, byPath); err != nil {
 		t.Fatalf("host path: %v", err)
 	}
-	pathDir := filepath.Join(t.TempDir(), "p")
+	pathDir := filepath.Join(ownedTempDir(t), "p")
 	if err := RestoreFiles(e.ctx, e.d, root, "", pathDir); err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +354,7 @@ func TestVolumesAndRetention(t *testing.T) {
 	if err != nil || len(snaps) != 2 { // one database, one files
 		t.Fatalf("after retention: %d snapshots %+v %v", len(snaps), snaps, err)
 	}
-	dir := filepath.Join(t.TempDir(), "out")
+	dir := filepath.Join(ownedTempDir(t), "out")
 	if err := RestoreFiles(e.ctx, e.d, root, "", dir); err != nil {
 		t.Fatal(err)
 	}

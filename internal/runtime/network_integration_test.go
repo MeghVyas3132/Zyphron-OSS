@@ -151,7 +151,9 @@ func TestNetworksIsolateAndJoinLive(t *testing.T) {
 		t.Fatalf("managed networks %v %v", nets, err)
 	}
 	// A stopped container still names its networks (its network must be kept).
-	_ = rt.Stop(ctx, edge, time.Second)
+	if err := rt.Stop(ctx, edge, time.Second); err != nil {
+		t.Fatal(err)
+	}
 	obs, _ = rt.List(ctx)
 	if o, _ := findByID(obs, edge); o.Running || !slices.Contains(o.Networks, a) {
 		t.Fatalf("a stopped container lists %+v", o)
