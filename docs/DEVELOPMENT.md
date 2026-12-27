@@ -79,6 +79,20 @@ containers when packages run in parallel.
 On macOS, backing up a path on the Mac itself is tested only on Linux (Docker
 Desktop's file sharing breaks restic's `O_NOATIME` reads); CI covers it.
 
+## The web pages
+
+Templates are in `internal/server/web/templates`; their CSS and JavaScript in
+`web/src`. After changing either, build and commit the assets (Node 20 or later):
+
+```sh
+cd web && npm ci && npm run build     # writes internal/server/web/static
+```
+
+CI fails when the committed assets are not what `web/` builds. The pages run
+under a content security policy without inline styles or scripts. Routes and
+service settings of the API are listed in [openapi.yaml](openapi.yaml), which a
+test compares with the code.
+
 ## Run it locally
 
 ```sh
@@ -88,7 +102,8 @@ docker run -d --name zy-dev-pg -e POSTGRES_USER=zyphron -e POSTGRES_PASSWORD=dev
   -e POSTGRES_DB=zyphron -p 127.0.0.1:5433:5432 postgres:17-alpine
 export ZYPHRON_DB=postgres://zyphron:dev@127.0.0.1:5433/zyphron?sslmode=disable
 ./bin/zyphron server init          # prints an owner token and an agent token
-./bin/zyphron server &             # API on 127.0.0.1:7800
+./bin/zyphron server &             # http://localhost:7800
+./bin/zyphron server passkey       # a link that lets you into the dashboard
 
 # agent (no system components, no Caddy) with a local state file
 echo "<agent token>" > /tmp/agent.token

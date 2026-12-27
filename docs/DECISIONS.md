@@ -113,3 +113,22 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   0 of 20 with the patch.
 - **Cost:** a release must publish the image where servers can pull it without
   logging in, and the patch must be carried until Caddy does this itself.
+
+## D16. One owner, passkeys only, no sign-up (2026-12-27)
+- **Decided:** strangers see the landing page and a login page, nothing else. The
+  first passkey is added through a one-time link printed on the server. Every
+  dashboard address answers a stranger with the same redirect, whether or not it exists.
+- **Considered:** passwords (phishable, need rate limits and resets); recovery
+  codes (whoever can reach the server can print a new link, so codes add only
+  something to lose).
+- **Cost:** a passkey belongs to one address; moving the dashboard means adding
+  passkeys again.
+
+## D17. Server-rendered pages, assets committed (2026-12-27)
+- **Decided:** Go templates with htmx and Server-Sent Events. Tailwind CSS and
+  Basecoat are compiled in `web/` and the result is committed and embedded.
+- **Why:** one binary, and `go build` needs no Node. CI checks that the committed
+  files match their sources.
+- **The look:** a railway signalling panel, because a canary is a set of points:
+  traffic enters on the left and a share of it is sent down the branch to the new
+  version. Colour only ever means a state.

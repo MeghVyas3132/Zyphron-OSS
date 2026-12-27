@@ -1,7 +1,7 @@
 # Zyphron — Architecture
 
-Status (2026-12-08): phases 0–2 are built (no tagged release yet); the dashboard
-and the components of phases 3–5 (marked *planned* below) are not. This is the
+Status (2026-12-27): phases 0–2 are built, the dashboard included (no tagged
+release yet); the components of phases 3–5 (marked *planned* below) are not. This is the
 overview; the full reasoning is in [design/2026-12-04-zyphron-design.md](design/2026-12-04-zyphron-design.md).
 The older TypeScript architecture is on the deprecated `legacy-typescript` branch.
 
@@ -40,7 +40,7 @@ The older TypeScript architecture is on the deprecated `legacy-typescript` branc
 | Edge | Caddy 2, custom build with the common `caddy-dns` provider modules | TLS (wildcard + on-demand), weighted routing, health checks, access logs per upstream |
 | Builds | rootless BuildKit; Zyphron framework detector (Railpack fallback planned) | arm64 images |
 | Registry | zot | images, with retention that pins rollback images |
-| Dashboard *(planned)* | server-rendered HTML (templ / html/template) + htmx + Server-Sent Events | no Node at runtime |
+| Dashboard | server-rendered HTML (`html/template`), htmx, Server-Sent Events, Basecoat on Tailwind CSS | `internal/server/web`; assets are built in `web/` and committed, so neither running nor building Zyphron needs Node |
 | Telemetry pipeline *(planned)* | OpenTelemetry Collector (contrib) | OTLP from apps, container logs |
 | Metrics *(planned)* | Prometheus + Grafana | per-app and per-release metrics |
 | Logs *(planned)* | VictoriaLogs | log search |
@@ -119,9 +119,13 @@ Planned: one command for all of it.
   containers never get the socket.
 - Agent API on a Unix socket or loopback only.
 - Public ports: 22 (keys only), 80, 443.
-- Passkey login for the single owner; API tokens for the CLI.
+- Passkey login for the single owner (user verification required, bound to the
+  dashboard's address); sessions end after 7 idle days or 30 in all. The first
+  passkey needs a one-time link printed on the server. API tokens for the CLI; a
+  dashboard session does not open the API.
 - Secrets AES-256-GCM encrypted at rest; master key and backup password kept offline by the owner.
-- Webhook HMAC, CSRF protection, rate-limited login, audit log of every human and automatic action.
+- Webhook HMAC, cross-origin requests refused (also from projects' own
+  subdomains), a content security policy without inline code, audit log of every human and automatic action.
 - Least-privilege tokens: DNS provider (one zone, DNS only, sealed at rest and
   handed to Caddy through a tmpfs env file, never in a plan), GitHub App
   (selected repos), watch token (heartbeats and targets only).

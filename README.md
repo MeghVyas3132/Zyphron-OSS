@@ -10,11 +10,10 @@ guesswork: canary releases that promote or roll themselves back based on real
 error rates and latency, zero-downtime deploys, incidents with timelines, and
 off-server backups that are actually restore-tested.
 
-> **Status (2026-12-08): version 1 is built in Go, before its first release.**
-> Deploys, CI/CD, self-judging releases, domains and HTTPS, backups, self-deploy and
+> **Status (2026-12-27): version 1 is built in Go, before its first release.**
+> Deploys, CI/CD, self-judging releases, domains and HTTPS, backups, the dashboard, self-deploy and
 > the tools to move a running server in (phases 0–2) are built and tested on amd64
-> and arm64 against real Docker, Postgres and Caddy. Not yet: the web dashboard
-> (everything works through the CLI and API meanwhile), a tagged release, and the
+> and arm64 against real Docker, Postgres and Caddy. Not yet: a tagged release, and the
 > reference server running on it. Features marked *planned* below are not built.
 >
 > The older TypeScript version of Zyphron is deprecated and kept on the
@@ -73,7 +72,7 @@ pressure and OOM rules, certificate-expiry alerts, and `zyphron watch`, an
 outside-in watcher on a second machine. Planned (phase 4): incidents with timelines, uptime and SLOs with error budgets,
 a public status page, outside-in monitoring, stress testing with generated traffic
 (k6) and chaos testing. Every automatic decision, from a rollback to raising a
-memory limit, is emailed (and will show in the dashboard).
+memory limit, is emailed and shown in the dashboard.
 
 **Disaster-proof.** Encrypted off-server backups (restic, to any S3-compatible
 store, SFTP or a local disk) of Zyphron's database and adopted databases, each
@@ -142,7 +141,7 @@ Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-
 | Phase | Scope | Status |
 |---|---|---|
 | 0. Foundation | Go agent and server, desired state, Caddy integration, backups | built |
-| 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, CLI, self-deploy | built, except the dashboard (1d, being designed) |
+| 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, CLI, self-deploy | built |
 | 2. Migration | move the reference server's apps into Zyphron with zero downtime, adopting its databases without restarts | tools built; the migration itself is next |
 | 3. Own AWS | managed databases, buckets, functions, queues | planned |
 | 4. SRE layer | SLOs, status page, outside-in checks, tracing, stress, chaos | planned |

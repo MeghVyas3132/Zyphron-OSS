@@ -74,6 +74,18 @@ jobs:
       - name: it runs the server binary
         run: docker run --rm --entrypoint /zyphron zyphron-server:ci version
 
+  # The dashboard's CSS and JavaScript are built in web/ and committed, so
+  # building Zyphron needs no Node.
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: the committed pages are what web/ builds
+        run: |
+          cd web && npm ci --ignore-scripts && npm run build
+          git status --porcelain -- ../internal/server/web/static | tee /tmp/changed
+          test ! -s /tmp/changed || { echo "run 'npm ci && npm run build' in web/ and commit the result"; exit 1; }
+
   lint:
     runs-on: ubuntu-24.04
     steps:
