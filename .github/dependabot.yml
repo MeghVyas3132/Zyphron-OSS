@@ -5,6 +5,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7 # a bad release is usually found out within days
     groups:
       actions:
         patterns: ["*"]
@@ -12,6 +14,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7 # a bad release is usually found out within days
     groups:
       go:
         patterns: ["*"]
@@ -19,6 +23,8 @@ updates:
     directory: /web
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7 # a bad release is usually found out within days
     groups:
       web:
         patterns: ["*"]
@@ -26,3 +32,11 @@ updates:
     directory: /test/rehearsal/visitor
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7 # a bad release is usually found out within days
+  - package-ecosystem: docker
+    directories: [/deploy/caddy, /deploy/server]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

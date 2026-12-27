@@ -1,0 +1,99 @@
+name: nightly
+
+# What takes too long for every push: the whole migration on a fresh server,
+# and the integration tests again and again to catch the ones that fail
+# sometimes. A failure opens an issue.
+on:
+  schedule:
+    - cron: "41 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  migration:
+    name: install and migrate a server (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # archives are built from nothing another run left behind
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean --skip=sign,sbom
+      - name: gather what the rehearsal installs
+        run: |
+          mkdir r
+          archive=$(ls dist/zyphron_*_linux_"$(go env GOARCH)".tar.gz)
+          version=$(basename "$archive" | sed 's/^zyphron_//; s/_linux_.*//')
+          cp install.sh dist/checksums.txt "$archive" r/
+          CGO_ENABLED=0 go build -o r/shop ./test/rehearsal/shop
+          (cd test/rehearsal/visitor && CGO_ENABLED=0 go build -o ../../../r/visitor .)
+          docker build -t "ghcr.io/meghvyas3132/zyphron-caddy:$version" deploy/caddy
+      - name: install.sh to the last archived project, under load
+        run: sudo bash test/rehearsal/migration.sh "$PWD/r"
+
+  repeat:
+    name: ${{ matrix.part }} three times
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [core, server, e2e 1/2, e2e 2/2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: |
+          sudo install -m 0644 deploy/apparmor/zyphron-buildkit /etc/apparmor.d/zyphron-buildkit
+          sudo apparmor_parser -r /etc/apparmor.d/zyphron-buildkit
+      - env:
+          ZYPHRON_TEST_APPARMOR: zyphron-buildkit
+          PART: ${{ matrix.part }}
+        run: |
+          read -ra part <<<"$PART"
+          failed=0
+          for _ in 1 2 3; do
+            go clean -testcache
+            scripts/test-ci.sh "${part[@]}" || failed=$((failed + 1))
+          done
+          ((failed == 0)) || { echo "::error::failed $failed of 3 times"; exit 1; }
+
+  report:
+    name: open an issue
+    needs: [migration, repeat]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write # the issue
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="The nightly tests fail"
+          open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [[ -n $open ]]; then gh issue comment "$open" --body "Failed again: $RUN"
+          else gh issue create --title "$title" --label bug --body "$RUN"; fi

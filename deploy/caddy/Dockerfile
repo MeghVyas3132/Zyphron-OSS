@@ -16,6 +16,9 @@ ARG CADDY_VERSION
 COPY graceful-reload.patch /src/
 RUN git clone --quiet --depth 1 --branch v${CADDY_VERSION} https://github.com/caddyserver/caddy /src/caddy && \
     cd /src/caddy && git apply ../graceful-reload.patch
+# Fixed versions of what Caddy's own go.mod still has vulnerable versions of.
+# Remove a line once Caddy requires at least that; scripts/scan-image.sh tells.
+RUN cd /src/caddy && go get golang.org/x/net@v0.64.0 github.com/klauspost/compress@v1.20.2 && go mod tidy
 RUN xcaddy build v${CADDY_VERSION} \
     --with github.com/caddyserver/caddy/v2=/src/caddy \
     --with github.com/caddy-dns/cloudflare@v0.2.4 \
@@ -26,6 +29,8 @@ RUN xcaddy build v${CADDY_VERSION} \
     --with github.com/caddy-dns/namecheap@v1.0.0
 
 FROM caddy:2.11-alpine
+# Alpine's security fixes since that image was built.
+RUN apk upgrade --no-cache
 COPY --from=build /usr/bin/caddy /usr/bin/caddy
 LABEL org.opencontainers.image.source=https://github.com/MeghVyas3132/Zyphron-OSS \
       org.opencontainers.image.description="Caddy with DNS provider modules, for Zyphron" \

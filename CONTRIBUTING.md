@@ -20,12 +20,17 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). In short:
 make build            # bin/zyphron
 make test             # unit tests
 make test-integration # needs a local Docker daemon
+make check            # what CI's lint and security jobs run (Docker, Node, golangci-lint)
 ```
 
 ## Pull requests
 - Tests first: new behaviour comes with a test that failed before the change.
 - Keep PRs focused; update docs in the same PR when behaviour changes.
-- CI must pass on amd64 and arm64.
+- Start the title with the kind of change: `feat`, `fix`, `docs`, `test`,
+  `refactor`, `perf`, `build`, `ci`, `chore` or `revert`, with an optional part,
+  such as `fix(agent): count one OOM kill once`.
+- The `ci` check must be green. Each job's summary page says what failed and how
+  to run it yourself; [DEVELOPMENT.md](docs/DEVELOPMENT.md#ci) says what each does.
 
 ## Code of conduct
 This project follows the [CNCF Code of Conduct](CODE_OF_CONDUCT.md).

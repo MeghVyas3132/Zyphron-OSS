@@ -1,98 +1,317 @@
 name: ci
 
+# What a pull request must pass. The one check to require is "ci": it is green
+# only when every other job here is. docs/DEVELOPMENT.md#ci says what each does.
 on:
   push:
-    branches: [main, go-rewrite]
+    branches: [main]
   pull_request:
+  workflow_call: # release.yml: nothing is released that did not pass
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: go vet ./...
-      - name: every platform a release ships for compiles
-        run: |
-          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-            CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/zyphron
-          done
-      - run: go test -race ./...
-      - name: let rootless BuildKit create its user namespace (as install.sh does)
-        run: |
-          sudo install -m 0644 deploy/apparmor/zyphron-buildkit /etc/apparmor.d/zyphron-buildkit
-          sudo apparmor_parser -r /etc/apparmor.d/zyphron-buildkit
-      - name: integration tests (uses the runner's Docker)
-        env:
-          ZYPHRON_TEST_APPARMOR: zyphron-buildkit
-        run: go test -race -tags integration -timeout 30m ./...
-      - name: edge handover rehearsal
-        run: make test-rehearsal
-
-  caddy-image:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: build Zyphron's Caddy (not pushed)
-        run: docker build -t zyphron-caddy:ci deploy/caddy
-      - name: every DNS provider Zyphron supports is in the build
-        run: |
-          mods=$(docker run --rm zyphron-caddy:ci caddy list-modules)
-          for p in $(go run ./internal/proxy/cmd/providers); do
-            echo "$mods" | grep -qx "dns.providers.$p" || { echo "missing dns.providers.$p"; exit 1; }
-          done
-
-      - name: a configuration reload drops no connection
-        run: ZYPHRON_CADDY_IMAGE=zyphron-caddy:ci go test -count=1 -tags integration -run TestCaddyReload -v ./internal/proxy
-
-  server-image:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: build the server image (not pushed)
-        run: docker build -f deploy/server/Dockerfile -t zyphron-server:ci .
-      - name: it runs the server binary
-        run: docker run --rm --entrypoint /zyphron zyphron-server:ci version
-
-  # The dashboard's CSS and JavaScript are built in web/ and committed, so
-  # building Zyphron needs no Node.
-  web:
+  changes:
+    name: what changed
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: the committed pages are what web/ builds
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        name: only a pull request of nothing but Markdown skips the tests
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
-          cd web && npm ci --ignore-scripts && npm run build
-          git status --porcelain -- ../internal/server/web/static | tee /tmp/changed
-          test ! -s /tmp/changed || { echo "run 'npm ci && npm run build' in web/ and commit the result"; exit 1; }
+          code=true
+          if [[ $EVENT == pull_request ]] && ! git diff --name-only HEAD^1 HEAD | grep -v '\.md$' >/dev/null; then code=false; fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  pull-request:
+    name: title and sign-off
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the title says what kind of change it is
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          kinds='feat|fix|docs|test|refactor|perf|build|ci|chore|revert'
+          [[ $TITLE =~ ^($kinds)(\([a-z0-9/_-]+\))?!?:\ .+ ]] ||
+            { echo "::error::The title must start with one of $kinds, such as 'fix(agent): what it fixes'"; exit 1; }
+      - name: every commit is signed off
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/check-commits.sh "$BASE" "$HEAD"
 
   lint:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
+      - name: go.mod and go.sum are tidy
+        if: ${{ !cancelled() }}
+        run: go mod tidy -diff
+      - name: workflows
+        if: ${{ !cancelled() }}
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: shell scripts
+        if: ${{ !cancelled() }}
+        run: make lint-shell
+      - name: API description
+        if: ${{ !cancelled() }}
+        run: make lint-api
+      - name: links between documents
+        if: ${{ !cancelled() }}
+        run: make lint-links
+
+  unit:
+    name: unit (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: scripts/test-ci.sh unit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: tests-unit-${{ matrix.os }}
+          path: test-results
+          retention-days: 7
+
+  integration:
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        part: [core, server, e2e 1/2, e2e 2/2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: let rootless BuildKit create its user namespace (as install.sh does)
+        run: |
+          sudo install -m 0644 deploy/apparmor/zyphron-buildkit /etc/apparmor.d/zyphron-buildkit
+          sudo apparmor_parser -r /etc/apparmor.d/zyphron-buildkit
+      - name: against real Docker, Postgres and Caddy
+        env:
+          ZYPHRON_TEST_APPARMOR: zyphron-buildkit
+          PART: ${{ matrix.part }}
+        run: |
+          read -ra part <<<"$PART"
+          scripts/test-ci.sh "${part[@]}"
+      - name: what was left running
+        if: failure()
+        run: |
+          docker ps -a
+          for c in $(docker ps -aq); do echo "::group::$(docker inspect -f '{{.Name}}' "$c")"; docker logs --tail 100 "$c" 2>&1; echo "::endgroup::"; done
+      - id: name
+        if: ${{ !cancelled() }}
+        env:
+          PART: ${{ matrix.part }}
+        run: echo "part=${PART//[ \/]/-}" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: tests-${{ steps.name.outputs.part }}-${{ matrix.os }}
+          path: test-results
+          retention-days: 7
+
+  coverage:
+    needs: [unit, integration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tests-*-ubuntu-24.04
+          path: parts
+      - run: scripts/coverage.sh 57 parts/*
+
+  rehearsal:
+    name: edge handover drops nothing (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make test-rehearsal
+
+  package:
+    name: release archives for every platform
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # archives are built from nothing another run left behind
+      - name: vet what only other platforms compile
+        run: |
+          GOOS=windows go vet ./...
+          GOOS=darwin go vet ./...
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean --skip=sign,sbom
+      - name: checksums match and the binary starts
+        run: |
+          (cd dist && sha256sum -c checksums.txt)
+          mkdir /tmp/z && tar -xzf dist/zyphron_*_linux_amd64.tar.gz -C /tmp/z && /tmp/z/zyphron version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archives
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+          retention-days: 7
+
+  caddy-image:
+    name: caddy image (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: build Zyphron's Caddy (not pushed)
+        run: docker build --pull -t zyphron-caddy:ci deploy/caddy
+      - name: every DNS provider Zyphron supports is in the build
+        run: |
+          mods=$(docker run --rm zyphron-caddy:ci caddy list-modules)
+          for p in $(go run ./internal/proxy/cmd/providers); do
+            grep -qx "dns.providers.$p" <<<"$mods" || { echo "::error::missing dns.providers.$p"; exit 1; }
+          done
+      - name: a configuration reload drops no connection
+        run: ZYPHRON_CADDY_IMAGE=zyphron-caddy:ci go test -count=1 -tags integration -run TestCaddyReload -v ./internal/proxy
+      - name: no known vulnerability with a fix
+        run: scripts/scan-image.sh zyphron-caddy:ci
+
+  server-image:
+    name: server image (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build the server image (not pushed)
+        run: docker build --pull -f deploy/server/Dockerfile -t zyphron-server:ci .
+      - name: it runs the server binary
+        run: docker run --rm --entrypoint /zyphron zyphron-server:ci version
+      - name: no known vulnerability with a fix
+        run: scripts/scan-image.sh zyphron-server:ci
+
+  # The dashboard's CSS and JavaScript are built in web/ and committed, so
+  # building Zyphron needs no Node.
+  web:
+    name: committed pages are what web/ builds
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          cd web && npm ci --ignore-scripts && npm run build
+          git status --porcelain -- ../internal/server/web/static | tee /tmp/changed
+          test ! -s /tmp/changed || { echo "::error::run 'npm ci && npm run build' in web/ and commit the result"; exit 1; }
+
+  ci:
+    name: ci
+    needs: [changes, pull-request, lint, unit, integration, coverage, rehearsal, package, caddy-image, server-image, web]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every job passed, or had nothing to do
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          CODE: ${{ needs.changes.outputs.code }}
+        run: |
+          jq -r '["| Job | Result |", "|---|---|"][], (to_entries[] | "| \(.key) | \(.value.result) |")' <<<"$NEEDS" >>"$GITHUB_STEP_SUMMARY"
+          # Skipped is fine only where it is meant: no pull request, or no code.
+          jq -e --arg code "$CODE" 'to_entries | all(.value.result == "success" or
+            (.value.result == "skipped" and (.key == "pull-request" or $code == "false")))' <<<"$NEEDS"

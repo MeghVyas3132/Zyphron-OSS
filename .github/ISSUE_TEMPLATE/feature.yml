@@ -1,0 +1,18 @@
+name: Feature
+description: Something Zyphron should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem, before the solution
+    validations: {required: true}
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Zyphron help?
+  - type: textarea
+    id: now
+    attributes:
+      label: What do you do today instead?

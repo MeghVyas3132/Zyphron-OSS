@@ -1,5 +1,9 @@
 # Zyphron
 
+[![ci](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/ci.yml)
+[![security](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/security.yml)
+[![nightly](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/nightly.yml/badge.svg)](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/nightly.yml)
+
 **Your own cloud, on your own server, with an SRE team built in.**
 
 Zyphron is an open-source platform that turns a Linux server (amd64 or arm64)

@@ -39,6 +39,34 @@
 - `test/e2e`, `test/k6` — end-to-end tests and the k6 cutover check
 - The older TypeScript version: the deprecated `legacy-typescript` branch
 
+## CI
+Each part is a check of its own on the pull request, with a summary page: what
+failed, the slowest tests, coverage by package. A pull request of nothing but
+Markdown skips the tests.
+
+| Check | What it proves | Run it yourself |
+|---|---|---|
+| title and sign-off | a conventional title, and every commit signed off | `scripts/check-commits.sh origin/main HEAD` |
+| lint | Go, `go.mod`, workflows, shell scripts, the API description, links between documents | `make check` |
+| unit | unit tests on Linux (amd64, arm64) and macOS | `scripts/test-ci.sh unit` |
+| core, server, e2e | tests against real Docker, Postgres and Caddy, on amd64 and arm64 | `scripts/test-ci.sh e2e 1/2` |
+| coverage | all parts together stay above the floor | `scripts/coverage.sh 57 test-results` |
+| edge handover | ports 80 and 443 change hands without a failed request | `make test-rehearsal` |
+| release archives | every platform a release ships for builds; checksums match | `goreleaser release --snapshot --clean --skip=sign,sbom` |
+| caddy image, server image | they build, work, and have no high vulnerability with a fix | `scripts/scan-image.sh IMAGE` |
+| committed pages | `internal/server/web/static` is what `web/` builds | `cd web && npm ci && npm run build` |
+| **ci** | all of the above; the one check to require | |
+| security | known vulnerabilities, CodeQL, unsafe workflows, new dependencies; also weekly | `make vuln lint-workflows` |
+
+`nightly.yml` installs Zyphron on a fresh machine and migrates a server under
+load (`test/rehearsal/migration.sh`), and runs the integration tests three times
+to find those that fail sometimes. A scheduled failure opens an issue.
+
+A `v*` tag on main runs all of `ci` again, then builds the archives and images,
+signs them, and attests where they were built. Check a download with
+`gh attestation verify FILE --repo MeghVyas3132/Zyphron-OSS`. The release stays
+a draft until a maintainer publishes it.
+
 ## Tests
 | Command | What runs | Needs |
 |---|---|---|
