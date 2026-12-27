@@ -1,0 +1,758 @@
+openapi: 3.1.0
+info:
+  title: Zyphron API
+  version: v1
+  license: {name: Apache-2.0, identifier: Apache-2.0}
+  description: |
+    The HTTP API of a Zyphron server, which the CLI uses. Send a token as
+    `Authorization: Bearer <token>`; `x-token` says which kind an operation
+    takes. `zyphron server init` prints the owner's token and `zyphron server
+    token create` makes more. A dashboard login does not open the API.
+
+    Operations under /v1/agent and /v1/watch belong to Zyphron's own agent and
+    outside monitor and may change in any release.
+servers:
+  - url: http://127.0.0.1:7800
+security:
+  - token: []
+paths:
+  /healthz:
+    get:
+      operationId: health
+      summary: 'Whether the server runs and reaches its database'
+      security: []
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {ok: {type: boolean}, db: {type: string}}}
+        '503': {$ref: '#/components/responses/Error'}
+  /v1/version:
+    get:
+      operationId: version
+      summary: 'The server’s version'
+      x-token: agent
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {version: {type: string}, commit: {type: string}}}
+        '401': {$ref: '#/components/responses/Error'}
+  /v1/whoami:
+    get:
+      operationId: whoami
+      summary: 'Whether this agent token is known (the self-deploy check)'
+      x-token: agent
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {kind: {type: string}}}
+        '401': {$ref: '#/components/responses/Error'}
+  /v1/projects:
+    post:
+      operationId: createProject
+      summary: 'Create a project; it answers at <project>.<domain>'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name], properties: {name: {type: string}}}
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {name: {type: string}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/services/{s}:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+      - {name: s, in: path, required: true, description: service, schema: {type: string}}
+    put:
+      operationId: putService
+      summary: 'Create a service, or change the settings given and keep the rest'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ServiceSettings"}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {project: {type: string}, service: {type: string}, revision: {type: integer}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/services/{s}/deploy:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+      - {name: s, in: path, required: true, description: service, schema: {type: string}}
+    post:
+      operationId: deploy
+      summary: 'Release an image'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [image], properties: {image: {type: string}, strategy: {$ref: "#/components/schemas/Strategy"}, replace: {type: boolean, description: End a release in progress instead of refusing}}}
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReleaseStarted"}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/services/{s}/rollback:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+      - {name: s, in: path, required: true, description: service, schema: {type: string}}
+    post:
+      operationId: rollback
+      summary: 'Release an earlier release’s image again'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {release: {type: string, description: The release to go back to; empty for the one before}}}
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReleaseStarted"}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/services/{s}/{action}:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+      - {name: s, in: path, required: true, description: service, schema: {type: string}}
+      - {name: action, in: path, required: true, schema: {type: string, enum: [promote, pause, resume, abort]}}
+    post:
+      operationId: steerRelease
+      summary: 'Steer the release in progress'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {release: {type: string}, action_revision: {type: integer}, revision: {type: integer}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/services/{s}/releases:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+      - {name: s, in: path, required: true, description: service, schema: {type: string}}
+    get:
+      operationId: listReleases
+      summary: 'A service’s releases, newest first'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Release"}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/services/{s}/repo:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+      - {name: s, in: path, required: true, description: service, schema: {type: string}}
+    put:
+      operationId: linkRepo
+      summary: 'Link a GitHub repository; an empty repo unlinks'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {repo: {type: string, description: owner/name}, branch: {type: string}}}
+      responses:
+        '204': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/services/{s}/runs:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+      - {name: s, in: path, required: true, description: service, schema: {type: string}}
+    post:
+      operationId: startRun
+      summary: 'Test, build and release a ref; without one, the deploy branch'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {ref: {type: string}, repo: {type: string}}}
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {id: {type: string}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/domains:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+    post:
+      operationId: addDomain
+      summary: 'Add a custom domain; it is routed once its DNS points here'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [host], properties: {host: {type: string}, service: {type: string}}}
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Domain"}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+    get:
+      operationId: listDomains
+      summary: 'A project’s domains and the DNS record each needs'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Domain"}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/domains/{host}:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+      - {name: host, in: path, required: true, description: host, schema: {type: string}}
+    delete:
+      operationId: removeDomain
+      summary: 'Stop serving a domain'
+      x-token: owner
+      responses:
+        '204': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/cloudflare:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+    put:
+      operationId: setCloudflare
+      summary: 'Put the project’s names behind Cloudflare’s proxy, or take them out'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [proxied], properties: {proxied: {type: boolean}}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {proxied: {type: boolean}, changed: {type: array, items: {type: string}}, skipped: {type: array, items: {type: object, properties: {name: {type: string}, why: {type: string}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/adopted:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+    post:
+      operationId: adopt
+      summary: 'Adopt a running container; it is watched and never restarted'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Adopted"}
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Adopted"}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+    get:
+      operationId: listAdopted
+      summary: 'A project’s adopted containers'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {adopted: {type: array, items: {$ref: "#/components/schemas/Adopted"}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/adopted/{name}:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+      - {name: name, in: path, required: true, description: name, schema: {type: string}}
+    delete:
+      operationId: forgetAdopted
+      summary: 'Stop watching an adopted container; it keeps running'
+      x-token: owner
+      responses:
+        '204': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /v1/events:
+    get:
+      operationId: listEvents
+      summary: 'Events after a cursor, oldest first'
+      x-token: owner
+      parameters:
+        - {name: after, in: query, description: 'The last seq you have', schema: {type: integer}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Event"}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /v1/runs:
+    get:
+      operationId: listRuns
+      summary: 'The latest 50 runs'
+      x-token: owner
+      parameters:
+        - {name: project, in: query, description: 'Only this project’s', schema: {type: string}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Run"}}
+        '401': {$ref: '#/components/responses/Error'}
+  /v1/runs/{id}:
+    parameters:
+      - {name: id, in: path, required: true, description: id, schema: {type: string}}
+    get:
+      operationId: getRun
+      summary: 'A run and its steps'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Run"}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/runs/{id}/logs:
+    parameters:
+      - {name: id, in: path, required: true, description: id, schema: {type: string}}
+    get:
+      operationId: runLogs
+      summary: 'A run’s output after a cursor'
+      x-token: owner
+      parameters:
+        - {name: after, in: query, description: 'The last seq you have', schema: {type: integer}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {type: object, properties: {seq: {type: integer}, step: {type: string}, data: {type: string, format: byte}, at: {type: string, format: date-time}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/runs/{id}/cancel:
+    parameters:
+      - {name: id, in: path, required: true, description: id, schema: {type: string}}
+    post:
+      operationId: cancelRun
+      summary: 'Cancel a run; nothing is released'
+      x-token: owner
+      responses:
+        '204': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /v1/jobs/{id}/cancel:
+    parameters:
+      - {name: id, in: path, required: true, description: id, schema: {type: string}}
+    post:
+      operationId: cancelJob
+      summary: 'Cancel one job of a run'
+      x-token: owner
+      responses:
+        '204': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/plan:
+    put:
+      operationId: putPlan
+      summary: 'Replace the hand-written part of the plan'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {revision: {type: integer}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /v1/github/manifest:
+    get:
+      operationId: githubManifest
+      summary: 'Start creating this install’s own GitHub App'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {setup_url: {type: string}, expires: {type: string, format: date-time}, manifest: {type: object}}}
+        '401': {$ref: '#/components/responses/Error'}
+  /api/github/setup:
+    get:
+      operationId: githubSetup
+      summary: 'The page that sends you to GitHub (opened from setup_url)'
+      security: []
+      parameters:
+        - {name: state, in: query, description: 'From setup_url', schema: {type: string}}
+        - {name: org, in: query, description: 'Create the app in this organization', schema: {type: string}}
+      responses:
+        '200': {description: A page, content: {text/html: {}}}
+        '400': {$ref: '#/components/responses/Error'}
+  /api/github/callback:
+    get:
+      operationId: githubCallback
+      summary: 'Where GitHub returns with the new app'
+      security: []
+      parameters:
+        - {name: state, in: query, schema: {type: string}}
+        - {name: code, in: query, schema: {type: string}}
+      responses:
+        '200': {description: A page, content: {text/html: {}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+  /api/github/webhook:
+    post:
+      operationId: githubWebhook
+      summary: 'GitHub’s webhooks, checked by their HMAC signature'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '202': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+  /v1/agent/plan:
+    get:
+      operationId: getPlan
+      summary: 'Wait for a plan newer than after (the agent)'
+      x-token: agent
+      parameters:
+        - {name: after, in: query, description: 'The revision the agent has', schema: {type: integer}}
+        - {name: wait, in: query, description: 'Seconds to wait, up to 60', schema: {type: integer}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object}
+        '204': {description: Nothing new within the wait}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /v1/agent/status:
+    post:
+      operationId: postStatus
+      summary: 'What the agent applied and sees'
+      x-token: agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '204': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /v1/agent/events:
+    post:
+      operationId: postEvents
+      summary: 'What the agent decided and saw'
+      x-token: agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: array, items: {$ref: "#/components/schemas/Event"}}
+      responses:
+        '204': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /v1/agent/resources:
+    post:
+      operationId: raiseMemory
+      summary: 'Raise a service’s memory limit after it ran out'
+      x-token: agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {service: {type: string}, memory_mb: {type: integer}, why: {type: string}}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /v1/agent/jobs:
+    get:
+      operationId: claimJob
+      summary: 'Wait for a job to run'
+      x-token: agent
+      parameters:
+        - {name: wait, in: query, description: 'Seconds to wait, up to 60', schema: {type: integer}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object}
+        '204': {description: Nothing new within the wait}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /v1/agent/jobs/{id}/logs:
+    parameters:
+      - {name: id, in: path, required: true, description: id, schema: {type: string}}
+    post:
+      operationId: jobLogs
+      summary: 'Append a job’s output'
+      x-token: agent
+      requestBody: {content: {application/octet-stream: {}}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {cancelled: {type: boolean}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+  /v1/agent/jobs/{id}/result:
+    parameters:
+      - {name: id, in: path, required: true, description: id, schema: {type: string}}
+    post:
+      operationId: jobResult
+      summary: 'How a job ended'
+      x-token: agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {exit_code: {type: integer}, error: {type: string}}}
+      responses:
+        '204': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/watch/heartbeat:
+    post:
+      operationId: watchHeartbeat
+      summary: 'What the outside monitor sees'
+      x-token: watch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {probes: {type: array, items: {type: object, properties: {url: {type: string}, ok: {type: boolean}, status: {type: integer}, ms: {type: integer}, error: {type: string}}}}}}
+      responses:
+        '204': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /v1/watch/targets:
+    get:
+      operationId: watchTargets
+      summary: 'The URLs the outside monitor checks'
+      x-token: watch
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {type: string}}
+        '401': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer}
+  responses:
+    Error:
+      description: Refused, and why
+      content:
+        application/json:
+          schema: {type: object, properties: {error: {type: string}}}
+  schemas:
+    Strategy:
+      type: string
+      enum: ['', blue-green, canary, rolling, recreate]
+      description: Empty uses the service's own; that empty too, blue-green for one replica and rolling for more.
+    ServiceSettings:
+      type: object
+      additionalProperties: false
+      description: Port, replicas and http apply at once; the rest with the next deploy.
+      properties:
+        port: {type: integer, description: 0 for a worker that serves nothing}
+        replicas: {type: integer, minimum: 1}
+        strategy: {$ref: '#/components/schemas/Strategy'}
+        policy: {$ref: '#/components/schemas/Policy'}
+        env: {type: object, additionalProperties: {type: string}, description: Added to the service's variables; stored encrypted and never returned}
+        env_remove: {type: array, items: {type: string}, description: Names of variables to remove}
+        memory_mb: {type: integer}
+        max_memory_mb: {type: integer, description: How far a crash for lack of memory may raise the limit}
+        cpus: {type: number}
+        health_path: {type: string}
+        release_command: {type: array, items: {type: string}, description: Runs before the new version takes traffic}
+        require_tests: {type: boolean}
+        command: {type: array, items: {type: string}}
+        networks: {type: array, items: {type: string}}
+        volumes:
+          type: array
+          items: {type: object, required: [source, target], properties: {source: {type: string}, target: {type: string}, read_only: {type: boolean}}}
+        cron:
+          type: array
+          description: Replaces the whole list
+          items:
+            type: object
+            required: [name, schedule, command]
+            properties: {name: {type: string}, schedule: {type: string}, command: {type: array, items: {type: string}}, timezone: {type: string}, timeout: {type: integer}}
+        http:
+          type: object
+          description: Header rules and redirects, replaced as a whole
+          properties:
+            request_headers: {type: object, additionalProperties: {type: string}}
+            response_headers: {type: object, additionalProperties: {type: string}}
+            redirects: {type: array, items: {type: object}}
+    Policy:
+      type: object
+      description: How releases are judged. Durations are strings such as 3m.
+      properties:
+        canary_steps: {type: array, items: {type: integer}}
+        step_hold: {type: string}
+        blue_green_hold: {type: string}
+        watch: {type: string}
+        low_traffic_wait: {type: string}
+        ready_timeout: {type: string}
+        command_timeout: {type: string}
+        min_requests: {type: integer}
+        min_samples: {type: integer}
+        ready_passes: {type: integer}
+        max_error_rate: {type: number}
+        error_rate_factor: {type: number}
+        p95_factor: {type: number}
+        p95_slack_ms: {type: integer}
+        keep_releases: {type: integer}
+    ReleaseStarted:
+      type: object
+      properties: {release: {type: string}, revision: {type: integer}}
+    Release:
+      type: object
+      properties:
+        id: {type: string}
+        image: {type: string}
+        strategy: {$ref: '#/components/schemas/Strategy'}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        summary: {type: object}
+    Event:
+      type: object
+      properties:
+        seq: {type: integer}
+        id: {type: string}
+        service: {type: string, description: '<project>-<service>, or host'}
+        release: {type: string}
+        kind: {type: string, examples: [release.promoted, release.rolled_back, incident.oom]}
+        message: {type: string}
+        numbers: {type: object, additionalProperties: {type: number}}
+        at: {type: string, format: date-time}
+    Run:
+      type: object
+      properties:
+        id: {type: string}
+        project: {type: string}
+        service: {type: string}
+        trigger: {type: string}
+        ref: {type: string}
+        sha: {type: string}
+        branch: {type: string}
+        pr: {type: integer}
+        repo: {type: string}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        steps:
+          type: array
+          items: {type: object, properties: {name: {type: string}, status: {type: string}, started_at: {type: string, format: date-time}, finished_at: {type: string, format: date-time}}}
+    Domain:
+      type: object
+      properties:
+        host: {type: string}
+        project: {type: string}
+        service: {type: string}
+        status: {type: string, enum: [pending, verified, failing]}
+        why: {type: string}
+        proxied: {type: boolean}
+        checked_at: {type: string, format: date-time}
+        failing_since: {type: string, format: date-time}
+        record: {type: object, properties: {type: {type: string}, name: {type: string}, value: {type: string}}}
+    Adopted:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, description: The container's name}
+        project: {type: string}
+        id: {type: string}
+        compose_project: {type: string}
+        compose_service: {type: string}
+        networks: {type: array, items: {type: string}}
+        memory_mb: {type: integer}
+        cpus: {type: number}
+        restart: {type: string}
+        spec: {type: object, readOnly: true, description: As found when it was adopted}
