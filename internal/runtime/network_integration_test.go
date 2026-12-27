@@ -154,9 +154,17 @@ func TestNetworksIsolateAndJoinLive(t *testing.T) {
 	if err := rt.Stop(ctx, edge, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	obs, _ = rt.List(ctx)
-	if o, _ := findByID(obs, edge); o.Running || !slices.Contains(o.Networks, a) {
-		t.Fatalf("a stopped container lists %+v", o)
+	// Docker answers the stop before its list shows it (the state is saved to
+	// disk in between).
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		obs, _ = rt.List(ctx)
+		o, _ := findByID(obs, edge)
+		if !o.Running && slices.Contains(o.Networks, a) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a stopped container lists %+v", o)
+		}
 	}
 }
 
