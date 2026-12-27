@@ -175,6 +175,10 @@ func TestNoActiveCheckWithoutHealthPath(t *testing.T) {
 	if strings.Contains(string(b), `"passive"`) {
 		t.Fatalf("a single upstream can be marked down:\n%s", b)
 	}
+	// Caddy drops an idle connection before Node (5 s) does.
+	if !strings.Contains(string(b), `"idle_timeout":"4s"`) {
+		t.Fatalf("no idle timeout:\n%s", b)
+	}
 	// Requests retry for a few seconds instead of failing while an upstream restarts.
 	if !strings.Contains(string(b), `"try_duration":"5s"`) {
 		t.Fatalf("no retry window:\n%s", b)

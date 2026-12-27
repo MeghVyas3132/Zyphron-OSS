@@ -182,6 +182,11 @@ func proxyHandler(upstreams []plan.Upstream, healthPath string, rules *plan.HTTP
 			// fail a request while an upstream restarts or is being retired.
 			"try_duration": "5s",
 		},
+		// An app that closes an idle connection (Node: after 5 seconds) just as
+		// Caddy reuses it fails that request, and a POST is not sent twice. So
+		// Caddy lets go first.
+		"transport": map[string]any{"protocol": "http",
+			"keep_alive": map[string]any{"idle_timeout": "4s", "max_idle_conns_per_host": 512}},
 	}
 	// Health checks choose between upstreams. With only one there is no choice:
 	// marking it down after one broken connection would fail every visitor for

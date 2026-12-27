@@ -41,6 +41,7 @@ func main() {
 			http.Error(w, "the edge let a forged address through", http.StatusInternalServerError)
 			return
 		}
+		w.Header().Set("X-Seen-Path", r.URL.RequestURI())
 		_, _ = fmt.Fprintf(w, "%s %s", who, r.Header.Get("X-Real-Ip")) //nolint:gosec // a plain address, set by the edge
 	})
 	log.Fatal(http.ListenAndServe(":8080", nil)) //nolint:gosec // a rehearsal's app
