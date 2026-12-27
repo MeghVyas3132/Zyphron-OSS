@@ -161,28 +161,56 @@ func backupFiles(ctx context.Context, d runtime.Execer, t Target, src Sources) e
 	return nil
 }
 
+// rolesSQL renders, as one statement, the creation of every role the database's
+// server has. pg_dump writes who owns and may use each table but not the roles
+// themselves, and a restore elsewhere would stop at the first one missing.
+// Roles that exist are left exactly as they are. Passwords are not included.
+const rolesSQL = `select 'do $zyphron$ declare made text[] := array[]::text[]; begin '
+ || coalesce((select string_agg(format('if not exists (select from pg_catalog.pg_roles where rolname = %L) then create role %I%s%s%s%s%s%s%s; made := made || %L::text; end if; ',
+   rolname, rolname, case when rolsuper then ' superuser' end, case when not rolinherit then ' noinherit' end, case when rolcreaterole then ' createrole' end,
+   case when rolcreatedb then ' createdb' end, case when rolcanlogin then ' login' end, case when rolreplication then ' replication' end,
+   case when rolbypassrls then ' bypassrls' end, rolname), '' order by rolname) from pg_catalog.pg_roles where rolname !~ '^pg_'), '')
+ || coalesce((select string_agg(format('if %L = any(made) then grant %I to %I; end if; ', m.rolname, g.rolname, m.rolname), '' order by g.rolname, m.rolname)
+   from pg_catalog.pg_auth_members a join pg_catalog.pg_roles g on g.oid = a.roleid join pg_catalog.pg_roles m on m.oid = a.member where m.rolname !~ '^pg_'), '')
+ || 'end $zyphron$;'`
+
+// dump writes src with its owners, privileges and roles to w.
+func dump(ctx context.Context, d runtime.Execer, src dbSource, w io.Writer, errs io.Writer) error {
+	var roles strings.Builder
+	code, err := d.Exec(ctx, src.container, []string{"psql", "-U", src.user, "-d", src.db, "-v", "ON_ERROR_STOP=1", "-tAc", rolesSQL}, nil, &roles, errs)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("list roles: exit %d", code)
+	}
+	if err == nil && strings.Count(roles.String(), "$zyphron$") != 2 {
+		err = errors.New("list roles: a role's name contains $zyphron$")
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, roles.String()+"\n"); err != nil {
+		return err
+	}
+	code, err = d.Exec(ctx, src.container, []string{"pg_dump", "-U", src.user, "-d", src.db}, nil, w, errs)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("exit %d", code)
+	}
+	return err
+}
+
 func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src dbSource) (string, error) {
 	pr, pw := io.Pipe()
-	type result struct {
-		code int
-		err  error
-	}
 	var dumpErr strings.Builder
-	dumpDone := make(chan result, 1)
+	dumpDone := make(chan error, 1)
 	go func() {
-		code, err := d.Exec(ctx, src.container,
-			[]string{"pg_dump", "-U", src.user, "-d", src.db, "--no-owner", "--no-privileges"}, nil, pw, &dumpErr)
-		if err == nil && code != 0 {
-			err = fmt.Errorf("exit %d", code)
-		}
+		err := dump(ctx, d, src, pw, &dumpErr)
 		_ = pw.CloseWithError(err) // restic sees EOF either way; the error is handled below
-		dumpDone <- result{code, err}
+		dumpDone <- err
 	}()
 	out, rerr := restic(ctx, d, t, eofOnError{pr}, "backup", "--json", "--host", backupHost, "--tag", src.tag, "--stdin", "--stdin-filename", src.file)
 	_ = pr.Close()
-	dump := <-dumpDone
+	derr := <-dumpDone
 	id := summaryID(out)
-	if dump.err != nil {
+	if derr != nil {
 		if id != "" {
 			// The dump usually failed because ctx ended: the cleanup must not.
 			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
@@ -190,10 +218,10 @@ func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src dbSourc
 			cancel()
 			if ferr != nil {
 				return "", fmt.Errorf("pg_dump failed (%v: %s) and the partial snapshot %s could not be removed: %w",
-					dump.err, lastLine(dumpErr.String()), id, ferr)
+					derr, lastLine(dumpErr.String()), id, ferr)
 			}
 		}
-		return "", fmt.Errorf("pg_dump %s: %v: %s", src.db, dump.err, lastLine(dumpErr.String()))
+		return "", fmt.Errorf("pg_dump %s: %v: %s", src.db, derr, lastLine(dumpErr.String()))
 	}
 	if rerr != nil {
 		return "", rerr
@@ -308,11 +336,32 @@ func restoreInto(ctx context.Context, d runtime.Execer, t Target, src dbSource) 
 	if err != nil {
 		return err
 	}
-	if err := load(ctx, d, t, src, snapshot, name, "postgres", "postgres"); err != nil {
+	var out, psqlErr strings.Builder
+	// Owners and extensions need a superuser, which is not postgres in every
+	// image (Supabase's is supabase_admin).
+	user := ""
+	for _, u := range []string{"postgres", src.user} {
+		out.Reset()
+		if code, err := d.Exec(ctx, name, []string{"psql", "-U", u, "-d", "postgres", "-tAc", "select rolsuper from pg_roles where rolname = current_user"},
+			nil, &out, &psqlErr); err == nil && code == 0 && strings.TrimSpace(out.String()) == "t" {
+			user = u
+			break
+		}
+	}
+	if user == "" {
+		return fmt.Errorf("restore test: neither postgres nor %s is a superuser in %s", src.user, image)
+	}
+	// An empty database: such an image fills the one named postgres itself.
+	const into = "zyphron_restore_test"
+	if code, err := d.Exec(ctx, name, []string{"createdb", "-U", user, "-T", "template0", into}, nil, nil, &psqlErr); err != nil || code != 0 {
+		return fmt.Errorf("restore test: create a database: exit %d %v: %s", code, err, lastLine(psqlErr.String()))
+	}
+	if err := load(ctx, d, t, src, snapshot, name, user, into); err != nil {
 		return fmt.Errorf("restore test: %w", err)
 	}
-	var out, psqlErr strings.Builder
-	code, err := d.Exec(ctx, name, []string{"psql", "-U", "postgres", "-tAc", src.checkSQL}, nil, &out, &psqlErr)
+	out.Reset()
+	psqlErr.Reset()
+	code, err := d.Exec(ctx, name, []string{"psql", "-U", user, "-d", into, "-tAc", src.checkSQL}, nil, &out, &psqlErr)
 	if err != nil || code != 0 {
 		return fmt.Errorf("restore test: count %s: exit %d %v: %s", src.checkWhat, code, err, lastLine(psqlErr.String()))
 	}

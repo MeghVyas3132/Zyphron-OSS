@@ -365,3 +365,35 @@ func TestVolumesAndRetention(t *testing.T) {
 		t.Fatal("restored over existing files")
 	}
 }
+
+// A backup restored on another server still says who owns and may use what: an
+// API that logs in as a role with grants (Supabase's, PostgREST) needs both.
+func TestRestoreKeepsOwnersAndPrivileges(t *testing.T) {
+	e := setup(t, "right")
+	if err := Init(e.ctx, e.d, e.target); err != nil {
+		t.Fatal(err)
+	}
+	psql(t, e, e.pg, "zyphron", `create role "api user" login noinherit; create role anon; grant anon to "api user"; create role keeper bypassrls;
+		create table notes(body text); alter table notes owner to keeper; alter table notes enable row level security; grant select on notes to anon`)
+	src := Sources{PostgresContainer: e.pg, DBName: "zyphron", DBUser: "zyphron"}
+	if _, err := Run(e.ctx, e.d, e.target, src); err != nil {
+		t.Fatal(err)
+	}
+	_, other := testutil.StartPostgres(t)
+	psql(t, e, other, "zyphron", `create role keeper login`) // exists: stays as it is
+	if _, err := RestoreDatabase(e.ctx, e.d, e.target, src, Restore{Name: "zyphron", Container: other, Into: "back"}); err != nil {
+		t.Fatal(err)
+	}
+	for sql, want := range map[string]string{
+		"select tableowner || rowsecurity from pg_tables where tablename = 'notes'":                                            "keepertrue",
+		"select has_table_privilege('anon', 'notes', 'select')":                                                                "t",
+		"select pg_has_role('api user', 'anon', 'member')":                                                                     "t",
+		"select string_agg(concat_ws(' ', rolname, rolcanlogin, rolinherit), ',') from pg_roles where rolname in ('api user')": "api user t f",
+		"select concat_ws(' ', rolcanlogin, rolbypassrls) from pg_roles where rolname = 'keeper'":                              "t f",
+		"set role anon; select count(*) from notes":                                                                            "SET\n0",
+	} {
+		if got := psql(t, e, other, "back", sql); got != want {
+			t.Errorf("%s: %q, want %q", sql, got, want)
+		}
+	}
+}

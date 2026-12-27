@@ -456,6 +456,14 @@ sources:
       restore_image: postgres:16-alpine   # its major version or newer (default postgres:17-alpine)
 ```
 
+A dump keeps owners, privileges and the roles they name, without the roles'
+passwords: after a restore on another server set those again (`alter role app
+password '...'`). `user` must be able to read everything, and to own what it
+restores: usually the superuser. For Supabase that is `supabase_admin`, and
+`restore_image` is the same `supabase/postgres` image as the container's, which
+has its extensions. Backups made by v0.1.0 lack owners and privileges: run
+`zyphron backup run` once after an upgrade.
+
 **Keep two things somewhere other than this server:** the restic password (a
 backup cannot be read without it) and the master key
 (`/etc/zyphron/secrets/master.key`; without it the restored database's
