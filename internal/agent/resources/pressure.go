@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
 
@@ -105,6 +106,23 @@ type Pressure struct {
 
 	since    map[string]time.Time // condition -> first seen (this spell)
 	reported map[string]bool
+}
+
+// Read is the host now, for the dashboard; nil when its memory cannot be read
+// (not Linux).
+func (p *Pressure) Read() *plan.HostReading {
+	total, avail, err := p.Host.Memory()
+	if err != nil {
+		return nil
+	}
+	out := &plan.HostReading{MemoryTotal: total, MemoryAvailable: avail}
+	out.CPUPressure, _ = p.Host.CPUPressure() // 0 on kernels without PSI
+	for _, path := range p.Paths {
+		if free, size, err := p.Host.DiskFree(path); err == nil && size > 0 {
+			out.Disks = append(out.Disks, plan.DiskReading{Path: path, Total: size, Free: free})
+		}
+	}
+	return out
 }
 
 type condition struct {

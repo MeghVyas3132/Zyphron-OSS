@@ -1,0 +1,30 @@
+{{define "body"}}{{with .Data}}
+<div class="page-head"><h1>Settings</h1></div>
+<section aria-labelledby="passkeys"><div class="section-head"><h2 id="passkeys">Passkeys</h2><button class="btn" data-variant="outline" data-size="sm" data-open="new-passkey">Add a passkey</button></div>
+  <p class="muted">Only these open the dashboard. If you lose them all, run <code>zyphron server passkey</code> on the server for a new link.</p>
+  <ul class="rows">{{range .Passkeys}}<li><b class="grow">{{.Name}}</b><span class="muted">Added {{template "when" .CreatedAt}}{{with .LastUsedAt}}, last used {{template "when" .}}{{end}}</span><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/passkeys/{{b64 .ID}}/remove" hx-swap="none" hx-confirm="It stops opening the dashboard, and whoever logged in with it is logged out." data-title="Remove {{.Name}}?" data-yes="Remove passkey">Remove</button></li>{{end}}</ul>
+  <button class="btn" data-variant="outline" data-size="sm" hx-post="/app/settings/sessions/close" hx-swap="none" hx-confirm="Every browser but this one has to log in again." data-title="Log out everywhere else?" data-yes="Log out the others">Log out everywhere else</button>
+</section>
+{{if not .Lite}}<section aria-labelledby="github"><h2 id="github">GitHub</h2>
+  {{if .GitHubApp}}<p>Connected through the app <b>{{.GitHubApp}}</b>. <a href="{{.GitHubURL}}" rel="noreferrer" target="_blank">Choose its repositories on GitHub</a></p>
+  {{else if .GitHubOn}}<p class="muted">Zyphron creates its own private GitHub App, so no one else’s service sees your code.</p>
+  <form hx-post="/app/settings/github" hx-swap="none" class="form-grid"><div class="field"><label for="org">Organization</label><input class="input" id="org" name="org" type="text" autocomplete="off" spellcheck="false" placeholder="Empty for your own account…"></div>{{template "error"}}<div class="form-end"><button type="submit" class="btn">Connect GitHub</button></div></form>
+  {{else}}<p class="muted">Off. GitHub has to reach this server over HTTPS: start it with <code>--public-url https://…</code></p>{{end}}
+</section>{{end}}
+<section aria-labelledby="install"><h2 id="install">This install</h2><dl class="facts">
+  <div><dt>Version</dt><dd>{{version}}</dd></div>
+  <div><dt>Profile</dt><dd>{{if .Lite}}Lite: deploys images{{else}}Full: builds and deploys{{end}}</dd></div>
+  <div><dt>Dashboard</dt><dd>{{.URL}}</dd></div>
+  <div><dt>Projects answer at</dt><dd>{{if .Domain}}&lt;project&gt;.{{.Domain}}{{else}}sslip.io names of this server’s address{{end}}</dd></div>
+  <div><dt>Public addresses</dt><dd>{{if .PublicIPs}}{{join .PublicIPs ", "}}{{else}}Not set, so custom domains verify by CNAME only{{end}}</dd></div>
+  <div><dt>Emails go to</dt><dd>{{if .MailTo}}{{.MailTo}}{{else}}Nobody. Set ZYPHRON_MAIL_TO and a sender, or you only hear of incidents here{{end}}</dd></div>
+  <div><dt>Agent</dt><dd>{{if .AgentEver}}Reported {{template "when" .AgentSeen}}{{else}}Has not reported yet{{end}}</dd></div>
+  <div><dt>Outside monitor</dt><dd>{{if .WatchEver}}Reported {{template "when" .WatchSeen}}{{else}}Not set up{{end}}</dd></div>
+  <div><dt>Memory for apps</dt><dd>{{if .OfMB}}{{.OfMB}}&nbsp;MB in all, {{end}}{{.DefaultMB}}&nbsp;MB each unless set</dd></div>
+</dl></section>
+<dialog id="new-passkey" class="dialog" aria-labelledby="pk-title"><form data-passkey-add="/app/settings/passkeys">
+  <header><h2 id="pk-title">Add a passkey</h2><p>Your browser asks for a fingerprint, face, PIN or security key.</p></header>
+  <section><div class="field"><label for="pk-name">Name it after the device</label><input class="input" id="pk-name" name="name" type="text" required maxlength="60" autocomplete="off" placeholder="Laptop…"></div>{{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn">Add passkey</button></footer>
+</form></dialog>
+{{end}}{{end}}

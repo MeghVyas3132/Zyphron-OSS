@@ -1,0 +1,65 @@
+{{define "body"}}{{with .Data}}
+<div class="page-head">
+  <div>
+    <h1>{{if not .AgentEver}}Waiting for the agent{{else if .AgentLate}}The agent has gone quiet{{else if or .Problems .Down}}Something needs you{{else if not .Projects}}Ready for your first project{{else}}Everything is running{{end}}</h1>
+    <p>{{if .AgentEver}}The agent last reported {{template "when" .AgentSeen}}.{{else}}Start it with <code>systemctl enable --now zyphron-agent</code>. Until it reports, nothing can be deployed.{{end}}{{if .AgentLate}} Your apps keep running on its last instructions. On the server: <code>systemctl status zyphron-agent</code>{{end}}</p>
+  </div>
+  <button class="btn" data-open="new-project">{{icon "plus"}}New project</button>
+</div>
+
+{{if or .Problems .Down .AgentErrors}}<section class="problems" aria-labelledby="problems">
+  <h2 id="problems" class="sr-only">Problems</h2>
+  <ul class="events">
+    {{range .Down}}<li class="event">{{template "lamp" "stop"}}<div><p><b>Down from outside</b> <a href="{{.URL}}" rel="noreferrer" target="_blank">{{.URL}}</a></p><p class="event-text">{{if .Error}}{{.Error}}{{else}}It answered with status {{.Status}}{{end}}</p></div></li>{{end}}
+    {{range .Problems}}{{template "event" .}}{{end}}
+    {{range $what, $err := .AgentErrors}}<li class="event">{{template "lamp" "stop"}}<div><p><b>The agent could not apply {{$what}}</b></p><p class="event-text">{{$err}}</p></div></li>{{end}}
+  </ul>
+</section>{{end}}
+
+{{if .Projects}}
+<div class="panel">
+  {{range .Projects}}<section class="panel-project">
+    <h2><a href="/app/projects/{{.Name}}">{{.Name}}</a></h2>
+    {{if or .Lines .Adopted .Previews}}<ul class="lines">
+      {{range .Lines}}{{template "line" .}}{{end}}
+      {{range .Adopted}}{{template "adopted-line" .}}{{end}}
+      {{range .Previews}}{{template "line" .}}{{end}}
+    </ul>{{else}}<p class="panel-empty">No services yet. <a href="/app/projects/{{.Name}}">Add the first one</a></p>{{end}}
+  </section>{{end}}
+</div>
+{{else}}
+<div class="panel panel-blank">
+  <p>A project holds an app and what it needs: its web service, workers and databases. It answers at its own address as soon as you deploy to it.</p>
+  <button class="btn" data-open="new-project">Create a project</button>
+</div>
+{{end}}
+
+<div class="columns">
+  <section aria-labelledby="recent">
+    <h2 id="recent">Lately</h2>
+    {{if .Recent}}<ul class="events">{{range .Recent}}{{template "event" .}}{{end}}</ul>
+    <p><a href="/app/activity">All activity</a></p>{{else}}<p class="muted">Releases, incidents and backups are written down here as they happen.</p>{{end}}
+  </section>
+  <section aria-labelledby="machine">
+    <h2 id="machine">This server</h2>
+    <dl class="readings">
+      {{with .Host}}
+      <div><dt>Memory in use</dt><dd><meter min="0" max="{{.MemoryTotal}}" high="{{.MemoryTotal}}" value="{{used .MemoryTotal .MemoryAvailable}}"></meter><span>{{gb (used .MemoryTotal .MemoryAvailable)}} of {{gb .MemoryTotal}}&nbsp;GB</span></dd></div>
+      {{range .Disks}}<div><dt>Disk <code>{{.Path}}</code></dt><dd><meter min="0" max="{{.Total}}" value="{{used .Total .Free}}"></meter><span>{{gb (used .Total .Free)}} of {{gb .Total}}&nbsp;GB</span></dd></div>{{end}}
+      <div><dt>Waiting for a CPU</dt><dd><meter min="0" max="100" value="{{.CPUPressure}}"></meter><span>{{printf "%.0f" .CPUPressure}}% of the last minute</span></dd></div>
+      {{end}}
+      {{if .OfMB}}<div><dt>Memory promised to apps</dt><dd><meter min="0" max="{{.OfMB}}" value="{{.GivenMB}}"></meter><span>{{.GivenMB}} of {{.OfMB}}&nbsp;MB</span></dd></div>{{end}}
+    </dl>
+    <h2>Seen from outside</h2>
+    {{if .Probes}}<ul class="probes">{{range .Probes}}<li>{{template "lamp" (or (and .OK "go") "stop")}}<span class="grow">{{.URL}}</span><span class="num muted">{{if .OK}}{{.MS}}&nbsp;ms{{else}}Down{{end}}</span></li>{{end}}</ul>
+    <p class="muted">Checked {{template "when" .WatchSeen}}</p>
+    {{else}}<p class="muted">No outside monitor yet. Run <code>zyphron watch</code> on a second machine, and Zyphron can tell you when this whole server is unreachable.</p>{{end}}
+  </section>
+</div>
+
+<dialog id="new-project" class="dialog" aria-labelledby="new-project-title"><form hx-post="/app/projects" hx-swap="none">
+  <header><h2 id="new-project-title">New project</h2><p>The name becomes its address, so use lowercase letters, digits and dashes.</p></header>
+  <section><div class="field"><label for="project-name">Name</label><input class="input" id="project-name" name="name" type="text" required maxlength="32" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="shop…"></div>{{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn">Create project</button></footer>
+</form></dialog>
+{{end}}{{end}}

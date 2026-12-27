@@ -1,0 +1,55 @@
+{{define "body"}}{{with .Data}}{{$p := .Name}}
+<nav class="crumbs" aria-label="Where you are"><a href="/app/">Overview</a></nav>
+<div class="page-head"><h1>{{.Name}}</h1><button class="btn" data-open="new-service">{{icon "plus"}}New service</button></div>
+
+{{if or .Lines .Adopted .Previews}}<div class="panel"><section class="panel-project"><h2 class="sr-only">Services</h2><ul class="lines">
+  {{range .Lines}}{{template "line" .}}{{end}}{{range .Adopted}}{{template "adopted-line" .}}{{end}}
+</ul></section>
+{{if .Previews}}<section class="panel-project"><h2>Pull request previews</h2><ul class="lines">{{range .Previews}}{{template "line" .}}{{end}}</ul></section>{{end}}
+</div>{{else}}<div class="panel panel-blank"><p>A service is one container image and how to run it. Create it, then deploy an image{{if not .Lite}} or link a repository{{end}}.</p><button class="btn" data-open="new-service">Create a service</button></div>{{end}}
+
+<section aria-labelledby="domains">
+  <div class="section-head"><h2 id="domains">Domains</h2>{{if .HasPort}}<button class="btn" data-variant="outline" data-size="sm" data-open="new-domain">Add a domain</button>{{end}}</div>
+  {{if .Domains}}<div class="table-container"><table class="table">
+    <thead><tr><th scope="col">Domain</th><th scope="col">DNS check</th><th scope="col">Record to create</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{{range .Domains}}<tr>
+      <td><a href="https://{{.Host}}" rel="noreferrer" target="_blank">{{.Host}}</a><br><span class="muted">{{.Service}}</span></td>
+      <td class="wrap"><span class="state" data-mode="{{if eq .Status "verified"}}go{{else if eq .Status "failing"}}stop{{else}}wait{{end}}">{{status .Status}}</span><br><span class="muted">{{if .Why}}{{.Why}}{{else}}Checked every minute until it points here{{end}}</span></td>
+      <td><code class="copy" data-copy="{{.Record.Value}}">{{.Record.Type}} {{.Record.Value}}</code></td>
+      <td class="num"><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/projects/{{$p}}/domains/{{.Host}}/remove" hx-swap="none" hx-confirm="Zyphron stops serving {{.Host}} at once." data-title="Remove {{.Host}}?" data-yes="Remove domain">Remove</button></td>
+    </tr>{{end}}</tbody></table></div>
+  {{else}}<p class="muted">{{if .HasPort}}The project answers at its own address already. Add a domain you own to serve it there too.{{else}}Add a service with a port first; a domain needs something to serve.{{end}}</p>{{end}}
+  {{if .HasPort}}<form class="switch-row" hx-post="/app/projects/{{$p}}/cloudflare" hx-trigger="change" hx-swap="none"><label><input type="checkbox" role="switch" class="input" name="proxied"{{if .Cloudflare}} checked{{end}}> Behind Cloudflare’s proxy</label>{{template "error"}}</form>{{end}}
+</section>
+
+{{if .Adopted}}<section aria-labelledby="adopted"><h2 id="adopted">Adopted containers</h2>
+  <p class="muted">These were running before Zyphron. It watches them and backs them up, and never restarts them.</p>
+  <div class="table-container"><table class="table"><thead><tr><th scope="col">Container</th><th scope="col">Image</th><th scope="col">Memory limit</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>
+  {{range .Adopted}}<tr><td>{{.Name}}</td><td>{{if .Spec}}{{image .Spec.Image}}{{end}}</td><td>{{if .MemoryMB}}{{.MemoryMB}}&nbsp;MB{{else}}As it was{{end}}</td>
+    <td class="num"><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/projects/{{$p}}/adopted/{{.Name}}/forget" hx-swap="none" hx-confirm="The container keeps running exactly as it is. Zyphron stops watching it." data-title="Release {{.Name}}?" data-yes="Release container">Release</button></td></tr>{{end}}
+  </tbody></table></div></section>{{end}}
+
+{{if not .Lite}}<section aria-labelledby="runs"><div class="section-head"><h2 id="runs">Latest runs</h2><a href="/app/runs?project={{.Name}}">All runs</a></div>
+  {{if .Runs}}<div class="table-container"><table class="table"><thead>{{template "run-head"}}</thead><tbody>{{template "run-rows" .Runs}}</tbody></table></div>{{else}}<p class="muted">Link a service to its repository, and every push is tested, built and released here.</p>{{end}}
+</section>{{end}}
+
+<dialog id="new-service" class="dialog" aria-labelledby="new-service-title"><form hx-post="/app/projects/{{$p}}/services" hx-swap="none">
+  <header><h2 id="new-service-title">New service in {{$p}}</h2><p>You can change everything but the name later.</p></header>
+  <section>
+    <div class="field"><label for="s-name">Name</label><input class="input" id="s-name" name="name" type="text" required maxlength="24" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="web…"></div>
+    <div class="field"><label for="s-port">Port the app listens on</label><input class="input" id="s-port" name="port" type="number" inputmode="numeric" min="0" max="65535" placeholder="8080…" aria-describedby="s-port-help"><p id="s-port-help">Leave empty for a worker that serves nothing.</p></div>
+    <div class="pair"><div class="field"><label for="s-mem">Memory limit, MB</label><input class="input" id="s-mem" name="memory_mb" type="number" inputmode="numeric" min="0" placeholder="Default…"></div>
+    <div class="field"><label for="s-health">Health check path</label><input class="input" id="s-health" name="health_path" type="text" autocomplete="off" spellcheck="false" placeholder="/healthz…"></div></div>
+    {{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn">Create service</button></footer>
+</form></dialog>
+
+<dialog id="new-domain" class="dialog" aria-labelledby="new-domain-title"><form hx-post="/app/projects/{{$p}}/domains" hx-swap="none">
+  <header><h2 id="new-domain-title">Add a domain</h2><p>Zyphron shows the DNS record to create, waits until it points here, then serves the domain over HTTPS.</p></header>
+  <section>
+    <div class="field"><label for="d-host">Domain</label><input class="input" id="d-host" name="host" type="text" required autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url" placeholder="www.shop.example…"></div>
+    <div class="field"><label for="d-service">Served by</label><select class="select" id="d-service" name="service">{{range .Lines}}{{if not .Worker}}<option>{{.Name}}</option>{{end}}{{end}}</select></div>
+    {{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn">Add domain</button></footer>
+</form></dialog>
+{{end}}{{end}}

@@ -209,3 +209,31 @@ func TestInstallSettingsDualStack(t *testing.T) {
 		t.Fatalf("%v, %v", kv, err)
 	}
 }
+
+// The passkey link must open on the dashboard's own address, or the passkey
+// made there never works: settings come from the install's files, as the unit's do.
+func TestDashboardAddressFromInstallSettings(t *testing.T) {
+	for _, k := range []string{"ZYPHRON_DOMAIN", "ZYPHRON_PUBLIC_IP", "ZYPHRON_DASHBOARD_URL"} {
+		t.Setenv(k, "")
+	}
+	dir := t.TempDir()
+	install, server, none := filepath.Join(dir, "zyphron.env"), filepath.Join(dir, "server.env"), filepath.Join(dir, "none")
+	_ = os.WriteFile(install, []byte("ZYPHRON_DOMAIN=old.example\nZYPHRON_PUBLIC_IP=203.0.113.7\n"), 0o600)
+	_ = os.WriteFile(server, []byte("ZYPHRON_DOMAIN=zyphron.example\n"), 0o600)
+	ipOnly := filepath.Join(dir, "ip.env")
+	_ = os.WriteFile(ipOnly, []byte("ZYPHRON_PUBLIC_IP=203.0.113.7\n"), 0o600)
+	for _, c := range []struct {
+		given string
+		files []string
+		want  string
+	}{
+		{"", []string{install, server}, "https://zyphron.example"},
+		{"https://ops.example/", []string{install, server}, "https://ops.example"},
+		{"", []string{ipOnly, none}, "https://zyphron.203-0-113-7.sslip.io"},
+		{"", []string{none}, "http://localhost:7800"},
+	} {
+		if got, err := dashboardFrom(c.given, "127.0.0.1:7800", c.files...); err != nil || got != c.want {
+			t.Errorf("%q %v: %q %v, want %q", c.given, c.files, got, err, c.want)
+		}
+	}
+}

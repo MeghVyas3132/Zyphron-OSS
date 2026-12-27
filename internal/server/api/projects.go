@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -271,6 +272,19 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	if _, ok := raw["hosts"]; ok {
 		writeError(w, http.StatusBadRequest, "custom domains are verified before they are routed: use `zyphron domains add "+project+" <host>`")
 		return
+	}
+	// env adds to the service's variables; env_remove takes names away.
+	if v, ok := raw["env_remove"]; ok {
+		var names []string
+		if err := json.Unmarshal(v, &names); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("env_remove: %v", err))
+			return
+		}
+		cfg.Env = maps.Clone(cfg.Env)
+		for _, n := range names {
+			delete(cfg.Env, n)
+		}
+		delete(raw, "env_remove")
 	}
 	for k, v := range raw {
 		dst, ok := fields[k]

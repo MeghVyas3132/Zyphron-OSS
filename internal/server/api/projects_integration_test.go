@@ -93,6 +93,21 @@ func TestServiceMountsCheckedEarly(t *testing.T) {
 	e.call("PUT", "/v1/projects/demo/services/web", `{"port":8080,"volumes":[{"source":"data","target":"/data"}]}`, http.StatusOK)
 }
 
+// env adds variables, env_remove takes them away.
+func TestEnvRemove(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	e.call("PUT", "/v1/projects/demo/services/web", `{"env":{"A":"1","B":"2"}}`, http.StatusOK)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"env":{"C":"3"},"env_remove":["A"]}`, http.StatusOK)
+	snap, err := e.d.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snap.Projects[0].Services[0].Env; len(got) != 2 || got["B"] != "2" || got["C"] != "3" {
+		t.Fatalf("env %v", got)
+	}
+}
+
 func (e *env) promote(rel string) {
 	e.t.Helper()
 	body := `[{"id":"demo-web-` + rel + `-9","service":"demo-web","release":"` + rel + `","kind":"release.promoted","message":"ok","at":"2026-12-04T10:00:00Z"}]`

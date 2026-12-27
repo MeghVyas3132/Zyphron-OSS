@@ -1,0 +1,35 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} – Zyphron</title>
+<link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/national-park.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "theme.js"}}"></script>
+<script src="{{asset "app.js"}}" defer></script>
+</head>
+<body>
+<a class="skip" href="#page">Skip to the page</a>
+<header class="topbar">
+  <a class="wordmark" href="/app/" translate="no">{{template "mark"}}Zyphron</a>
+  <nav aria-label="Dashboard">
+    <a href="/app/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a>
+    {{if not .Lite}}<a href="/app/runs"{{if eq .Nav "runs"}} aria-current="page"{{end}}>Runs</a>{{end}}
+    <a href="/app/activity"{{if eq .Nav "activity"}} aria-current="page"{{end}}>Activity</a>
+    <a href="/app/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>
+  </nav>
+  <form method="post" action="/app/logout"><button class="btn" data-variant="ghost" data-size="sm">Log out</button></form>
+</header>
+<main id="page" tabindex="-1">{{template "body" .}}</main>
+<p class="offline" id="offline" role="status" hidden>Lost the connection to Zyphron. Your apps keep running; this page reconnects by itself.</p>
+<div id="toaster" class="toaster" role="region" aria-label="Messages" aria-live="polite"></div>
+<dialog id="confirm" class="alert-dialog" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <header><h2 id="confirm-title"></h2><p id="confirm-text"></p></header>
+    <footer><button class="btn" data-variant="outline" value="no">Keep it as it is</button><button class="btn" data-variant="destructive" value="yes" id="confirm-yes"></button></footer>
+  </form>
+</dialog>
+</body>
+</html>{{end}}

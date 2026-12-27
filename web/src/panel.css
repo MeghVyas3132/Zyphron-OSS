@@ -1,0 +1,48 @@
+/* The signalling panel: colours, type and track shared by every page.
+   Mosaic panels are square tiles with the track drawn across them; a set
+   route shows as a row of white lamps. Colour only ever means a state. */
+@font-face { font-family: 'National Park'; src: url('/static/fonts/national-park.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: 'Atkinson'; src: url('/static/fonts/atkinson.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: 'Atkinson Mono'; src: url('/static/fonts/atkinson-mono.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
+
+:root {
+  --tile: #cbd3cb;
+  --tile-line: #bac4bb;
+  --enamel: #f6f8f4;
+  --ink: #14251f;
+  --ink-soft: #43544c;
+  --rule: #d5dcd4;
+  --bed: #14251f;
+  --lamp-off: #50655b;
+  --lit: #fffbe6;
+  --go: #00784a;
+  --wait: #b36b00;
+  --wait-lamp: #f0a202;
+  --stop: #c0121c;
+  --label: 'National Park', ui-rounded, system-ui, sans-serif;
+  --text: 'Atkinson', system-ui, sans-serif;
+  --mono: 'Atkinson Mono', ui-monospace, monospace;
+}
+
+.tiles {
+  background-color: var(--tile);
+  background-image: linear-gradient(var(--tile-line) 1px, transparent 1px), linear-gradient(90deg, var(--tile-line) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.bed, .lamps { fill: none; vector-effect: non-scaling-stroke; }
+.bed { stroke: var(--bed); stroke-width: 11; }
+.lamps { stroke-width: 4; stroke-dasharray: 14 8; stroke: var(--lamp-off); }
+.lamps[data-mode='lit'] { stroke: var(--lit); }
+.lamps[data-mode='wait'] { stroke: var(--wait-lamp); }
+.lamps[data-mode='stop'] { stroke: #ff5a4f; }
+
+.mark { width: 1.5em; height: 1.5em; flex: none; }
+.mark rect { fill: #14251f; }
+.mark path { fill: none; stroke-width: 4; }
+.mark-main { stroke: #fffbe6; }
+.mark-branch { stroke: #7f958a; }
+.wordmark { display: inline-flex; align-items: center; gap: 0.5rem; font: 700 1.125rem/1 var(--label); color: var(--ink); text-decoration: none; }
+
+.skip { position: absolute; left: 1rem; top: -4rem; z-index: 60; padding: 0.5rem 1rem; background: var(--ink); color: var(--enamel); }
+.skip:focus { top: 0.5rem; }

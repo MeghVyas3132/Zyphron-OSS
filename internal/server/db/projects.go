@@ -381,19 +381,7 @@ func (d *DB) EventsAfter(ctx context.Context, after int64, limit int) ([]compile
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (compile.StoredEvent, error) {
-		var e compile.StoredEvent
-		var nums []byte
-		if err := r.Scan(&e.Seq, &e.ID, &e.Service, &e.Release, &e.Kind, &e.Message, &nums, &e.At); err != nil {
-			return e, err
-		}
-		if nums != nil {
-			if err := json.Unmarshal(nums, &e.Numbers); err != nil {
-				return e, err
-			}
-		}
-		return e, nil
-	})
+	return pgx.CollectRows(rows, scanEvent)
 }
 
 // DeleteService removes a service with its releases and routes (previews).

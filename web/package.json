@@ -1,0 +1,21 @@
+{
+  "name": "zyphron-web",
+  "private": true,
+  "description": "Builds the pages' CSS and JavaScript into internal/server/web/static",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-mono": "6.0.0",
+    "@fontsource-variable/atkinson-hyperlegible-next": "6.0.0",
+    "@fontsource-variable/national-park": "6.0.1",
+    "@tailwindcss/cli": "4.3.5",
+    "basecoat-css": "1.5.2",
+    "esbuild": "0.28.2",
+    "htmx.org": "2.0.11",
+    "idiomorph": "0.9.0",
+    "lucide-static": "1.96.0",
+    "tailwindcss": "4.3.5"
+  }
+}

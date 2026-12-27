@@ -1,0 +1,359 @@
+package web
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
+)
+
+func (h *handler) mountActions(app *http.ServeMux) {
+	app.HandleFunc("POST /app/logout", h.logout)
+	app.HandleFunc("POST /app/projects", h.createProject)
+	app.HandleFunc("POST /app/projects/{p}/services", h.createService)
+	app.HandleFunc("POST /app/projects/{p}/domains", h.addDomain)
+	app.HandleFunc("POST /app/projects/{p}/domains/{host}/remove", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, projectPath(r)+"/domains/"+url.PathEscape(r.PathValue("host")), nil, "Domain removed", "")
+	})
+	app.HandleFunc("POST /app/projects/{p}/cloudflare", func(w http.ResponseWriter, r *http.Request) {
+		on := r.FormValue("proxied") == "on"
+		h.act(w, r, http.MethodPut, projectPath(r)+"/cloudflare", map[string]bool{"proxied": on}, "Cloudflare switch saved", "")
+	})
+	app.HandleFunc("POST /app/projects/{p}/adopted/{name}/forget", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, projectPath(r)+"/adopted/"+url.PathEscape(r.PathValue("name")), nil, "Container released; it keeps running", "")
+	})
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/deploy", h.deploy)
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/rollback", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPost, servicePath(r)+"/rollback", map[string]string{"release": r.FormValue("release")}, "Rolling back", "")
+	})
+	for action, said := range map[string]string{plan.ActionPromote: "Promoting", plan.ActionPause: "Release paused",
+		plan.ActionResume: "Release resumed", plan.ActionAbort: "Going back to the live version"} {
+		app.HandleFunc("POST /app/projects/{p}/services/{s}/"+action, func(w http.ResponseWriter, r *http.Request) {
+			h.act(w, r, http.MethodPost, servicePath(r)+"/"+action, nil, said, "")
+		})
+	}
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/settings", h.saveService)
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/env", h.setEnv)
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/env/remove", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPut, servicePath(r), map[string]any{"env_remove": []string{r.FormValue("name")}},
+			"Variable removed; the next deploy runs without it", "")
+	})
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/cron", h.addCron)
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/cron/remove", h.removeCron)
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/repo", func(w http.ResponseWriter, r *http.Request) {
+		repo := field(r, "repo")
+		said := "Linked to " + repo
+		if repo == "" {
+			said = "Repository unlinked"
+		}
+		h.act(w, r, http.MethodPut, servicePath(r)+"/repo", map[string]string{"repo": repo, "branch": field(r, "branch")}, said, "")
+	})
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/runs", h.startRun)
+	app.HandleFunc("POST /app/runs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPost, "/v1/runs/"+url.PathEscape(r.PathValue("id"))+"/cancel", nil, "Run cancelled", "")
+	})
+	app.HandleFunc("POST /app/settings/passkeys/begin", func(w http.ResponseWriter, r *http.Request) { h.beginPasskey(w, r, "session") })
+	app.HandleFunc("POST /app/settings/passkeys/finish", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := h.finishPasskey(w, r, "session", ""); ok {
+			writeJSON(w, http.StatusOK, map[string]string{"next": "/app/settings"})
+		}
+	})
+	app.HandleFunc("POST /app/settings/passkeys/{id}/remove", h.removePasskey)
+	app.HandleFunc("POST /app/settings/sessions/close", func(w http.ResponseWriter, r *http.Request) {
+		n, err := h.DB.CloseOtherSessions(r.Context(), h.cookie(r, sessionCookie))
+		if err != nil {
+			h.refuse(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		h.audit(r, "sessions.close", map[string]int64{"closed": n})
+		h.done(w, "Logged out "+plural(int(n), "other session"), "")
+	})
+	app.HandleFunc("POST /app/settings/github", h.connectGitHub)
+}
+
+// ---- calling the API ----
+
+// recorder keeps an API answer in memory.
+type recorder struct {
+	head http.Header
+	code int
+	body bytes.Buffer
+}
+
+func (r *recorder) Header() http.Header { return r.head }
+func (r *recorder) WriteHeader(c int) {
+	if r.code == 0 {
+		r.code = c
+	}
+}
+func (r *recorder) Write(b []byte) (int, error) {
+	r.WriteHeader(http.StatusOK)
+	return r.body.Write(b)
+}
+
+// call asks the API in-process, as the owner whose session was just checked.
+func (h *handler) call(r *http.Request, method, path string, body any) (int, []byte) {
+	var b []byte
+	if body != nil {
+		var err error
+		if b, err = json.Marshal(body); err != nil {
+			return http.StatusInternalServerError, nil
+		}
+	}
+	req, err := http.NewRequestWithContext(api.AsOwner(r.Context()), method, path, bytes.NewReader(b)) //nolint:gosec // served in-process below, never sent
+	if err != nil {
+		return http.StatusBadRequest, []byte(`{"error":"bad name"}`)
+	}
+	rec := &recorder{head: http.Header{}}
+	h.API.ServeHTTP(rec, req)
+	if rec.code == 0 {
+		rec.code = http.StatusOK
+	}
+	return rec.code, rec.body.Bytes()
+}
+
+func apiError(body []byte) string {
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &e) == nil && e.Error != "" {
+		return e.Error
+	}
+	if s := strings.TrimSpace(string(body)); s != "" {
+		return s
+	}
+	return "the server refused it without saying why"
+}
+
+// act makes one API call for a form and tells the page how it went.
+func (h *handler) act(w http.ResponseWriter, r *http.Request, method, path string, body any, said, goTo string) {
+	code, b := h.call(r, method, path, body)
+	if code/100 != 2 {
+		h.refuse(w, code, apiError(b))
+		return
+	}
+	h.done(w, said, goTo)
+}
+
+// done closes the form's dialog, says what happened and refreshes the page or
+// goes to another.
+func (h *handler) done(w http.ResponseWriter, said, goTo string) {
+	trigger(w, "zy:done", map[string]string{"message": said, "go": goTo})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// refuse shows msg in the form.
+func (h *handler) refuse(w http.ResponseWriter, code int, msg string) {
+	if msg != "" {
+		msg = strings.ToUpper(msg[:1]) + msg[1:]
+	}
+	trigger(w, "zy:refused", map[string]string{"message": msg})
+	w.WriteHeader(code)
+}
+
+// trigger sends an htmx event. Headers carry ASCII, so the rest is escaped.
+func trigger(w http.ResponseWriter, name string, detail any) {
+	b, _ := json.Marshal(map[string]any{name: detail})
+	var out strings.Builder
+	for _, r := range string(b) {
+		switch {
+		case r < 0x80:
+			out.WriteRune(r)
+		case r > 0xFFFF:
+			r -= 0x10000
+			fmt.Fprintf(&out, `\u%04x\u%04x`, 0xD800+(r>>10), 0xDC00+(r&0x3FF))
+		default:
+			fmt.Fprintf(&out, `\u%04x`, r)
+		}
+	}
+	w.Header().Set("HX-Trigger", out.String())
+}
+
+func projectPath(r *http.Request) string { return "/v1/projects/" + url.PathEscape(r.PathValue("p")) }
+func servicePath(r *http.Request) string {
+	return projectPath(r) + "/services/" + url.PathEscape(r.PathValue("s"))
+}
+
+func field(r *http.Request, name string) string { return strings.TrimSpace(r.FormValue(name)) }
+
+// number reads an optional number field into body: empty means zero, which
+// the API reads as "the default".
+func number(r *http.Request, body map[string]any, name, label string) error {
+	v := field(r, name)
+	if v == "" {
+		body[name] = 0
+		return nil
+	}
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil || (name != "cpus" && n != float64(int(n))) {
+		return fmt.Errorf("%s: %q is not a number Zyphron can use", label, v)
+	}
+	body[name] = n
+	return nil
+}
+
+// ---- forms ----
+
+func (h *handler) createProject(w http.ResponseWriter, r *http.Request) {
+	name := strings.ToLower(field(r, "name"))
+	h.act(w, r, http.MethodPost, "/v1/projects", map[string]string{"name": name}, "Project created", "/app/projects/"+url.PathEscape(name))
+}
+
+func (h *handler) createService(w http.ResponseWriter, r *http.Request) {
+	name := strings.ToLower(field(r, "name"))
+	if name == "" {
+		h.refuse(w, http.StatusBadRequest, "Give the service a name")
+		return
+	}
+	project := r.PathValue("p")
+	snap, err := h.DB.Snapshot(r.Context())
+	if err != nil {
+		h.refuse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// The API's PUT also changes a service that exists; this form only adds.
+	for _, p := range snap.Projects {
+		for _, s := range p.Services {
+			if p.Name == project && s.Name == name {
+				h.refuse(w, http.StatusConflict, project+" already has a service called "+name)
+				return
+			}
+		}
+	}
+	body := map[string]any{"health_path": field(r, "health_path")}
+	for _, f := range [][2]string{{"port", "Port"}, {"memory_mb", "Memory"}} {
+		if err := number(r, body, f[0], f[1]); err != nil {
+			h.refuse(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	h.act(w, r, http.MethodPut, projectPath(r)+"/services/"+url.PathEscape(name), body, "Service created",
+		"/app/projects/"+url.PathEscape(project)+"/"+url.PathEscape(name))
+}
+
+func (h *handler) saveService(w http.ResponseWriter, r *http.Request) {
+	body := map[string]any{"health_path": field(r, "health_path"), "strategy": field(r, "strategy"), "require_tests": r.FormValue("require_tests") == "on"}
+	for _, f := range [][2]string{{"port", "Port"}, {"replicas", "Replicas"}, {"memory_mb", "Memory"}, {"max_memory_mb", "Highest memory"}, {"cpus", "CPUs"}} {
+		if err := number(r, body, f[0], f[1]); err != nil {
+			h.refuse(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	h.act(w, r, http.MethodPut, servicePath(r), body, "Settings saved", "")
+}
+
+func (h *handler) deploy(w http.ResponseWriter, r *http.Request) {
+	h.act(w, r, http.MethodPost, servicePath(r)+"/deploy", map[string]any{"image": field(r, "image"),
+		"strategy": field(r, "strategy"), "replace": r.FormValue("replace") == "on"}, "Release started", "")
+}
+
+func (h *handler) setEnv(w http.ResponseWriter, r *http.Request) {
+	name := field(r, "name")
+	if name == "" || strings.ContainsAny(name, "= \t\n") {
+		h.refuse(w, http.StatusBadRequest, "A variable's name has no spaces and no =")
+		return
+	}
+	h.act(w, r, http.MethodPut, servicePath(r), map[string]any{"env": map[string]string{name: r.FormValue("value")}},
+		name+" saved; the next deploy uses it", "")
+}
+
+// cron returns the service's cron jobs, to send back changed: the API
+// replaces the whole list.
+func (h *handler) cron(r *http.Request) ([]plan.CronJob, error) {
+	snap, err := h.DB.Snapshot(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range snap.Projects {
+		for _, s := range p.Services {
+			if p.Name == r.PathValue("p") && s.Name == r.PathValue("s") {
+				return s.Cron, nil
+			}
+		}
+	}
+	return nil, errors.New("this service does not exist any more")
+}
+
+func (h *handler) addCron(w http.ResponseWriter, r *http.Request) {
+	jobs, err := h.cron(r)
+	if err != nil {
+		h.refuse(w, http.StatusConflict, err.Error())
+		return
+	}
+	jobs = append(slices.Clone(jobs), plan.CronJob{Name: field(r, "name"), Schedule: field(r, "schedule"),
+		Command: strings.Fields(r.FormValue("command")), Timezone: field(r, "timezone")})
+	h.act(w, r, http.MethodPut, servicePath(r), map[string]any{"cron": jobs}, "Cron job added", "")
+}
+
+func (h *handler) removeCron(w http.ResponseWriter, r *http.Request) {
+	jobs, err := h.cron(r)
+	if err != nil {
+		h.refuse(w, http.StatusConflict, err.Error())
+		return
+	}
+	jobs = slices.DeleteFunc(slices.Clone(jobs), func(j plan.CronJob) bool { return j.Name == r.FormValue("name") })
+	if jobs == nil {
+		jobs = []plan.CronJob{}
+	}
+	h.act(w, r, http.MethodPut, servicePath(r), map[string]any{"cron": jobs}, "Cron job removed", "")
+}
+
+func (h *handler) addDomain(w http.ResponseWriter, r *http.Request) {
+	h.act(w, r, http.MethodPost, projectPath(r)+"/domains", map[string]string{"host": field(r, "host"), "service": field(r, "service")},
+		"Domain added; create the DNS record shown", "")
+}
+
+func (h *handler) startRun(w http.ResponseWriter, r *http.Request) {
+	code, b := h.call(r, http.MethodPost, servicePath(r)+"/runs", map[string]string{"ref": field(r, "ref")})
+	var out struct {
+		ID string `json:"id"`
+	}
+	if code/100 != 2 || json.Unmarshal(b, &out) != nil {
+		h.refuse(w, code, apiError(b))
+		return
+	}
+	h.done(w, "Run started", "/app/runs/"+url.PathEscape(out.ID))
+}
+
+func (h *handler) removePasskey(w http.ResponseWriter, r *http.Request) {
+	id, err := base64.RawURLEncoding.DecodeString(r.PathValue("id"))
+	if err == nil {
+		err = h.DB.RemovePasskey(r.Context(), id)
+	}
+	if err != nil {
+		if !errors.Is(err, db.ErrLastPasskey) && !errors.Is(err, db.ErrNotFound) {
+			h.Log.Error("remove passkey", "err", err)
+		}
+		h.refuse(w, http.StatusConflict, err.Error())
+		return
+	}
+	h.audit(r, "passkey.remove", nil)
+	h.done(w, "Passkey removed", "/app/settings")
+}
+
+// connectGitHub starts GitHub's app-manifest flow and goes to it.
+func (h *handler) connectGitHub(w http.ResponseWriter, r *http.Request) {
+	code, b := h.call(r, http.MethodGet, "/v1/github/manifest", nil)
+	var out struct {
+		SetupURL string `json:"setup_url"`
+	}
+	if code != http.StatusOK || json.Unmarshal(b, &out) != nil {
+		h.refuse(w, http.StatusConflict, "GitHub is off: start the server with --public-url")
+		return
+	}
+	u := out.SetupURL
+	if org := field(r, "org"); org != "" {
+		u += "&org=" + url.QueryEscape(org)
+	}
+	h.done(w, "Opening GitHub", u)
+}

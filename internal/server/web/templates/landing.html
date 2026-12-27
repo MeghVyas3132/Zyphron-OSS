@@ -1,0 +1,103 @@
+{{define "title"}}Zyphron – your own cloud, on your own server{{end}}
+{{define "head"}}<meta name="description" content="Zyphron runs your apps on your own Linux server. A release can start with a small share of your visitors, and is taken back if it does worse than the version already live.">
+<meta property="og:title" content="Bad deploys turn back on their own">
+<meta property="og:description" content="Zyphron turns your Linux server into your own cloud, with releases that judge themselves.">
+<script src="{{asset "landing.js"}}" defer></script>{{end}}
+{{define "body"}}<body class="landing">
+<a class="skip" href="#main">Skip to the page</a>
+<header class="bar">
+  <a class="wordmark" href="/" translate="no">{{template "mark"}}Zyphron</a>
+  <nav aria-label="Site"><a href="#today">What works today</a><a href="#install">Install</a><a href="https://github.com/MeghVyas3132/Zyphron-OSS">GitHub</a><a class="login" href="/login">Log in</a></nav>
+</header>
+<main id="main">
+<section class="hero tiles">
+  <div class="hero-text">
+    <h1>Bad deploys turn back on their own</h1>
+    <p>Zyphron runs your apps on your own Linux server. A release can start with a small share of your visitors. If it does worse than the version already live, it is taken back.</p>
+  </div>
+  <div class="sim" id="sim">
+    <div class="sim-board">
+      <svg id="sim-track" role="img" aria-label="Two tracks. Visitors reach the live version on the upper one; a set of points sends a share of them to the new version on the lower one."></svg>
+      <div class="sim-plate" id="plate-live"><b id="live-name">v41</b><span id="live-share">100% of visitors</span></div>
+      <div class="sim-plate" id="plate-new" data-mode="empty"><b id="new-name">Next release</b><span id="new-share">Nothing here yet</span></div>
+    </div>
+    <div class="sim-desk">
+      <div class="sim-buttons">
+        <button type="button" class="button" id="send-bad">Send a broken release</button>
+        <button type="button" class="button quiet" id="send-good">Send a good one</button>
+        <button type="button" class="button quiet" id="sim-pause" aria-pressed="false">Pause</button>
+      </div>
+      <div class="register"><table><caption>What Zyphron writes down</caption><tbody id="register" aria-live="polite"><tr><td>v41</td><td>Live. Send a release to see it judged.</td></tr></tbody></table></div>
+      <p class="small">A simulation, sped up. The steps and limits are the agent’s real defaults: 5, 25, 50, then 100% of visitors, and back if server errors pass 1% or twice the live version’s.</p>
+    </div>
+  </div>
+</section>
+
+<section class="push">
+  <h2>You push. The rest is a line with five stops.</h2>
+  <ol class="stops">
+    <li><h3>Push</h3><p>To your deploy branch on GitHub. There is no workflow file to write.</p></li>
+    <li><h3>Test</h3><p>Your own test suite runs. If it fails, the line ends here and nothing ships.</p></li>
+    <li><h3>Build</h3><p>From your Dockerfile, or from the framework Zyphron finds, without root.</p></li>
+    <li><h3>Prove</h3><p>As a canary, the new version takes real visitors next to the live one, 5% at first.</p></li>
+    <li><h3>Live</h3><p>It takes over. If it goes wrong in the minutes after, it is taken back.</p></li>
+  </ol>
+  <p class="push-pr">Open a pull request instead and it gets its own address, such as <code>pr-42-shop.your-domain</code>, until you close it.</p>
+</section>
+
+<section class="off tiles">
+  <div class="off-text"><h2>Turn Zyphron off. Your visitors won’t notice.</h2>
+  <p>Visitors go through Caddy straight to your apps, never through Zyphron’s server. A small agent on the machine holds the last instructions and keeps carrying them out. If the dashboard is down in the middle of a bad release, the release still turns back.</p></div>
+  <figure><svg class="off-map" viewBox="0 0 640 240" role="img" aria-label="Visitors reach Caddy and then your apps on a lit track. Zyphron’s server sits on an unlit siding joined to the agent.">
+    <path class="bed" d="M0 60H640"/><path class="lamps" data-mode="lit" d="M6 60H640"/>
+    <path class="bed" d="M300 60 380 180H640"/><path class="lamps" data-mode="off" d="M306 69 380 180H640"/>
+    <g class="stop"><circle cx="160" cy="60" r="13"/><circle cx="480" cy="60" r="13"/><circle cx="380" cy="180" r="13"/><circle cx="560" cy="180" r="13" class="is-off"/></g>
+    <g class="label"><text x="4" y="30">Visitors</text><text x="160" y="104" text-anchor="middle">Caddy</text><text x="480" y="30" text-anchor="middle">Your apps</text><text x="380" y="224" text-anchor="middle">Agent</text><text x="560" y="224" text-anchor="middle">Zyphron, off</text></g>
+  </svg></figure>
+</section>
+
+<section class="move">
+  <div><h2>Move in while everything is running</h2>
+  <p>Already have a server full of Docker Compose projects? Zyphron reads what is running, starts each web service again beside the old one, and moves its visitors over. Databases stay exactly where they are. They are adopted, backed up and watched, and never restarted.</p></div>
+  <div class="move-proof">
+    <pre><code>zyphron import compose shop --into shop
+zyphron import compose shop --into shop --apply</code></pre>
+    <p>The first command only shows the plan.</p>
+    <p>In our rehearsal, a whole server moved in under constant load. It served <b>18,648 requests and failed none</b>, and its database never restarted. <a href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/test/rehearsal/migration.sh">Read the rehearsal script</a></p>
+  </div>
+</section>
+
+<section class="today" id="today">
+  <h2>What works today, and what doesn’t yet</h2>
+  <div class="ledger">
+    <div><h3>Built and tested</h3><ul>
+      <li>Canary, blue-green and rolling releases that roll back on errors or slowness</li>
+      <li>Tests, builds and previews for every push and pull request</li>
+      <li>HTTPS for your own domains, once their DNS points here</li>
+      <li>Encrypted backups to another place, restored on a schedule to prove they work</li>
+      <li>Cron jobs, volumes, memory limits that rise after a crash</li>
+      <li>Emails that give the reason: the error rate, the limit, the release</li>
+      <li>A second machine that checks your sites from outside</li>
+      <li>Zyphron releasing itself, and taking itself back</li>
+    </ul></div>
+    <div><h3>Planned</h3><ul class="planned">
+      <li>Managed databases, buckets, queues and functions</li>
+      <li>Incident timelines, error budgets and a status page</li>
+      <li>Traces, load tests and chaos tests</li>
+      <li>A second server to fail over to</li>
+      <li>Rebuilding a whole server from its backups with one command</li>
+    </ul></div>
+  </div>
+</section>
+
+<section class="install tiles" id="install">
+  <div><h2>One binary on a server you own</h2>
+  <p>Ubuntu 22.04 or 24.04, or Debian 12 or 13, with Docker. ARM and x86. 2&nbsp;GB of memory is enough to deploy images, 4&nbsp;GB to build them too. It sends no telemetry.</p></div>
+  <div><p>The first release isn’t out yet. Until it is, build from source:</p>
+    <pre><code>git clone https://github.com/MeghVyas3132/Zyphron-OSS
+cd Zyphron-OSS && make build</code></pre>
+    <p class="links"><a class="button" href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/docs/INSTALL.md">Read the install guide</a><a class="button quiet" href="https://github.com/MeghVyas3132/Zyphron-OSS">See the code</a></p></div>
+</section>
+</main>
+<footer class="foot"><p>Zyphron is open source under the Apache License 2.0. Every feature is in it; there is no paid edition.</p><p><a href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/docs/ROADMAP.md">Roadmap</a><a href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/SECURITY.md">Report a security problem</a><a href="/login">Log in</a></p></footer>
+</body>{{end}}

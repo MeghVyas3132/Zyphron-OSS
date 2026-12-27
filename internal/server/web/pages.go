@@ -1,0 +1,800 @@
+package web
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"math"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/domains"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/version"
+)
+
+// page is what every template gets.
+type page struct {
+	Title string
+	Nav   string // the current section of the top bar
+	Lite  bool
+	Data  any
+}
+
+func (h *handler) show(w http.ResponseWriter, name, title, nav string, data any) {
+	h.render(w, http.StatusOK, name, page{Title: title, Nav: nav, Lite: h.Lite, Data: data})
+}
+
+func (h *handler) parse() error {
+	funcs := template.FuncMap{
+		"asset": func(name string) (string, error) {
+			sum, ok := h.assets[name]
+			if !ok {
+				return "", fmt.Errorf("no asset %q: run npm run build in web/", name)
+			}
+			return "/static/" + name + "?v=" + sum, nil
+		},
+		"icon":     icon,
+		"ago":      ago,
+		"stamp":    func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+		"day":      func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") },
+		"took":     took,
+		"image":    shortImage,
+		"sha":      func(s string) string { return s[:min(len(s), 7)] },
+		"pct":      func(f float64) string { return strconv.FormatFloat(math.Round(f*1000)/10, 'f', -1, 64) + "%" },
+		"gb":       func(b uint64) string { return fmt.Sprintf("%.1f", float64(b)/(1<<30)) },
+		"used":     func(total, free uint64) uint64 { return total - min(free, total) },
+		"num":      func(m map[string]float64, k string) float64 { return m[k] },
+		"has":      func(m map[string]float64, k string) bool { _, ok := m[k]; return ok },
+		"mode":     eventMode,
+		"join":     strings.Join,
+		"kindof":   kindName,
+		"sentence": sentence,
+		"status":   statusName,
+		"b64":      func(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) },
+		"version":  func() string { return version.Version },
+		"add":      func(a, b int) int { return a + b },
+	}
+	h.pages = map[string]*template.Template{}
+	for name, layout := range map[string]string{"landing": "public", "login": "public", "passkey": "public",
+		"notfound": "app", "overview": "app", "project": "app", "service": "app", "runs": "app", "run": "app",
+		"activity": "app", "settings": "app"} {
+		t, err := template.New(name).Funcs(funcs).ParseFS(templateFiles, "templates/"+layout+".html", "templates/parts.html", "templates/"+name+".html")
+		if err != nil {
+			return err
+		}
+		h.pages[name] = t
+	}
+	return nil
+}
+
+// ---- wording ----
+
+func ago(t time.Time) string {
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return plural(int(d.Minutes()), "minute") + " ago"
+	case d < 24*time.Hour:
+		return plural(int(d.Hours()), "hour") + " ago"
+	case d < 30*24*time.Hour:
+		return plural(int(d.Hours()/24), "day") + " ago"
+	}
+	return t.UTC().Format("2 Jan 2006")
+}
+
+func plural(n int, unit string) string {
+	if n == 1 {
+		return "1 " + unit
+	}
+	return strconv.Itoa(n) + " " + unit + "s"
+}
+
+func took(from time.Time, to *time.Time) string {
+	end := time.Now()
+	if to != nil {
+		end = *to
+	}
+	d := end.Sub(from).Round(time.Second)
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm %ds", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
+}
+
+// shortImage is an image reference as people read it: the registry and most of
+// a digest left out.
+func shortImage(ref string) string {
+	name, digest, pinned := strings.Cut(ref, "@sha256:")
+	if i := strings.Index(name, "/"); i > 0 && strings.ContainsAny(name[:i], ".:") {
+		name = name[i+1:]
+	}
+	if pinned {
+		return name + "@" + digest[:min(len(digest), 10)]
+	}
+	return name
+}
+
+var kindNames = map[string]string{
+	release.KindStarted: "Release started", release.KindStep: "Traffic moved", release.KindPromoted: "Promoted",
+	release.KindRolledBack: "Rolled back", release.KindFailed: "Release failed", release.KindPaused: "Paused",
+	release.KindResumed: "Resumed", release.KindLowTraffic: "Low traffic",
+	release.KindStableUnhealthy: "Live version unhealthy", release.KindStableRecovered: "Live version recovered",
+	"incident.oom": "Out of memory", "incident.site_down": "Site down", "incident.agent_silent": "Agent silent",
+	"incident.watch_silent": "Outside monitor silent", "incident.adopted_missing": "Adopted container missing",
+	"incident.adopted_drift": "Adopted container changed", "incident.adopted_down": "Adopted container down",
+	"incident.adopted_settings": "Settings not applied", "resource.raised": "Memory limit raised",
+	"host.memory_low": "Host memory low", "host.disk_low": "Disk low", "host.cpu_pressure": "CPU pressure",
+	"cert.expiring": "Certificate expiring", "cert.expired": "Certificate expired",
+	"cron.failed": "Cron job failed", "cron.skipped": "Cron job skipped",
+	"backup.failed": "Backup failed", "backup.test_failed": "Backup test failed",
+	domains.KindVerified: "Domain verified", domains.KindFailing: "Domain failing", domains.KindUnrouted: "Domain unrouted",
+	"preview.closed": "Preview removed", "preview.evicted": "Preview replaced",
+	"notify.email_failed": "Email not sent", "github.report_failed": "GitHub not updated",
+}
+
+func kindName(kind string) string {
+	base, resolved := strings.CutSuffix(kind, ".resolved")
+	n, ok := kindNames[base]
+	if !ok {
+		n = strings.NewReplacer(".", " ", "_", " ").Replace(base)
+	}
+	if resolved {
+		n = "Resolved: " + strings.ToLower(n[:1]) + n[1:]
+	}
+	return n
+}
+
+// eventMode is the lamp beside an event: go, stop, wait or "" for none.
+func eventMode(kind string) string {
+	switch {
+	case strings.HasSuffix(kind, ".resolved"), kind == release.KindPromoted, kind == release.KindStableRecovered, kind == domains.KindVerified:
+		return "go"
+	case kind == release.KindRolledBack, kind == release.KindFailed, kind == "cert.expired", kind == domains.KindUnrouted,
+		strings.HasSuffix(kind, "failed"), strings.HasPrefix(kind, "incident."):
+		return "stop"
+	case strings.HasPrefix(kind, "host."), strings.HasPrefix(kind, "cert."), kind == domains.KindFailing, kind == release.KindPaused,
+		kind == "cron.skipped", kind == release.KindLowTraffic:
+		return "wait"
+	}
+	return ""
+}
+
+// sentence starts a message with a capital, unless it starts with an address
+// or a name.
+func sentence(s string) string {
+	word, _, _ := strings.Cut(s, " ")
+	if word == "" || word[0] < 'a' || word[0] > 'z' || strings.ContainsAny(word, ":/.-_0123456789") {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+var statusNames = map[string]string{"rolled_back": "Rolled back", "releasing": "Releasing", "promoted": "Promoted"}
+
+func statusName(s string) string {
+	if n, ok := statusNames[s]; ok {
+		return n
+	}
+	if s == "" {
+		return ""
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// ---- what the pages show ----
+
+// line is a service as the overview and its own page draw it: traffic from
+// its address to the version that serves, and to the one being released.
+type line struct {
+	Project   string
+	Name      string
+	Hosts     []string
+	Worker    bool // no port: nothing is routed to it
+	Stack     string
+	Replicas  int
+	Stable    *compile.Release
+	Candidate *compile.Release
+	Strategy  string // of the release in progress
+	Weight    int    // percent of traffic the candidate gets
+	Paused    bool
+	Numbers   map[string]float64 // the release's latest measurements
+	Problem   string             // what is wrong with it now ("" for nothing)
+	Preview   int                // pull request number
+}
+
+// Mode is the line's lamp.
+func (l line) Mode() string {
+	switch {
+	case l.Problem != "":
+		return "stop"
+	case l.Candidate != nil:
+		return "wait"
+	case l.Stable != nil:
+		return "go"
+	}
+	return "off"
+}
+
+// State says the same in words.
+func (l line) State() string {
+	switch {
+	case l.Problem != "":
+		return l.Problem
+	case l.Candidate != nil && l.Paused:
+		return fmt.Sprintf("Paused at %d%%", l.Weight)
+	case l.Candidate != nil && l.Weight > 0:
+		return fmt.Sprintf("Releasing, %d%% on the new version", l.Weight)
+	case l.Candidate != nil:
+		return "Getting the new version ready"
+	case l.Stable != nil && l.Worker:
+		return "Running"
+	case l.Stable != nil:
+		return "Live"
+	}
+	return "Not deployed yet"
+}
+
+type board struct {
+	Projects []boardProject
+	Problems []compile.StoredEvent
+}
+
+type boardProject struct {
+	Name     string
+	Lines    []line
+	Previews []line
+	Adopted  []adoptedLine
+}
+
+type adoptedLine struct {
+	plan.Adopted
+	Hosts   []string
+	Problem string
+}
+
+// Mode is the container's lamp.
+func (a adoptedLine) Mode() string {
+	if a.Problem != "" {
+		return "stop"
+	}
+	return "go"
+}
+
+// board reads every project (or only one) as it stands.
+func (h *handler) board(ctx context.Context, only string) (board, compile.Snapshot, error) {
+	var b board
+	snap, err := h.DB.Snapshot(ctx)
+	if err != nil {
+		return b, snap, err
+	}
+	hosts := map[string][]string{} // by plan service or container name
+	p, err := h.DB.LatestPlan(ctx)
+	if err != nil && !errors.Is(err, db.ErrNoPlan) {
+		return b, snap, err
+	}
+	for _, r := range p.Routes {
+		for _, u := range r.Upstreams {
+			hosts[u.Service] = append(hosts[u.Service], r.Hosts...)
+		}
+	}
+	if b.Problems, err = h.DB.OpenProblems(ctx); err != nil {
+		return b, snap, err
+	}
+	problems := map[string]string{}
+	for _, e := range b.Problems {
+		if e.Service != "" && strings.HasPrefix(e.Kind, "incident.") {
+			problems[e.Service] = kindName(e.Kind)
+		}
+	}
+	for _, proj := range snap.Projects {
+		if only != "" && proj.Name != only {
+			continue
+		}
+		bp := boardProject{Name: proj.Name}
+		for _, s := range proj.Services {
+			id := proj.Name + "-" + s.Name
+			l := line{Project: proj.Name, Name: s.Name, Hosts: hosts[id], Worker: s.Port == 0, Stack: s.Stack, Replicas: max(s.Replicas, 1),
+				Stable: s.Stable, Candidate: s.Candidate, Problem: problems[id], Preview: s.PreviewPR}
+			if s.Candidate != nil {
+				if err := h.progress(ctx, &l, s); err != nil {
+					return b, snap, err
+				}
+			}
+			if s.PreviewPR != 0 {
+				bp.Previews = append(bp.Previews, l)
+			} else {
+				bp.Lines = append(bp.Lines, l)
+			}
+		}
+		for _, a := range proj.Adopted {
+			bp.Adopted = append(bp.Adopted, adoptedLine{Adopted: a, Hosts: hosts[a.Name], Problem: problems[a.Name]})
+		}
+		b.Projects = append(b.Projects, bp)
+	}
+	return b, snap, nil
+}
+
+// progress fills in how far the release in progress is, from its events.
+func (h *handler) progress(ctx context.Context, l *line, s compile.Service) error {
+	l.Strategy = strategyOf(s)
+	evs, err := h.DB.RecentEvents(ctx, db.EventFilter{Service: l.Project + "-" + l.Name, Release: s.Candidate.ID, Limit: 100})
+	if err != nil {
+		return err
+	}
+	weight, pausing := false, false
+	for _, e := range evs { // newest first
+		if w, ok := e.Numbers["weight"]; ok && !weight {
+			l.Weight, weight = int(w), true
+		}
+		if _, ok := e.Numbers["candidate_requests"]; ok && l.Numbers == nil {
+			l.Numbers = e.Numbers
+		}
+		if !pausing && (e.Kind == release.KindPaused || e.Kind == release.KindResumed) {
+			l.Paused, pausing = e.Kind == release.KindPaused, true
+		}
+	}
+	return nil
+}
+
+func strategyOf(s compile.Service) string {
+	if s.Candidate != nil && s.Candidate.Strategy != "" {
+		return s.Candidate.Strategy
+	}
+	return plan.Service{Strategy: s.Strategy, Replicas: s.Replicas}.EffectiveStrategy()
+}
+
+// markDown shows a service whose site does not answer from outside as such.
+func (b board) markDown(down []probe) {
+	for _, p := range down {
+		u, err := url.Parse(p.URL)
+		if err != nil {
+			continue
+		}
+		for _, proj := range b.Projects {
+			for i := range proj.Lines {
+				if l := &proj.Lines[i]; l.Problem == "" && slices.Contains(l.Hosts, u.Hostname()) {
+					l.Problem = "Down from outside"
+				}
+			}
+			for i := range proj.Adopted {
+				if a := &proj.Adopted[i]; a.Problem == "" && slices.Contains(a.Hosts, u.Hostname()) {
+					a.Problem = "Down from outside"
+				}
+			}
+		}
+	}
+}
+
+type probe struct {
+	URL    string `json:"url"`
+	OK     bool   `json:"ok"`
+	Status int    `json:"status"`
+	MS     int64  `json:"ms"`
+	Error  string `json:"error"`
+}
+
+type overviewData struct {
+	board
+	Host        *plan.HostReading
+	AgentSeen   time.Time
+	AgentEver   bool
+	AgentLate   bool
+	AgentErrors map[string]string
+	WatchSeen   time.Time
+	Probes      []probe
+	Down        []probe
+	Recent      []compile.StoredEvent
+	GivenMB     int // memory limits handed out
+	OfMB        int
+}
+
+func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	b, snap, err := h.board(ctx, "")
+	if err != nil {
+		h.oops(w, "read the projects", err)
+		return
+	}
+	d := overviewData{board: b, OfMB: h.AllocatableMB}
+	if d.AgentSeen, d.AgentEver, err = h.DB.AgentLastSeen(ctx); err != nil {
+		h.oops(w, "read the agent's status", err)
+		return
+	}
+	d.AgentLate = time.Since(d.AgentSeen) > 3*time.Minute
+	if st, err := h.DB.AgentStatus(ctx); err == nil {
+		d.Host, d.AgentErrors = st.Host, st.Errors
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		h.oops(w, "read the agent's status", err)
+		return
+	}
+	body, seen, err := h.DB.WatchHeartbeat(ctx)
+	if err != nil {
+		h.oops(w, "read the outside monitor's report", err)
+		return
+	}
+	if body != nil {
+		var hb struct {
+			Probes []probe `json:"probes"`
+		}
+		if err := json.Unmarshal(body, &hb); err != nil {
+			h.Log.Error("watch heartbeat", "err", err)
+		}
+		d.WatchSeen, d.Probes = seen, hb.Probes
+		for _, p := range hb.Probes {
+			if !p.OK {
+				d.Down = append(d.Down, p)
+			}
+		}
+		b.markDown(d.Down)
+	}
+	for _, p := range snap.Projects {
+		for _, s := range p.Services {
+			versions := 0
+			for _, v := range []*compile.Release{s.Stable, s.Candidate} {
+				if v != nil {
+					versions++
+				}
+			}
+			d.GivenMB += versions * max(s.Replicas, 1) * compile.Memory(s, h.Base)
+		}
+	}
+	if d.Recent, err = h.DB.RecentEvents(ctx, db.EventFilter{Limit: 8}); err != nil {
+		h.oops(w, "read the activity", err)
+		return
+	}
+	h.show(w, "overview", "Overview", "overview", d)
+}
+
+type domainRow struct {
+	domains.Domain
+	Record domains.Record
+}
+
+type projectData struct {
+	boardProject
+	Domains    []domainRow
+	Cloudflare bool
+	HasPort    bool
+	Runs       []db.Run
+	Lite       bool
+}
+
+func (h *handler) project(w http.ResponseWriter, r *http.Request) {
+	ctx, name := r.Context(), r.PathValue("p")
+	b, snap, err := h.board(ctx, name)
+	if err != nil {
+		h.oops(w, "read the project", err)
+		return
+	}
+	if len(b.Projects) == 0 {
+		h.notFound(w, r, "There is no project called "+name+".")
+		return
+	}
+	d := projectData{boardProject: b.Projects[0], Lite: h.Lite}
+	d.HasPort = slices.ContainsFunc(d.Lines, func(l line) bool { return !l.Worker })
+	for _, p := range snap.Projects {
+		if p.Name == name {
+			d.Cloudflare = p.Cloudflare
+		}
+	}
+	// The API knows which DNS record each domain needs.
+	code, body := h.call(r, http.MethodGet, "/v1/projects/"+name+"/domains", nil)
+	if code != http.StatusOK {
+		h.oops(w, "read the domains", errors.New(apiError(body)))
+		return
+	}
+	if err := json.Unmarshal(body, &d.Domains); err != nil {
+		h.oops(w, "read the domains", err)
+		return
+	}
+	if d.Runs, err = h.DB.Runs(ctx, name, 6); err != nil {
+		h.oops(w, "read the runs", err)
+		return
+	}
+	h.show(w, "project", name, "overview", d)
+}
+
+type serviceData struct {
+	line
+	Service     compile.Service
+	MemoryMB    int
+	Releases    []compile.ReleaseRecord
+	Events      []compile.StoredEvent
+	Steps       []step
+	Policy      plan.ReleasePolicy
+	ErrorLimit  float64 // the 5xx share that rolls the release back
+	P95Limit    float64 // ms; 0 when the live version has no traffic to compare with
+	EnvNames    []string
+	Repo        string
+	Branch      string
+	GitHub      bool
+	Lite        bool
+	SelfProject bool
+}
+
+type step struct {
+	Percent int
+	Mode    string // done, now or ""
+}
+
+func (h *handler) service(w http.ResponseWriter, r *http.Request) {
+	ctx, project, name := r.Context(), r.PathValue("p"), r.PathValue("s")
+	b, snap, err := h.board(ctx, project)
+	if err != nil {
+		h.oops(w, "read the service", err)
+		return
+	}
+	d := serviceData{Lite: h.Lite, GitHub: h.GitHub != nil, SelfProject: project == "zyphron" && name == "server"}
+	found := false
+	for _, p := range b.Projects {
+		for _, l := range slices.Concat(p.Lines, p.Previews) {
+			if l.Name == name {
+				d.line, found = l, true
+			}
+		}
+	}
+	if !found {
+		h.notFound(w, r, "There is no service called "+project+"/"+name+".")
+		return
+	}
+	for _, p := range snap.Projects {
+		for _, s := range p.Services {
+			if p.Name == project && s.Name == name {
+				d.Service = s
+			}
+		}
+	}
+	d.MemoryMB = compile.Memory(d.Service, h.Base)
+	for k := range d.Service.Env {
+		d.EnvNames = append(d.EnvNames, k)
+	}
+	slices.Sort(d.EnvNames)
+	d.Service.Env = nil // values never reach a template
+	d.Policy = plan.DefaultReleasePolicy()
+	if d.Service.Policy != nil {
+		d.Policy = *d.Service.Policy
+	}
+	if d.Candidate != nil && d.Strategy == plan.StrategyCanary {
+		for _, s := range d.Policy.CanarySteps {
+			st := step{Percent: s}
+			switch {
+			case s < d.Weight:
+				st.Mode = "done"
+			case s == d.Weight:
+				st.Mode = "now"
+			}
+			d.Steps = append(d.Steps, st)
+		}
+	}
+	d.ErrorLimit = max(d.Policy.MaxErrorRate, d.Policy.ErrorRateFactor*d.Numbers["stable_error_rate"])
+	if p95 := d.Numbers["stable_p95_ms"]; p95 > 0 {
+		d.P95Limit = d.Policy.P95Factor*p95 + float64(d.Policy.P95SlackMS)
+	}
+	if d.Releases, err = h.DB.Releases(ctx, project, name); err != nil {
+		h.oops(w, "read the releases", err)
+		return
+	}
+	d.Releases = d.Releases[:min(len(d.Releases), 20)]
+	if d.Events, err = h.DB.RecentEvents(ctx, db.EventFilter{Service: project + "-" + name, Limit: 15}); err != nil {
+		h.oops(w, "read the activity", err)
+		return
+	}
+	if d.Repo, d.Branch, err = h.DB.RepoFor(ctx, project, name); err != nil {
+		h.oops(w, "read the repository", err)
+		return
+	}
+	h.show(w, "service", project+"/"+name, "overview", d)
+}
+
+func (h *handler) runs(w http.ResponseWriter, r *http.Request) {
+	runs, err := h.DB.Runs(r.Context(), r.URL.Query().Get("project"), 50)
+	if err != nil {
+		h.oops(w, "read the runs", err)
+		return
+	}
+	h.show(w, "runs", "Runs", "runs", map[string]any{"Runs": runs, "Project": r.URL.Query().Get("project"), "Lite": h.Lite})
+}
+
+type runData struct {
+	db.Run
+	Active bool
+}
+
+func active(status string) bool { return status == "queued" || status == "running" }
+
+func (h *handler) run(w http.ResponseWriter, r *http.Request) {
+	run, err := h.DB.GetRun(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		h.notFound(w, r, "There is no run "+r.PathValue("id")+".")
+		return
+	}
+	if err != nil {
+		h.oops(w, "read the run", err)
+		return
+	}
+	h.show(w, "run", "Run "+run.ID, "runs", runData{Run: run, Active: active(run.Status)})
+}
+
+const activityPage = 50
+
+func (h *handler) activity(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+	f := db.EventFilter{Service: q.Get("service"), Kinds: q.Get("show"), Before: max(before, 0), Limit: activityPage + 1}
+	evs, err := h.DB.RecentEvents(r.Context(), f)
+	if err != nil {
+		h.oops(w, "read the activity", err)
+		return
+	}
+	var older int64
+	if len(evs) > activityPage {
+		evs = evs[:activityPage]
+		older = evs[activityPage-1].Seq
+	}
+	h.show(w, "activity", "Activity", "activity", map[string]any{"Events": evs, "Older": older, "Show": f.Kinds, "Service": f.Service, "Before": f.Before})
+}
+
+type settingsData struct {
+	Passkeys  []db.Passkey
+	URL       string
+	Domain    string
+	PublicIPs []string
+	MailTo    string
+	Lite      bool
+	GitHubOn  bool
+	GitHubApp string // slug, once set up
+	GitHubURL string
+	AgentSeen time.Time
+	AgentEver bool
+	WatchSeen time.Time
+	WatchEver bool
+	OfMB      int
+	DefaultMB int
+}
+
+func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	d := settingsData{URL: h.URL, Domain: h.Base.Domain, MailTo: h.MailTo, Lite: h.Lite, GitHubOn: h.GitHub != nil,
+		OfMB: h.AllocatableMB, DefaultMB: h.Base.DefaultMemoryMB}
+	for _, ip := range h.Base.PublicIPs() {
+		d.PublicIPs = append(d.PublicIPs, ip.String())
+	}
+	var err error
+	if d.Passkeys, err = h.DB.Passkeys(ctx); err != nil {
+		h.oops(w, "read the passkeys", err)
+		return
+	}
+	if h.GitHub != nil {
+		if c, err := h.GitHub.Credentials(ctx); err == nil {
+			d.GitHubApp, d.GitHubURL = c.Slug, strings.TrimRight(c.HTMLURL, "/")+"/installations/new"
+		}
+	}
+	if d.AgentSeen, d.AgentEver, err = h.DB.AgentLastSeen(ctx); err != nil {
+		h.oops(w, "read the agent's status", err)
+		return
+	}
+	if d.WatchSeen, d.WatchEver, err = h.DB.WatchLastSeen(ctx); err != nil {
+		h.oops(w, "read the outside monitor's status", err)
+		return
+	}
+	h.show(w, "settings", "Settings", "settings", d)
+}
+
+// ---- live updates ----
+
+// stream tells the page when something changed; the page then asks for itself
+// again. Events are named, so a browser reconnects on its own.
+func (h *handler) stream(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := h.streamContext(r)
+	defer cancel()
+	send, ok := sse(w)
+	if !ok {
+		return
+	}
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	last, _ := h.DB.ChangeMark(ctx)
+	send("", "ready", "")
+	for beat := 1; ; beat++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		mark, err := h.DB.ChangeMark(ctx)
+		switch {
+		case err == nil && mark != last:
+			last = mark
+			send("", "changed", "")
+		case beat%10 == 0:
+			send("", "beat", "") // keeps proxies from closing a quiet stream
+		}
+	}
+}
+
+// runLogs streams a run's output from the last line the page has seen until
+// the run ends.
+func (h *handler) runLogs(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	after, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	ctx, cancel := h.streamContext(r)
+	defer cancel()
+	if _, err := h.DB.GetRun(ctx, id); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	send, ok := sse(w)
+	if !ok {
+		return
+	}
+	for {
+		// Read the status first: output stored before a run ended is then
+		// always read after it.
+		run, err := h.DB.GetRun(ctx, id)
+		if err != nil {
+			return
+		}
+		chunks, err := h.DB.RunLogs(ctx, id, after)
+		if err != nil {
+			return
+		}
+		for _, c := range chunks {
+			after = c.Seq
+			b, _ := json.Marshal(map[string]string{"step": c.Step, "text": strings.ToValidUTF8(string(c.Data), "\uFFFD")})
+			send(strconv.FormatInt(c.Seq, 10), "log", string(b))
+		}
+		if len(chunks) > 0 {
+			continue
+		}
+		if !active(run.Status) {
+			send("", "end", "")
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func sse(w http.ResponseWriter) (func(id, event, data string), bool) {
+	rc := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	if err := rc.Flush(); err != nil {
+		return nil, false
+	}
+	return func(id, event, data string) {
+		if id != "" {
+			_, _ = fmt.Fprintf(w, "id: %s\n", id)
+		}
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+		_ = rc.Flush()
+	}, true
+}
+
+// icon draws a Lucide icon from the sprite.
+func icon(name string) template.HTML {
+	return template.HTML(`<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#` + template.HTMLEscapeString(name) + `"/></svg>`) //nolint:gosec // names come from the templates
+}

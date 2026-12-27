@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -36,7 +38,13 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/domains"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/watchdog"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/web"
 )
+
+const defaultDBPassword = "/etc/zyphron/secrets/postgres-password" //nolint:gosec // a path
+
+// defaultServerEnvFile holds settings only the server's unit reads.
+const defaultServerEnvFile = "/etc/zyphron/server.env"
 
 // defaultDB is the bootstrap Postgres from system.yaml; the password comes from
 // --db-password-file so it never appears in argv or shell history.
@@ -84,8 +92,16 @@ func newServerCmd() *cobra.Command {
 	var pipe pipelineSettings
 	var publicURL, keyFile, publicIP, dnsSettingsPath, dnsSecretPath, profile string
 	var self compile.SelfHost
+	var dashboardURL string
+	var noLanding bool
 	open := func(ctx context.Context) (*db.DB, error) {
-		u, err := dbURL(rawDB, dbPasswordFile)
+		pw := dbPasswordFile
+		if pw == "" && rawDB == defaultDB {
+			if _, err := os.Stat(defaultDBPassword); err == nil {
+				pw = defaultDBPassword // the install's own database
+			}
+		}
+		u, err := dbURL(rawDB, pw)
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +109,7 @@ func newServerCmd() *cobra.Command {
 	}
 	cmd := &cobra.Command{
 		Use:   "server",
-		Short: "Run the Zyphron server (API, state, scheduler)",
+		Short: "Run the Zyphron server (dashboard, API, state, scheduler)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if profile != agent.ProfileLite && profile != agent.ProfileFull {
@@ -196,7 +212,22 @@ func newServerCmd() *cobra.Command {
 			if hook != nil {
 				hook.PRs = releaser // a closed pull request's preview is removed
 			}
-			boot.ready(handler)
+			cfg := web.Config{DB: d, API: handler, Base: base, URL: dashboardURL, NoLanding: noLanding, Lite: lite, GitHub: gh,
+				MailTo: mail.to, AllocatableMB: allocatable(allocMB), Done: ctx.Done(), Log: log}
+			if notifier == nil {
+				cfg.MailTo = ""
+			}
+			if cfg.URL == "" {
+				cfg.URL = web.DefaultURL(base, listen)
+				if base.Domain != "" && base.Domain != "localhost" {
+					cfg.AlsoURLs = []string{"https://" + base.Host("zyphron")} // Zyphron's own project
+				}
+			}
+			pages, err := web.New(cfg)
+			if err != nil {
+				return err
+			}
+			boot.ready(pages)
 			log.Info("zyphron server ready")
 			select {
 			case err := <-errc:
@@ -219,6 +250,8 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&profile, "profile", envOr("ZYPHRON_PROFILE", agent.ProfileFull), "install profile: lite (deploys images only) or full (builds too) (or ZYPHRON_PROFILE)")
 	cmd.Flags().StringVar(&domain, "domain", envOr("ZYPHRON_DOMAIN", "localhost"), "base domain: projects answer at <project>.<domain> (or ZYPHRON_DOMAIN)")
 	cmd.Flags().StringVar(&publicIP, "public-ip", os.Getenv("ZYPHRON_PUBLIC_IP"), "the server's public IPs, comma separated (v4,v6): custom domains may point at any; alone (no --domain), projects answer at <project>.<first ip>.sslip.io (or ZYPHRON_PUBLIC_IP)")
+	cmd.PersistentFlags().StringVar(&dashboardURL, "dashboard-url", os.Getenv("ZYPHRON_DASHBOARD_URL"), "where you open the dashboard; passkeys are bound to its host (default https://<domain>, or http://localhost:<port> without one) (or ZYPHRON_DASHBOARD_URL)")
+	cmd.Flags().BoolVar(&noLanding, "no-landing", os.Getenv("ZYPHRON_NO_LANDING") != "", "send / to the login page instead of showing Zyphron's landing page (or ZYPHRON_NO_LANDING=1)")
 	cmd.Flags().StringVar(&dnsSettingsPath, "dns-settings", defaultDNSSettings, "DNS settings from `zyphron dns set`: with Cloudflare, its token runs the per-project proxy switch")
 	cmd.Flags().StringVar(&dnsSecretPath, "dns-secret", defaultDNSSecret, "the DNS provider's secret, written by `zyphron dns set`")
 	cmd.Flags().StringVar(&network, "network", envOr("ZYPHRON_NETWORK", "zyphron"), "Docker network app containers join (the one Caddy is on) (or ZYPHRON_NETWORK)")
@@ -309,8 +342,65 @@ install's settings in --env-file, which the agent and server units read:
 	initCmd.Flags().StringVar(&envFile, "env-file", defaultEnvFile, "where the install's settings are written")
 	initCmd.Flags().StringVar(&masterKeyFile, "master-key-file", defaultMasterKey,
 		"key that seals stored credentials; created if missing, never replaced (back it up with the database)")
-	cmd.AddCommand(initCmd, newTokenCmd(open))
+	passkeyCmd := &cobra.Command{
+		Use:   "passkey",
+		Short: "Print a one-time link that adds a passkey for the dashboard",
+		Long: `Print a one-time link that adds a passkey for the dashboard.
+
+This is how the owner gets in the first time, and again after losing every
+passkey: the dashboard has no sign-up page. The link works once, for 15 minutes.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			u, err := dashboardFrom(dashboardURL, listen, defaultEnvFile, defaultServerEnvFile)
+			if err != nil {
+				return err
+			}
+			d, err := open(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			tok, err := d.CreatePasskeyLink(cmd.Context(), 15*time.Minute)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Open this within 15 minutes, on the device whose passkey you want to use:\n\n  %s/passkey/%s\n\n", u, tok)
+			return err
+		},
+	}
+	cmd.AddCommand(initCmd, newTokenCmd(open), passkeyCmd)
 	return cmd
+}
+
+// dashboardFrom is where the dashboard answers: as given, or from the install's
+// settings, which the server's unit reads and a command typed by hand does not.
+// Later files win, as in the unit.
+func dashboardFrom(given, listen string, envFiles ...string) (string, error) {
+	set := map[string]string{}
+	for _, f := range envFiles {
+		kv, err := readEnvFile(f)
+		if err != nil {
+			return "", fmt.Errorf("read the install's settings: %w (try sudo)", err)
+		}
+		maps.Copy(set, kv)
+	}
+	for _, k := range []string{"ZYPHRON_DOMAIN", "ZYPHRON_PUBLIC_IP", "ZYPHRON_DASHBOARD_URL"} {
+		if v := os.Getenv(k); v != "" {
+			set[k] = v
+		}
+	}
+	if given == "" {
+		given = set["ZYPHRON_DASHBOARD_URL"]
+	}
+	if given != "" {
+		return strings.TrimRight(given, "/"), nil
+	}
+	domain := set["ZYPHRON_DOMAIN"]
+	base, err := baseFrom(cmp.Or(domain, "localhost"), domain != "", set["ZYPHRON_PUBLIC_IP"])
+	if err != nil {
+		return "", err
+	}
+	return web.DefaultURL(base, listen), nil
 }
 
 // newTokenCmd issues tokens after init: e.g. one for the outside-in watcher.

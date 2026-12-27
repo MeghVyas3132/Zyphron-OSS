@@ -1,0 +1,117 @@
+{{define "body"}}{{with .Data}}{{$base := printf "/app/projects/%s/services/%s" .Project .Name}}
+<nav class="crumbs" aria-label="Where you are"><a href="/app/">Overview</a> <span aria-hidden="true">/</span> <a href="/app/projects/{{.Project}}">{{.Project}}</a></nav>
+<div class="page-head">
+  <div><h1>{{.Name}}</h1><p>{{template "lamp" .Mode}} {{.State}}{{if .Hosts}} at {{range $i, $h := .Hosts}}{{if $i}}, {{end}}<a href="https://{{$h}}" rel="noreferrer" target="_blank">{{$h}}</a>{{end}}{{end}}</p></div>
+  {{if not .Preview}}<div class="actions">{{if and .GitHub .Repo (not .Lite)}}<button class="btn" data-variant="outline" data-open="run">{{icon "hammer"}}Build and release</button>{{end}}<button class="btn" data-open="deploy">{{icon "rocket"}}Deploy an image</button></div>{{end}}
+</div>
+
+<div class="panel"><section class="panel-project"><h2 class="sr-only">Route</h2>
+  <div class="route"><span class="route-from">Visitors</span>{{template "track" .}}{{template "plates" .}}</div>
+  {{if .Candidate}}<div class="release">
+    {{if .Steps}}<ol class="steps" aria-label="Share of traffic on the new version">{{range .Steps}}<li data-mode="{{.Mode}}"{{if eq .Mode "now"}} aria-current="step"{{end}}>{{.Percent}}%</li>{{end}}</ol>{{end}}
+    {{if .Numbers}}<table class="compare"><caption class="sr-only">The new version against the live one</caption><thead><tr><td></td><th scope="col">Live</th><th scope="col">New</th><th scope="col">Rolls back above</th></tr></thead><tbody>
+      <tr><th scope="row">Server errors</th><td>{{pct (num .Numbers "stable_error_rate")}}</td><td><b>{{pct (num .Numbers "candidate_error_rate")}}</b></td><td>{{pct .ErrorLimit}}</td></tr>
+      <tr><th scope="row">95% answered within</th><td>{{printf "%.0f" (num .Numbers "stable_p95_ms")}}&nbsp;ms</td><td><b>{{printf "%.0f" (num .Numbers "candidate_p95_ms")}}&nbsp;ms</b></td><td>{{if .P95Limit}}{{printf "%.0f" .P95Limit}}&nbsp;ms{{else}}Needs live traffic{{end}}</td></tr>
+      <tr><th scope="row">Requests judged</th><td>{{printf "%.0f" (num .Numbers "stable_requests")}}</td><td><b>{{printf "%.0f" (num .Numbers "candidate_requests")}}</b></td><td></td></tr>
+    </tbody></table>{{else}}<p>No measurements yet. The first ones arrive once the new version has traffic.</p>{{end}}
+    <div class="actions">
+      <button class="btn" data-size="sm" hx-post="{{$base}}/promote" hx-swap="none" hx-confirm="All traffic goes to {{.Candidate.ID}} as soon as it is ready, without waiting for the remaining checks." data-title="Promote now?" data-yes="Promote now" data-tone="primary">Promote now</button>
+      {{if .Paused}}<button class="btn" data-variant="outline" data-size="sm" hx-post="{{$base}}/resume" hx-swap="none">Resume</button>{{else}}<button class="btn" data-variant="outline" data-size="sm" hx-post="{{$base}}/pause" hx-swap="none">Pause</button>{{end}}
+      <button class="btn" data-variant="destructive" data-size="sm" hx-post="{{$base}}/abort" hx-swap="none" hx-confirm="Traffic goes back to the live version and {{.Candidate.ID}} is stopped." data-title="Abort this release?" data-yes="Abort release">Abort</button>
+    </div>
+  </div>{{end}}
+</section></div>
+
+<div class="columns">
+<section aria-labelledby="releases"><h2 id="releases">Releases</h2>
+  {{if .Releases}}<div class="table-container"><table class="table"><thead><tr><th scope="col">Release</th><th scope="col">Result</th><th scope="col">Image</th><th scope="col">When</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>
+  {{$live := ""}}{{with .Stable}}{{$live = .ID}}{{end}}
+  {{range .Releases}}<tr><td translate="no">{{.ID}}</td><td>{{if eq .ID $live}}<span class="state" data-mode="go">Live</span>{{else}}{{template "run-status" .Status}}{{end}}</td><td class="clip" title="{{.Image}}">{{image .Image}}</td><td>{{template "when" .CreatedAt}}</td>
+    <td class="num">{{if and (eq .Status "promoted") (ne .ID $live)}}<button class="btn" data-variant="ghost" data-size="sm" hx-post="{{$base}}/rollback" hx-vals='{"release":"{{.ID}}"}' hx-swap="none" hx-confirm="{{image .Image}} is released again, with the same checks as any release." data-title="Go back to {{.ID}}?" data-yes="Roll back" data-tone="primary">Roll back to this</button>{{end}}</td></tr>{{end}}
+  </tbody></table></div>{{else}}<p class="muted">Nothing deployed yet.</p>{{end}}
+</section>
+<section aria-labelledby="events"><h2 id="events">What happened</h2>
+  {{if .Events}}<ul class="events">{{range .Events}}{{template "event" .}}{{end}}</ul>{{else}}<p class="muted">Each decision Zyphron takes about this service is written here, with the numbers behind it.</p>{{end}}
+</section>
+</div>
+
+{{if not .Preview}}
+<section aria-labelledby="settings" class="settings"><h2 id="settings">Settings</h2>
+<details class="group"><summary>How it runs</summary>
+<form hx-post="{{$base}}/settings" hx-swap="none" class="form-grid">
+  <div class="field"><label for="port">Port</label><input class="input" id="port" name="port" type="number" inputmode="numeric" min="0" max="65535" value="{{if .Service.Port}}{{.Service.Port}}{{end}}"></div>
+  <div class="field"><label for="health">Health check path</label><input class="input" id="health" name="health_path" type="text" autocomplete="off" spellcheck="false" value="{{.Service.HealthPath}}" placeholder="/…"></div>
+  <div class="field"><label for="replicas">Copies running</label><input class="input" id="replicas" name="replicas" type="number" inputmode="numeric" min="1" max="20" value="{{.Replicas}}"></div>
+  <div class="field"><label for="strategy">Release strategy</label><select class="select" id="strategy" name="strategy">
+    {{$s := .Service.Strategy}}<option value=""{{if eq $s ""}} selected{{end}}>Automatic</option><option value="blue-green"{{if eq $s "blue-green"}} selected{{end}}>Blue-green: switch at once</option><option value="canary"{{if eq $s "canary"}} selected{{end}}>Canary: a share at a time</option><option value="rolling"{{if eq $s "rolling"}} selected{{end}}>Rolling: copy by copy</option>{{if .Worker}}<option value="recreate"{{if eq $s "recreate"}} selected{{end}}>Recreate: stop, then start</option>{{end}}</select></div>
+  <div class="field"><label for="mem">Memory limit, MB</label><input class="input" id="mem" name="memory_mb" type="number" inputmode="numeric" min="0" value="{{if .Service.MemoryMB}}{{.Service.MemoryMB}}{{end}}" placeholder="{{.MemoryMB}} by default…"></div>
+  <div class="field"><label for="maxmem">Raise it after a crash up to, MB</label><input class="input" id="maxmem" name="max_memory_mb" type="number" inputmode="numeric" min="0" value="{{if .Service.MaxMemoryMB}}{{.Service.MaxMemoryMB}}{{end}}" placeholder="Default…"></div>
+  <div class="field"><label for="cpus">CPUs</label><input class="input" id="cpus" name="cpus" type="number" inputmode="decimal" min="0" step="0.05" value="{{if .Service.CPUs}}{{.Service.CPUs}}{{end}}" placeholder="Default…"></div>
+  <label class="check"><input type="checkbox" class="input" name="require_tests"{{if .Service.RequireTests}} checked{{end}}> Only deploy commits whose tests pass</label>
+  {{template "error"}}
+  <div class="form-end"><button type="submit" class="btn">Save settings</button><p class="muted">Port and copies apply at once, the rest with the next deploy.</p></div>
+</form></details>
+
+<details class="group"><summary>Environment variables <span class="muted">{{len .EnvNames}}</span></summary>
+  <p class="muted">Values are encrypted and never shown again. A change takes effect with the next deploy.</p>
+  {{if .EnvNames}}<ul class="rows">{{range .EnvNames}}<li><code class="grow">{{.}}</code><button class="btn" data-variant="ghost" data-size="sm" data-open="env" data-fill-name="{{.}}">Replace</button><button class="btn" data-variant="ghost" data-size="sm" hx-post="{{$base}}/env/remove" hx-vals='{"name":"{{.}}"}' hx-swap="none" hx-confirm="The next deploy runs without it. Its value cannot be recovered." data-title="Remove {{.}}?" data-yes="Remove variable">Remove</button></li>{{end}}</ul>{{end}}
+  <button class="btn" data-variant="outline" data-size="sm" data-open="env">Add a variable</button>
+</details>
+
+{{if not .Lite}}<details class="group"><summary>Repository {{if .Repo}}<span class="muted">{{.Repo}}, {{.Branch}}</span>{{end}}</summary>
+  {{if .GitHub}}<form hx-post="{{$base}}/repo" hx-swap="none" class="form-grid">
+    <div class="field"><label for="repo">GitHub repository</label><input class="input" id="repo" name="repo" type="text" autocomplete="off" spellcheck="false" value="{{.Repo}}" placeholder="owner/name…"></div>
+    <div class="field"><label for="branch">Deploy pushes to</label><input class="input" id="branch" name="branch" type="text" autocomplete="off" spellcheck="false" value="{{or .Branch "main"}}"></div>
+    {{template "error"}}<div class="form-end"><button type="submit" class="btn">Save repository</button><p class="muted">Empty the repository to unlink it.</p></div>
+  </form>{{else}}<p class="muted">GitHub is off on this server. Start it with <code>--public-url</code>, then connect GitHub in <a href="/app/settings">Settings</a>.</p>{{end}}
+</details>{{end}}
+
+<details class="group"><summary>Cron jobs <span class="muted">{{len .Service.Cron}}</span></summary>
+  {{if .Service.Cron}}<ul class="rows">{{range .Service.Cron}}<li><b>{{.Name}}</b><code>{{.Schedule}}</code><code class="grow">{{join .Command " "}}</code><span class="muted">{{or .Timezone "UTC"}}</span><button class="btn" data-variant="ghost" data-size="sm" hx-post="{{$base}}/cron/remove" hx-vals='{"name":"{{.Name}}"}' hx-swap="none" hx-confirm="It does not run again." data-title="Remove {{.Name}}?" data-yes="Remove cron job">Remove</button></li>{{end}}</ul>{{else}}<p class="muted">Run a command on a schedule in the live version’s image, with its variables and volumes.</p>{{end}}
+  <button class="btn" data-variant="outline" data-size="sm" data-open="cron">Add a cron job</button>
+</details>
+
+{{if or .Service.Volumes .Service.Command .Service.Networks .Service.ReleaseCommand .Service.HTTP}}<details class="group"><summary>Set from the command line</summary>
+  <dl class="facts">
+  {{if .Service.Command}}<div><dt>Command</dt><dd><code>{{join .Service.Command " "}}</code></dd></div>{{end}}
+  {{if .Service.ReleaseCommand}}<div><dt>Before each release</dt><dd><code>{{join .Service.ReleaseCommand " "}}</code></dd></div>{{end}}
+  {{if .Service.Volumes}}<div><dt>Volumes</dt><dd>{{len .Service.Volumes}}</dd></div>{{end}}
+  {{if .Service.Networks}}<div><dt>More networks</dt><dd>{{join .Service.Networks ", "}}</dd></div>{{end}}
+  {{if .Service.HTTP}}<div><dt>Header rules and redirects</dt><dd>Set</dd></div>{{end}}
+  </dl><p class="muted">Change these with <code>zyphron services set {{.Project}}/{{.Name}}</code>.</p>
+</details>{{end}}
+</section>
+
+<dialog id="deploy" class="dialog" aria-labelledby="deploy-title"><form hx-post="{{$base}}/deploy" hx-swap="none">
+  <header><h2 id="deploy-title">Deploy an image</h2><p>The new version gets traffic only once it answers its health check, and loses it again if it does worse than the live one.</p></header>
+  <section>
+    <div class="field"><label for="image">Image</label><input class="input" id="image" name="image" type="text" required autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ghcr.io/you/web:2…"></div>
+    <div class="field"><label for="how">How</label><select class="select" id="how" name="strategy"><option value="">As the service is set</option><option value="canary">Canary: a share at a time</option><option value="blue-green">Blue-green: switch at once</option><option value="rolling">Rolling: copy by copy</option></select></div>
+    {{if .Candidate}}<label class="check"><input type="checkbox" class="input" name="replace"> Replace {{.Candidate.ID}}, which is being released now</label>{{end}}
+    {{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn">Deploy image</button></footer>
+</form></dialog>
+
+<dialog id="run" class="dialog" aria-labelledby="run-title"><form hx-post="{{$base}}/runs" hx-swap="none">
+  <header><h2 id="run-title">Build and release</h2><p>Tests, builds and releases {{.Repo}}.</p></header>
+  <section><div class="field"><label for="ref">Branch, tag or commit</label><input class="input" id="ref" name="ref" type="text" autocomplete="off" spellcheck="false" placeholder="{{or .Branch "main"}}…"></div>{{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn">Start run</button></footer>
+</form></dialog>
+
+<dialog id="env" class="dialog" aria-labelledby="env-title"><form hx-post="{{$base}}/env" hx-swap="none">
+  <header><h2 id="env-title">Environment variable</h2><p>A name that exists already gets the new value.</p></header>
+  <section><div class="field"><label for="env-name">Name</label><input class="input" id="env-name" name="name" type="text" required autocomplete="off" spellcheck="false" placeholder="DATABASE_URL…"></div>
+  <div class="field"><label for="env-value">Value</label><textarea class="textarea" id="env-value" name="value" rows="3" autocomplete="off" spellcheck="false"></textarea></div>{{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn">Save variable</button></footer>
+</form></dialog>
+
+<dialog id="cron" class="dialog" aria-labelledby="cron-title"><form hx-post="{{$base}}/cron" hx-swap="none">
+  <header><h2 id="cron-title">Add a cron job</h2><p>You are emailed when it starts failing, and when it passes again.</p></header>
+  <section><div class="pair"><div class="field"><label for="c-name">Name</label><input class="input" id="c-name" name="name" type="text" required autocomplete="off" spellcheck="false" placeholder="nightly…"></div>
+  <div class="field"><label for="c-when">Schedule</label><input class="input" id="c-when" name="schedule" type="text" required autocomplete="off" spellcheck="false" placeholder="0 2 * * *…"></div></div>
+  <div class="field"><label for="c-cmd">Command</label><input class="input" id="c-cmd" name="command" type="text" required autocomplete="off" spellcheck="false" placeholder="app nightly-report…" aria-describedby="c-cmd-help"><p id="c-cmd-help">Split at spaces and run without a shell.</p></div>
+  <div class="field"><label for="c-tz">Time zone</label><input class="input" id="c-tz" name="timezone" type="text" autocomplete="off" spellcheck="false" placeholder="UTC…"></div>{{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn">Add cron job</button></footer>
+</form></dialog>
+{{end}}
+{{end}}{{end}}
