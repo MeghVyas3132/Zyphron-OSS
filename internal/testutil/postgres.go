@@ -37,21 +37,28 @@ func StartPostgres(t testing.TB) (url string, containerName string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := FreePort(t)
-	name := fmt.Sprintf("zy-it-pg-%d", port)
-	c := plan.Container{Service: "pg", Name: name, Image: "postgres:17-alpine",
-		Env:   map[string]string{"POSTGRES_PASSWORD": "test", "POSTGRES_USER": "zyphron", "POSTGRES_DB": "zyphron"},
-		Ports: []plan.Port{{HostIP: "127.0.0.1", Host: port, Container: 5432}}}
-	if err := rt.Pull(ctx, c.Image); err != nil {
+	const image = "postgres:17-alpine"
+	if err := rt.Pull(ctx, image); err != nil {
 		t.Fatal(err)
 	}
-	id, err := rt.Create(ctx, c, map[string]string{"art.zyphron.test": "pg"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
-	if err := rt.Start(ctx, id); err != nil {
-		t.Fatal(err)
+	// Another package's tests may take the free port first: then try another.
+	var port int
+	for try := 1; ; try++ {
+		port = FreePort(t)
+		containerName = fmt.Sprintf("zy-it-pg-%d", port)
+		id, err := rt.Create(ctx, plan.Container{Service: "pg", Name: containerName, Image: image,
+			Env:   map[string]string{"POSTGRES_PASSWORD": "test", "POSTGRES_USER": "zyphron", "POSTGRES_DB": "zyphron"},
+			Ports: []plan.Port{{HostIP: "127.0.0.1", Host: port, Container: 5432}}}, map[string]string{"art.zyphron.test": "pg"})
+		if err == nil {
+			t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
+			err = rt.Start(ctx, id)
+		}
+		if err == nil {
+			break
+		}
+		if try == 5 {
+			t.Fatal(err)
+		}
 	}
 	url = fmt.Sprintf("postgres://zyphron:test@127.0.0.1:%d/zyphron?sslmode=disable", port)
 	for {
@@ -61,7 +68,7 @@ func StartPostgres(t testing.TB) (url string, containerName string) {
 			err = conn.QueryRow(ctx, "select 1").Scan(&one)
 			_ = conn.Close(ctx)
 			if err == nil {
-				return url, name
+				return url, containerName
 			}
 		}
 		select {
