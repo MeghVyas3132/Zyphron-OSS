@@ -24,20 +24,25 @@ const (
 )
 
 // adoptState remembers what was reported about adopted containers, so each
-// change is reported once.
+// change is reported once. It is kept across restarts of the agent.
 type adoptState struct {
-	missing map[string]bool
-	down    map[string]bool
-	drift   map[string]string // name -> the drift last reported
-	failed  map[string]bool   // live settings that did not apply
+	Missing map[string]bool   `json:"missing,omitempty"`
+	Down    map[string]bool   `json:"down,omitempty"`
+	Drift   map[string]string `json:"drift,omitempty"`  // name -> the drift last reported
+	Failed  map[string]bool   `json:"failed,omitempty"` // live settings that did not apply
 }
 
 // pass applies the live settings of adopted containers (networks, limits,
 // restart policy) and reports missing and drifted ones. It never creates,
 // starts, stops, restarts or removes a container.
 func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Adopter, adopted []plan.Adopted) ([]release.Event, map[string]plan.ObservedAdopted) {
-	if s.missing == nil {
-		s.missing, s.down, s.drift, s.failed = map[string]bool{}, map[string]bool{}, map[string]string{}, map[string]bool{}
+	for _, m := range []*map[string]bool{&s.Missing, &s.Down, &s.Failed} {
+		if *m == nil {
+			*m = map[string]bool{}
+		}
+	}
+	if s.Drift == nil {
+		s.Drift = map[string]string{}
 	}
 	var evs []release.Event
 	seen := map[string]plan.ObservedAdopted{}
@@ -49,8 +54,8 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 	for _, a := range adopted {
 		in, err := find(ctx, rt, ad, a)
 		if errors.Is(err, runtime.ErrNoContainer) {
-			if !s.missing[a.Name] {
-				s.missing[a.Name] = true
+			if !s.Missing[a.Name] {
+				s.Missing[a.Name] = true
 				event(a, KindAdoptedMissing, fmt.Sprintf("adopted container %s is gone; Zyphron never recreates it", a.Name))
 			}
 			continue
@@ -58,22 +63,22 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 		if err != nil {
 			continue // Docker unreachable: try again next pass
 		}
-		if s.missing[a.Name] {
-			delete(s.missing, a.Name)
+		if s.Missing[a.Name] {
+			delete(s.Missing, a.Name)
 			event(a, KindAdoptedMissing+".resolved", fmt.Sprintf("adopted container %s is back (%s)", a.Name, short(in.ID)))
 		}
 		down := !in.Running || in.Health == "unhealthy"
 		switch {
-		case down && !s.down[a.Name]:
+		case down && !s.Down[a.Name]:
 			state := "stopped"
 			if in.Running {
 				state = "unhealthy"
 			}
 			event(a, KindAdoptedDown, fmt.Sprintf("adopted container %s is %s; Zyphron never restarts it", a.Name, state))
-		case !down && s.down[a.Name]:
+		case !down && s.Down[a.Name]:
 			event(a, KindAdoptedDown+".resolved", fmt.Sprintf("adopted container %s is running again", a.Name))
 		}
-		s.down[a.Name] = down
+		s.Down[a.Name] = down
 		before := in // networks and restart policy as found, before the live changes below
 		var errs []error
 		for _, n := range a.Networks {
@@ -96,12 +101,12 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 		}
 		// Tried again every pass, reported once: the message may differ each time.
 		switch failed := len(errs) > 0; {
-		case failed && !s.failed[a.Name]:
+		case failed && !s.Failed[a.Name]:
 			event(a, KindAdoptedSettings, fmt.Sprintf("adopted container %s keeps running, but its settings did not apply: %v", a.Name, errors.Join(errs...)))
-			s.failed[a.Name] = true
-		case !failed && s.failed[a.Name]:
+			s.Failed[a.Name] = true
+		case !failed && s.Failed[a.Name]:
 			event(a, KindAdoptedSettings+".resolved", fmt.Sprintf("the settings of adopted container %s apply again", a.Name))
-			s.failed[a.Name] = false
+			s.Failed[a.Name] = false
 		}
 		if down {
 			continue // a stopped container shows no ports: neither recorded nor compared
@@ -115,12 +120,12 @@ func (s *adoptState) pass(ctx context.Context, rt runtime.Runtime, ad runtime.Ad
 		}
 		d := drift(a, in.ID, *a.Spec, spec)
 		switch {
-		case d != "" && d != s.drift[a.Name]:
+		case d != "" && d != s.Drift[a.Name]:
 			event(a, KindAdoptedDrift, fmt.Sprintf("adopted container %s differs from what was adopted: %s", a.Name, d))
-		case d == "" && s.drift[a.Name] != "":
+		case d == "" && s.Drift[a.Name] != "":
 			event(a, KindAdoptedDrift+".resolved", fmt.Sprintf("adopted container %s matches what was adopted again", a.Name))
 		}
-		s.drift[a.Name] = d
+		s.Drift[a.Name] = d
 	}
 	return evs, seen
 }

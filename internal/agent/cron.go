@@ -34,6 +34,7 @@ type cronRunner struct {
 	running map[string]bool
 	skipped map[string]bool // a skip of the current run was reported
 	failing map[string]bool
+	path    string // keeps failing across restarts ("": in memory)
 	wg      sync.WaitGroup
 }
 
@@ -123,7 +124,12 @@ func (c *cronRunner) start(ctx context.Context, s plan.Service, job plan.CronJob
 		delete(c.running, key)
 		delete(c.skipped, key)
 		was := c.failing[key]
-		c.failing[key] = failed
+		if failed {
+			c.failing[key] = true
+		} else {
+			delete(c.failing, key)
+		}
+		_ = saveJSON(c.path, c.failing) // at worst a failure is reported again
 		c.mu.Unlock()
 		switch {
 		case failed && !was:
@@ -143,7 +149,7 @@ func (c *cronRunner) start(ctx context.Context, s plan.Service, job plan.CronJob
 func (c *cronRunner) event(s plan.Service, job plan.CronJob, kind, msg string) {
 	now := time.Now().UTC()
 	id := fmt.Sprintf("cron-%s-%s-%s-%d", s.ID(), job.Name, kind, now.UnixNano())
-	_ = c.put([]release.Event{{ID: id, Service: s.ID(), Kind: kind, Message: msg, At: now}})
+	_ = c.put([]release.Event{{ID: id, Service: s.ID(), Kind: kind, Subject: job.Name, Message: msg, At: now}})
 }
 
 // wait waits for the running jobs (tests, shutdown).

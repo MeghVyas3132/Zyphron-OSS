@@ -35,10 +35,13 @@ const (
 // Event is one decision of a release, with the numbers behind it. ID is unique
 // and stable (release id + sequence), so delivery can be retried.
 type Event struct {
-	ID      string             `json:"id"`
-	Service string             `json:"service"`
-	Release string             `json:"release"`
-	Kind    string             `json:"kind"`
+	ID      string `json:"id"`
+	Service string `json:"service"`
+	Release string `json:"release"`
+	Kind    string `json:"kind"`
+	// Subject says which one, when a service can have several of a kind (a
+	// cron job, a disk): each opens and resolves on its own.
+	Subject string             `json:"subject,omitempty"`
 	Message string             `json:"message"`
 	Numbers map[string]float64 `json:"numbers,omitempty"`
 	At      time.Time          `json:"at"`

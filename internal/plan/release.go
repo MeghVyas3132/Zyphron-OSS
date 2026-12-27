@@ -52,6 +52,9 @@ type Service struct {
 	// the agent checks a new version's health and its own long-poll through it
 	// before keeping it, and switches back otherwise.
 	SelfDeploy bool `json:"self_deploy,omitempty"`
+	// NoHeal keeps the agent from restarting a copy that stops answering; it is
+	// reported all the same.
+	NoHeal bool `json:"no_heal,omitempty"`
 }
 
 // CronJob is a command a service runs on a schedule.

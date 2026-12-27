@@ -66,6 +66,11 @@ type Config struct {
 	HostTick time.Duration
 	// Backups, when set, runs the scheduled backups (its Put is set by Run).
 	Backups *backup.Scheduler
+	// Care restarts live copies that stop answering and reports what it cannot
+	// fix; its runtime, probe, stats and state file are set by Run. Nil: off.
+	Care *Caretaker
+	// Clean removes old images this agent pulled. Nil: off.
+	Clean *Cleaner
 	// Certs checks the certificates Caddy serves for the plan's hosts, a
 	// minute after start and then daily. Nil: no check.
 	Certs *CertChecker
@@ -268,6 +273,11 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 	adopt := &adoptState{}
+	adoptPath := filepath.Join(filepath.Dir(cfg.StatePath), "adopted.json")
+	if err := loadJSON(adoptPath, adopt); err != nil {
+		log.Error("what was reported about adopted containers is unreadable; starting afresh", "err", err)
+		adopt = &adoptState{}
+	}
 	var adoptedSeen map[string]plan.ObservedAdopted
 	apply := func() {
 		// Adopted containers first: a route to one needs it on Caddy's network.
@@ -279,6 +289,9 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 			if err := queue.Put(evs); err != nil {
 				log.Error("queue events", "err", err)
+			}
+			if err := saveJSON(adoptPath, adopt); err != nil {
+				log.Error("save what was reported about adopted containers", "err", err)
 			}
 		}
 		effective, conflicts := MergeSystem(cfg.System, current)
@@ -352,14 +365,18 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 			return c.RaiseMemory(ctx, service, mb, why)
 		}}
-	// Cron runs off this loop, which can be busy for minutes (pulls, drains):
-	// it reads the services the loop last applied.
+	// Cron and the caretaker run off this loop, which can be busy for minutes
+	// (pulls, drains): they read the services the loop last applied.
 	var cronServices atomic.Pointer[[]plan.Service]
 	if have {
 		cronServices.Store(&current.Services)
 	}
 	if cfg.Jobs != nil {
 		crons := newCronRunner(cfg.Jobs, queue.Put, time.Now())
+		crons.path = filepath.Join(filepath.Dir(cfg.StatePath), "cron.json")
+		if err := loadJSON(crons.path, &crons.failing); err != nil || crons.failing == nil {
+			crons.failing = map[string]bool{}
+		}
 		cronDone := make(chan struct{})
 		defer func() { <-cronDone }()
 		go func() {
@@ -377,6 +394,28 @@ func Run(ctx context.Context, cfg Config) error {
 					}
 				}
 			}
+		}()
+	}
+	if care := cfg.Care; care != nil {
+		care.RT, care.Probe, care.Stats, care.Log = cfg.Runtime, cfg.Probe, stats, log
+		care.StatePath = filepath.Join(filepath.Dir(cfg.StatePath), "care.json")
+		careDone := make(chan struct{})
+		defer func() { <-careDone }()
+		go func() {
+			defer close(careDone)
+			care.Run(ctx, func() []plan.Service {
+				if svcs := cronServices.Load(); svcs != nil {
+					return *svcs
+				}
+				return nil
+			}, cfg.System.Containers, func(evs []release.Event) {
+				for _, e := range evs {
+					log.Warn("caretaker", "service", e.Service, "kind", e.Kind, "message", e.Message)
+				}
+				if err := queue.Put(emailNow(ctx, evs, cfg.Mail, urgent)); err != nil {
+					log.Error("queue events", "err", err)
+				}
+			})
 		}()
 	}
 	for {
@@ -415,6 +454,16 @@ func Run(ctx context.Context, cfg Config) error {
 				evs := cfg.Pressure.Check(now)
 				for _, e := range evs {
 					log.Warn("host", "kind", e.Kind, "message", e.Message)
+				}
+				if err := queue.Put(evs); err != nil {
+					log.Error("queue events", "err", err)
+				}
+			}
+			if cfg.Clean != nil && have {
+				low := cfg.Pressure != nil && cfg.Pressure.DiskFilling()
+				evs := cfg.Clean.Tick(ctx, current, cfg.System.Containers, low)
+				for _, e := range evs {
+					log.Info("cleaned", "message", e.Message)
 				}
 				if err := queue.Put(evs); err != nil {
 					log.Error("queue events", "err", err)

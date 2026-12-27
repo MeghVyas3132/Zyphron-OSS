@@ -2,6 +2,7 @@ package resources
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -104,8 +105,54 @@ type Pressure struct {
 	Paths []string      // filesystems to watch
 	Hold  time.Duration // default 15 min
 
-	since    map[string]time.Time // condition -> first seen (this spell)
-	reported map[string]bool
+	// StatePath keeps what was reported across restarts of the agent, so
+	// nothing is reported twice or stays open for ever ("": in memory).
+	StatePath string
+
+	st      *pressureState
+	asked   time.Time   // systemd was last asked
+	systemd []condition // its answers
+}
+
+type pressureState struct {
+	Since    map[string]time.Time    `json:"since"` // condition -> first seen (this spell)
+	Reported map[string]bool         `json:"reported"`
+	Samples  map[string][]diskSample `json:"samples"`
+}
+
+func (p *Pressure) load() {
+	if p.st != nil {
+		return
+	}
+	p.st = &pressureState{}
+	if p.StatePath != "" {
+		if b, err := os.ReadFile(p.StatePath); err == nil && json.Unmarshal(b, p.st) != nil {
+			p.st = &pressureState{}
+		}
+	}
+	if p.st.Since == nil {
+		p.st.Since = map[string]time.Time{}
+	}
+	if p.st.Reported == nil {
+		p.st.Reported = map[string]bool{}
+	}
+	if p.st.Samples == nil {
+		p.st.Samples = map[string][]diskSample{}
+	}
+}
+
+func (p *Pressure) save() {
+	if p.StatePath == "" {
+		return
+	}
+	b, err := json.Marshal(p.st)
+	if err != nil {
+		return
+	}
+	tmp := p.StatePath + ".tmp"
+	if os.WriteFile(tmp, b, 0o600) == nil {
+		_ = os.Rename(tmp, p.StatePath)
+	}
 }
 
 // Read is the host now, for the dashboard; nil when its memory cannot be read
@@ -128,13 +175,14 @@ func (p *Pressure) Read() *plan.HostReading {
 type condition struct {
 	key, kind, msg string
 	on             bool
+	hold           time.Duration // 0: the Pressure's
+	subject        string        // which one, when a kind has several (a disk)
 }
 
 // Check reads the host at now and returns the events due.
 func (p *Pressure) Check(now time.Time) []release.Event {
-	if p.since == nil {
-		p.since, p.reported = map[string]time.Time{}, map[string]bool{}
-	}
+	p.load()
+	defer p.save()
 	hold := p.Hold
 	if hold == 0 {
 		hold = 15 * time.Minute
@@ -144,9 +192,9 @@ func (p *Pressure) Check(now time.Time) []release.Event {
 		conds = append(conds, condition{key: "memory", kind: KindMemoryLow, on: avail*100 < total*lowPercent,
 			msg: fmt.Sprintf("host memory low: %s available of %s", gbs(avail), gbs(total))})
 	}
-	for _, path := range p.Paths {
+	for _, path := range p.disks() {
 		if free, total, err := p.Host.DiskFree(path); err == nil && total > 0 {
-			conds = append(conds, condition{key: "disk:" + path, kind: KindDiskLow, on: free*100 < total*lowPercent,
+			conds = append(conds, condition{key: "disk:" + path, kind: KindDiskLow, on: free*100 < total*lowPercent, subject: path,
 				msg: fmt.Sprintf("disk low on %s: %s free of %s", path, gbs(free), gbs(total))})
 		}
 	}
@@ -154,33 +202,64 @@ func (p *Pressure) Check(now time.Time) []release.Event {
 		conds = append(conds, condition{key: "cpu", kind: KindCPUPressure, on: cpu > cpuPressureOver,
 			msg: fmt.Sprintf("CPU pressure: tasks waited for a CPU %.0f %% of the last minute", cpu)})
 	}
+	conds = append(conds, p.upkeep(now)...)
 	var out []release.Event
 	for _, c := range conds {
+		wait := c.hold
+		if wait == 0 {
+			wait = hold
+		}
 		switch {
 		case c.on:
-			first, ok := p.since[c.key]
+			first, ok := p.st.Since[c.key]
 			if !ok {
-				p.since[c.key] = now
+				p.st.Since[c.key] = now
 				first = now
 			}
-			if !p.reported[c.key] && now.Sub(first) >= hold {
-				p.reported[c.key] = true
-				out = append(out, hostEvent(c.kind, c.key, c.msg+fmt.Sprintf(" for %s", now.Sub(first).Round(time.Minute)), now))
+			if !p.st.Reported[c.key] && now.Sub(first) >= wait {
+				p.st.Reported[c.key] = true
+				out = append(out, hostEvent(c, c.kind, c.msg+spell(c, now.Sub(first)), now))
 			}
 		default:
-			delete(p.since, c.key)
-			if p.reported[c.key] {
-				delete(p.reported, c.key)
-				out = append(out, hostEvent(c.kind+".resolved", c.key, "resolved: "+c.msg, now))
+			delete(p.st.Since, c.key)
+			if p.st.Reported[c.key] {
+				delete(p.st.Reported, c.key)
+				out = append(out, hostEvent(c, c.kind+".resolved", resolved(c), now))
 			}
 		}
 	}
 	return out
 }
 
-func hostEvent(kind, key, msg string, at time.Time) release.Event {
-	return release.Event{ID: fmt.Sprintf("host-%s-%s-%d", kind, key, at.UnixNano()), Service: "host", Kind: kind,
+func hostEvent(c condition, kind, msg string, at time.Time) release.Event {
+	return release.Event{ID: fmt.Sprintf("host-%s-%s-%d", kind, c.key, at.UnixNano()), Service: "host", Kind: kind, Subject: c.subject,
 		Message: msg, At: at.UTC()}
+}
+
+// spell says how long a reading has been bad; upkeep messages are sentences.
+func spell(c condition, d time.Duration) string {
+	if c.hold != 0 || c.kind == KindInodesLow {
+		return ""
+	}
+	return fmt.Sprintf(" for %s", d.Round(time.Minute))
+}
+
+func resolved(c condition) string {
+	switch c.kind {
+	case KindRebootNeeded:
+		return "no restart of the server is needed any more"
+	case KindSecurityUpdates:
+		return "the operating system's security updates are installed"
+	case KindUnitFailed:
+		return "no systemd unit is failed any more"
+	case KindClockUnsynced:
+		return "the server's clock is synchronised again"
+	case KindDiskFilling:
+		return "the disk is no longer filling up fast"
+	case KindInodesLow:
+		return "there is room for new files again"
+	}
+	return "resolved: " + c.msg
 }
 
 func gbs(b uint64) string { return fmt.Sprintf("%.1f GB", float64(b)/float64(1<<30)) }

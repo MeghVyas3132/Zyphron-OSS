@@ -43,6 +43,7 @@ func newAgentCmd() *cobra.Command {
 	var ballastFloor int
 	var internalListen, backupConfig string
 	var diskPaths []string
+	var heal, clean bool
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "Run the node agent: keep this host matching the plan",
@@ -107,7 +108,14 @@ func newAgentCmd() *cobra.Command {
 			if autoHTTPS {
 				cfg.Certs = &agent.CertChecker{Addr: fmt.Sprintf("127.0.0.1:%d", httpsPort)}
 			}
-			cfg.Pressure = &resources.Pressure{Host: resources.ProcHost{}, Paths: diskPaths}
+			cfg.Pressure = &resources.Pressure{Host: resources.ProcHost{}, Paths: diskPaths, StatePath: filepath.Join(filepath.Dir(state), "host.json")}
+			if heal {
+				cfg.Care = &agent.Caretaker{}
+			}
+			if clean {
+				cfg.Clean = &agent.Cleaner{RT: rt, StatePath: filepath.Join(filepath.Dir(state), "images.json"), Log: log}
+				rt.OnPull = cfg.Clean.Pulled
+			}
 			if self, err := os.Executable(); err == nil {
 				cfg.Ballast = &resources.Ballast{Runtime: rt, FloorPercent: ballastFloor, Binary: self}
 			} else if ballastFloor > 0 {
@@ -143,6 +151,8 @@ func newAgentCmd() *cobra.Command {
 	f.StringVar(&runDir, "run-dir", "/run/zyphron", "tmpfs directory for files handed to containers (Caddy's DNS secret)")
 	defFloor, _ := strconv.Atoi(os.Getenv("ZYPHRON_BALLAST_FLOOR_PERCENT"))
 	f.IntVar(&ballastFloor, "ballast-floor-percent", defFloor, "keep host memory use at least this percent of total with a ballast that yields to real use (0: off); for hosts that reclaim idle machines (or ZYPHRON_BALLAST_FLOOR_PERCENT)")
+	f.BoolVar(&heal, "care", true, "watch live services: restart a copy that stops answering, and report what a restart does not fix")
+	f.BoolVar(&clean, "clean-images", true, "remove images this agent pulled once nothing has needed them for a week (a day while the disk is filling)")
 	f.StringSliceVar(&diskPaths, "watch-disk", []string{"/var/lib/docker", "/var/lib/zyphron"}, "filesystems to warn about when under 10 % free")
 	f.StringVar(&internalListen, "caddy-internal-listen", os.Getenv("ZYPHRON_CADDY_INTERNAL_LISTEN"), "with the server in a container (self-deploy): where Caddy serves the server's route for the agent, e.g. :7800, published on 127.0.0.1:7800 (or ZYPHRON_CADDY_INTERNAL_LISTEN)")
 	f.StringVar(&acme.CA, "acme-ca", os.Getenv("ZYPHRON_ACME_CA"), "ACME directory URL certificates come from (default: Let's Encrypt, then ZeroSSL) (or ZYPHRON_ACME_CA)")

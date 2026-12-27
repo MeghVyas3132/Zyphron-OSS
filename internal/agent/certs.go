@@ -61,7 +61,7 @@ func (c *CertChecker) Check(ctx context.Context, hosts []string) []release.Event
 			continue
 		}
 		c.reported[h] = day
-		out = append(out, release.Event{ID: fmt.Sprintf("cert-%s-%s", h, day), Service: "host", Kind: kind, Message: msg, At: now.UTC()})
+		out = append(out, release.Event{ID: fmt.Sprintf("cert-%s-%s", h, day), Service: "host", Kind: kind, Subject: h, Message: msg, At: now.UTC()})
 	}
 	return out
 }

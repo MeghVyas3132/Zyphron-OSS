@@ -28,6 +28,8 @@ type Fake struct {
 	detail      map[string]*Inspected // containers seeded with AddInspected
 	imageDefs   map[string]ImageDefaults
 	failConnect map[string]bool
+	onRestart   func(image string)
+	listErr     error
 	Calls       []string
 }
 
@@ -48,6 +50,44 @@ func (f *Fake) FailStart(image string) { f.mu.Lock(); f.failStart[image] = true;
 
 // Unhealthy makes containers created from image never report healthy.
 func (f *Fake) Unhealthy(image string) { f.mu.Lock(); f.unhealthy[image] = true; f.mu.Unlock() }
+
+// OnRestart is called with the image of every container Restart restarts.
+func (f *Fake) OnRestart(fn func(image string)) { f.mu.Lock(); f.onRestart = fn; f.mu.Unlock() }
+
+// FailList makes List fail with err (nil: work again), like a stopped Docker.
+func (f *Fake) FailList(err error) { f.mu.Lock(); f.listErr = err; f.mu.Unlock() }
+
+// Restart restarts a container in place.
+func (f *Fake) Restart(_ context.Context, id string, _ time.Duration) error {
+	f.mu.Lock()
+	o, ok := f.containers[id]
+	if !ok {
+		f.mu.Unlock()
+		return fmt.Errorf("restart %s: no such container", id)
+	}
+	o.Running = true
+	f.Calls = append(f.Calls, "restart "+o.Name)
+	fn, image := f.onRestart, o.Image
+	f.mu.Unlock()
+	if fn != nil {
+		fn(image)
+	}
+	return nil
+}
+
+// RemoveImage deletes a local image unless a container uses it.
+func (f *Fake) RemoveImage(_ context.Context, ref string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, o := range f.containers {
+		if o.Image == ref {
+			return 0, fmt.Errorf("remove image %s: in use", ref)
+		}
+	}
+	delete(f.images, ref)
+	f.Calls = append(f.Calls, "rmi "+ref)
+	return 1 << 30, nil
+}
 
 // Add seeds a container that exists outside the agent's control.
 func (f *Fake) Add(o Observed) string {
@@ -78,6 +118,9 @@ func (f *Fake) Get(id string) (Observed, bool) {
 func (f *Fake) List(context.Context) ([]Observed, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	out := make([]Observed, 0, len(f.containers))
 	for _, o := range f.containers {
 		c := *o
