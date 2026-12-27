@@ -124,3 +124,30 @@ func TestPortWithoutExpose(t *testing.T) {
 		t.Fatalf("notes %v", p.Notes)
 	}
 }
+
+// A copy that lost its user or privileges would not be the same app: such a
+// container is adopted, and only the owner can say otherwise.
+func TestInexpressibleSettingsAreAdopted(t *testing.T) {
+	for want, change := range map[string]func(*Found){
+		`user "1001:1001"`:   func(f *Found) { f.User = "1001:1001" },
+		`working_dir "/app"`: func(f *Found) { f.WorkingDir = "/app" },
+		"privileged":         func(f *Found) { f.Special = []string{"privileged", "devices"} },
+	} {
+		fs := []Found{found("mcp", "node", change)}
+		p := Propose("shop", fs, Overrides{})
+		if len(p.Services) != 0 || len(p.Adopt) != 1 || !strings.Contains(p.Adopt[0].Why, want) {
+			t.Errorf("%s: %+v", want, p)
+		}
+		p = Propose("shop", fs, Overrides{Service: []string{"mcp"}})
+		if len(p.Services) != 1 || !strings.Contains(strings.Join(p.Notes, " "), "WITHOUT its "+want) {
+			t.Errorf("%s, forced: %+v", want, p)
+		}
+	}
+	p := Propose("shop", []Found{found("web", "node", func(f *Found) {
+		f.User, f.Image.User, f.Hardened, f.Aliases = "node", "node", true, []string{"shop-web"}
+	})}, Overrides{})
+	notes := strings.Join(p.Notes, " ")
+	if len(p.Services) != 1 || !strings.Contains(notes, "no-new-privileges") || !strings.Contains(notes, "shop-web") {
+		t.Errorf("%+v", p)
+	}
+}

@@ -98,6 +98,22 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 			adopt(fmt.Sprintf("its entrypoint was changed (%v), which a Zyphron service cannot express", c.Entrypoint))
 			continue
 		}
+		// A copy without these would run as another user, in another place or
+		// with less than it needs: never drop one silently.
+		special := slices.Clone(c.Special)
+		if c.User != c.Image.User {
+			special = append(special, fmt.Sprintf("user %q", c.User))
+		}
+		if c.WorkingDir != c.Image.WorkingDir {
+			special = append(special, fmt.Sprintf("working_dir %q", c.WorkingDir))
+		}
+		if len(special) > 0 {
+			if !named(o.Service) {
+				adopt("a Zyphron service cannot express its " + strings.Join(special, ", "))
+				continue
+			}
+			p.Notes = append(p.Notes, fmt.Sprintf("%s becomes a service as you asked, WITHOUT its %s", c.Name, strings.Join(special, ", ")))
+		}
 		s := Service{Name: serviceName(svc), Container: c.Name, Image: c.ImageID, Env: env(c.Env, c.Image.Env),
 			MemoryMB: c.MemoryMB, CPUs: c.CPUs}
 		if !slices.Equal(c.Command, c.Image.Command) {
@@ -107,6 +123,13 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 			if n != "bridge" && n != "host" && n != "none" && !strings.HasPrefix(n, "zyphron") {
 				s.Networks = append(s.Networks, n)
 			}
+		}
+		if c.Hardened {
+			p.Notes = append(p.Notes, c.Name+" has no-new-privileges, which its service will not have (--adopt keeps it)")
+		}
+		if len(c.Aliases) > 0 {
+			p.Notes = append(p.Notes, fmt.Sprintf("%s is reached as %s by its neighbours (other containers, Prometheus, host scripts that `docker exec` it): "+
+				"those names stop with the old container, so point them elsewhere before you stop it", c.Name, strings.Join(c.Aliases, ", ")))
 		}
 		for _, m := range c.Mounts {
 			mt := mount(m)
