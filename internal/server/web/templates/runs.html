@@ -1,0 +1,5 @@
+{{define "body"}}{{with .Data}}
+<div class="page-head"><div><h1>Runs{{if .Project}} of {{.Project}}{{end}}</h1><p>Every push that was tested, built and released, newest first.</p></div>{{if .Project}}<a class="btn" data-variant="outline" href="/app/runs">All projects</a>{{end}}</div>
+{{if .Runs}}<div class="table-container"><table class="table"><thead>{{template "run-head"}}</thead><tbody>{{template "run-rows" .Runs}}</tbody></table></div>
+{{else}}<p class="muted">{{if .Lite}}This server runs the lite profile: it deploys images built elsewhere and has no builds of its own.{{else}}No runs yet. Link a service to its repository, then push.{{end}}</p>{{end}}
+{{end}}{{end}}

@@ -1,0 +1,346 @@
+//go:build integration
+
+package web
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fxamacker/cbor/v2"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/testutil"
+)
+
+var b64 = base64.RawURLEncoding
+
+// device is a passkey in software: what a browser and its authenticator
+// answer to the server's challenges.
+type device struct {
+	id     []byte
+	key    *ecdsa.PrivateKey
+	handle []byte
+	count  uint32
+	origin string
+	noUV   bool // the person was not verified
+}
+
+func newDevice(t *testing.T, origin string) *device {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &device{id: make([]byte, 16), key: key, handle: ownerHandle, origin: origin}
+	_, _ = rand.Read(d.id)
+	return d
+}
+
+func (d *device) client(kind, challenge string) []byte {
+	b, _ := json.Marshal(map[string]any{"type": kind, "challenge": challenge, "origin": d.origin, "crossOrigin": false})
+	return b
+}
+
+func (d *device) authData(rp string, attested []byte) []byte {
+	h := sha256.Sum256([]byte(rp))
+	flags := byte(0x05) // present, verified
+	if d.noUV {
+		flags = 0x01
+	}
+	if attested != nil {
+		flags |= 0x40
+	}
+	d.count++
+	return append(binary.BigEndian.AppendUint32(append(h[:], flags), d.count), attested...)
+}
+
+func (d *device) create(t *testing.T, rp, challenge string) string {
+	t.Helper()
+	pub, err := d.key.PublicKey.ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	xy := pub.Bytes()[1:]
+	cose, err := cbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: xy[:32], -3: xy[32:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	att := make([]byte, 16)
+	att = append(binary.BigEndian.AppendUint16(att, uint16(len(d.id))), d.id...)
+	obj, err := cbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": d.authData(rp, append(att, cose...))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(map[string]any{"id": b64.EncodeToString(d.id), "rawId": b64.EncodeToString(d.id), "type": "public-key",
+		"response": map[string]any{"clientDataJSON": b64.EncodeToString(d.client("webauthn.create", challenge)), "attestationObject": b64.EncodeToString(obj)}})
+	return string(b)
+}
+
+func (d *device) get(t *testing.T, rp, challenge string) string {
+	t.Helper()
+	client, data := d.client("webauthn.get", challenge), d.authData(rp, nil)
+	ch := sha256.Sum256(client)
+	sum := sha256.Sum256(append(append([]byte{}, data...), ch[:]...))
+	sig, err := ecdsa.SignASN1(rand.Reader, d.key, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(map[string]any{"id": b64.EncodeToString(d.id), "rawId": b64.EncodeToString(d.id), "type": "public-key",
+		"response": map[string]any{"clientDataJSON": b64.EncodeToString(client), "authenticatorData": b64.EncodeToString(data),
+			"signature": b64.EncodeToString(sig), "userHandle": b64.EncodeToString(d.handle)}})
+	return string(b)
+}
+
+type site struct {
+	t   *testing.T
+	d   *db.DB
+	url string
+}
+
+func newSite(t *testing.T) *site {
+	t.Helper()
+	pg, _ := testutil.StartPostgres(t)
+	ctx := context.Background()
+	d, err := db.Open(ctx, pg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	if err := d.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	base := compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256}
+	apiH, _ := api.NewServer(api.Config{Store: d, Model: d, Domains: d, Adopted: d, Base: base})
+	var h http.Handler
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	s := &site{t: t, d: d, url: "http://localhost:" + u.Port()}
+	if h, err = New(Config{DB: d, API: apiH, Base: base, URL: s.url}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// browser keeps its own cookies.
+type browser struct {
+	*site
+	c *http.Client
+}
+
+func (s *site) browser() *browser {
+	jar, _ := cookiejar.New(nil)
+	return &browser{site: s, c: &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+func (b *browser) do(method, path, body string) (int, string, http.Header) {
+	b.t.Helper()
+	req, _ := http.NewRequest(method, b.url+path, strings.NewReader(body))
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if strings.HasPrefix(path, "/app/") && method == "POST" {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := b.c.Do(req)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(out), resp.Header
+}
+
+func (b *browser) challenge(path string) string {
+	b.t.Helper()
+	code, body, _ := b.do("POST", path+"/begin", "")
+	var o struct {
+		PublicKey struct {
+			Challenge string `json:"challenge"`
+		} `json:"publicKey"`
+	}
+	if err := json.Unmarshal([]byte(body), &o); code != http.StatusOK || err != nil || o.PublicKey.Challenge == "" {
+		b.t.Fatalf("%s: %d %s", path, code, body)
+	}
+	return o.PublicKey.Challenge
+}
+
+func (b *browser) in() bool {
+	code, _, _ := b.do("GET", "/app/", "")
+	return code == http.StatusOK
+}
+
+func (b *browser) login(d *device) int {
+	code, _, _ := b.do("POST", "/login/finish", d.get(b.t, "localhost", b.challenge("/login")))
+	return code
+}
+
+func TestPasskeyLogin(t *testing.T) {
+	ctx := context.Background()
+	s := newSite(t)
+	tok, err := s.d.CreatePasskeyLink(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "/passkey/" + tok
+	key := newDevice(t, s.url)
+
+	// Before any passkey exists, nothing logs in.
+	if code := s.browser().login(key); code != http.StatusUnauthorized {
+		t.Fatalf("an unknown passkey: %d", code)
+	}
+	// The link adds one, from the right origin only, once.
+	b := s.browser()
+	wrong := newDevice(t, "http://app.localhost")
+	if code, body, _ := b.do("POST", link+"/finish", wrong.create(t, "localhost", b.challenge(link))); code != http.StatusBadRequest {
+		t.Fatalf("another origin: %d %s", code, body)
+	}
+	if code, body, _ := b.do("POST", link+"/finish?name=Laptop", key.create(t, "localhost", b.challenge(link))); code != http.StatusOK {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	if !b.in() {
+		t.Fatal("adding the passkey did not log in")
+	}
+	if code, _, _ := s.browser().do("GET", link, ""); code != http.StatusNotFound {
+		t.Fatalf("the link still works: %d", code)
+	}
+
+	// Log in elsewhere, then what must not work.
+	c := s.browser()
+	if c.in() {
+		t.Fatal("in without logging in")
+	}
+	ch := c.challenge("/login")
+	answer := key.get(t, "localhost", ch)
+	if code, body, _ := c.do("POST", "/login/finish?next=/app/runs", answer); code != http.StatusOK || !strings.Contains(body, `"/app/runs"`) {
+		t.Fatalf("login: %d %s", code, body)
+	}
+	if !c.in() {
+		t.Fatal("login did not open a session")
+	}
+	x := s.browser()
+	if code, _, _ := x.do("POST", "/login/finish", answer); code != http.StatusBadRequest || x.in() {
+		t.Fatalf("a replayed answer without its cookie: %d", code)
+	}
+	stranger := newDevice(t, s.url)
+	stranger.id = key.id // the right name, another key
+	if code := x.login(stranger); code != http.StatusUnauthorized {
+		t.Fatalf("a forged signature: %d", code)
+	}
+	key.noUV = true
+	if code := x.login(key); code != http.StatusUnauthorized {
+		t.Fatalf("an unverified person: %d", code)
+	}
+	key.noUV = false
+	key.origin = "http://app.localhost"
+	if code := x.login(key); code != http.StatusUnauthorized {
+		t.Fatalf("an app's subdomain phishing the passkey: %d", code)
+	}
+	key.origin = s.url
+	clone := *key
+	clone.count = 0
+	if code := x.login(&clone); code != http.StatusUnauthorized {
+		t.Fatalf("a copied passkey: %d", code)
+	}
+	if x.in() {
+		t.Fatal("a refused login opened a session")
+	}
+
+	// The last passkey stays; logging out ends the session on the server.
+	if code, _, _ := c.do("POST", "/app/settings/passkeys/"+b64.EncodeToString(key.id)+"/remove", ""); code != http.StatusConflict {
+		t.Fatalf("removed the last passkey: %d", code)
+	}
+	u, _ := url.Parse(s.url)
+	old := c.c.Jar.Cookies(u)
+	c.do("POST", "/app/logout", "")
+	c.c.Jar.SetCookies(u, old)
+	if c.in() || !b.in() {
+		t.Fatal("logging out: this session must end, the other must not")
+	}
+
+	// A second passkey; removing the first logs its browsers out.
+	second := newDevice(t, s.url)
+	if code, body, _ := b.do("POST", "/app/settings/passkeys/finish?name=Phone", second.create(t, "localhost", b.challenge("/app/settings/passkeys"))); code != http.StatusOK {
+		t.Fatalf("second passkey: %d %s", code, body)
+	}
+	if code := c.login(second); code != http.StatusOK {
+		t.Fatalf("login with the second: %d", code)
+	}
+	if code, _, _ := c.do("POST", "/app/settings/passkeys/"+b64.EncodeToString(key.id)+"/remove", ""); code != http.StatusNoContent {
+		t.Fatalf("remove: %d", code)
+	}
+	if b.in() || !c.in() {
+		t.Fatal("the removed passkey's session goes on, or the other's ended")
+	}
+}
+
+func TestDashboardActions(t *testing.T) {
+	s := newSite(t)
+	tok, _ := s.d.CreatePasskeyLink(context.Background(), time.Minute)
+	b, key := s.browser(), newDevice(t, s.url)
+	if code, body, _ := b.do("POST", "/passkey/"+tok+"/finish", key.create(t, "localhost", b.challenge("/passkey/"+tok))); code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	for _, p := range []string{"/app/", "/app/runs", "/app/activity", "/app/settings"} { // an empty install
+		if code, body, _ := b.do("GET", p, ""); code != http.StatusOK {
+			t.Errorf("%s: %d %s", p, code, body)
+		}
+	}
+	post := func(path, form string, want int) http.Header {
+		t.Helper()
+		code, body, hd := b.do("POST", path, form)
+		if code != want {
+			t.Fatalf("%s: %d %s %s", path, code, body, hd.Get("HX-Trigger"))
+		}
+		return hd
+	}
+	post("/app/projects", "name=shop", http.StatusNoContent)
+	if hd := post("/app/projects", "name=shop", http.StatusConflict); !strings.Contains(hd.Get("HX-Trigger"), "already exists") {
+		t.Errorf("no reason given: %v", hd)
+	}
+	post("/app/projects/shop/services", "name=web&port=8080", http.StatusNoContent)
+	post("/app/projects/shop/services", "name=web&port=9", http.StatusConflict) // adds, never changes
+	web := "/app/projects/shop/services/web"
+	post(web+"/env", "name=API_KEY&value=hunter2", http.StatusNoContent)
+	post(web+"/env", "name=OTHER&value=x", http.StatusNoContent)
+	post(web+"/env/remove", "name=OTHER", http.StatusNoContent)
+	post(web+"/cron", "name=nightly&schedule=0+2+*+*+*&command=app+report", http.StatusNoContent)
+	post(web+"/settings", "port=9090&replicas=two", http.StatusBadRequest)
+	post(web+"/settings", "port=9090&replicas=2&strategy=canary", http.StatusNoContent)
+	post(web+"/deploy", "image=shop:1", http.StatusNoContent)
+	code, body, _ := b.do("GET", "/app/projects/shop/web", "")
+	for _, want := range []string{"API_KEY", "nightly", `value="9090"`, "shop:1", "Promote now"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the service page (%d) lacks %q", code, want)
+		}
+	}
+	if strings.Contains(body, "hunter2") || strings.Contains(body, ">OTHER<") {
+		t.Error("the page shows a variable's value, or a removed one")
+	}
+	post(web+"/cron/remove", "name=nightly", http.StatusNoContent)
+	post(web+"/abort", "", http.StatusNoContent)
+	if code, _, _ := b.do("GET", "/app/projects/shop", ""); code != http.StatusOK {
+		t.Errorf("project page: %d", code)
+	}
+	if code, _, _ := b.do("GET", "/app/projects/nope", ""); code != http.StatusNotFound {
+		t.Errorf("a project that does not exist: %d", code)
+	}
+	// The session opens the pages, never the API.
+	if code, _, _ := b.do("GET", "/v1/events", ""); code != http.StatusUnauthorized {
+		t.Errorf("the API took a session cookie: %d", code)
+	}
+}

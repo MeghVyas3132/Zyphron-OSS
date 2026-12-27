@@ -302,6 +302,9 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		st := plan.Status{Revision: current.Revision, Started: res.Started, Replaced: res.Replaced,
 			Removed: res.Removed, ObservedAt: time.Now().UTC(), Adopted: adoptedSeen}
+		if cfg.Pressure != nil {
+			st.Host = cfg.Pressure.Read()
+		}
 		if len(res.Errors) > 0 {
 			st.Errors = map[string]string{}
 			for k, e := range res.Errors {

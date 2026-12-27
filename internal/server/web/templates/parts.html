@@ -1,0 +1,54 @@
+{{define "mark"}}<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="3"/><path class="mark-main" d="M0 10H32"/><path class="mark-branch" d="M8 10 20 23H32"/></svg>{{end}}
+
+{{define "lamp"}}<span class="lamp" data-mode="{{.}}" aria-hidden="true"></span>{{end}}
+
+{{define "when"}}<time datetime="{{stamp .}}" title="{{day .}}" data-ago>{{ago .}}</time>{{end}}
+
+{{/* A service's route, as on a signalling panel: traffic comes from the left;
+   the points send a share of it down to the version being released. */}}
+{{define "track"}}<svg class="track" viewBox="0 0 240 {{if .Candidate}}52{{else}}26{{end}}" preserveAspectRatio="none" aria-hidden="true">
+  {{- if .Candidate}}<path class="bed" d="M60 13 92 39H240"/>{{end}}<path class="bed" d="M0 13H240"/>
+  {{- if .Stable}}<path class="lamps" data-mode="{{if .Problem}}stop{{else}}lit{{end}}" d="M4 13H60"/><path class="lamps" data-mode="{{if .Problem}}stop{{else if ge .Weight 100}}off{{else}}lit{{end}}" d="M60 13H240"/>{{else}}<path class="lamps" data-mode="off" d="M4 13H240"/>{{end}}
+  {{- if .Candidate}}<path class="lamps" data-mode="{{if gt .Weight 0}}lit{{else}}wait{{end}}" d="M64 16 92 39H240"/>{{end}}
+</svg>{{end}}
+
+{{define "plates"}}<span class="plates">
+  <span class="plate">{{if .Stable}}<b translate="no">{{.Stable.ID}}</b> <span>{{image .Stable.Image}}</span>{{else}}Nothing deployed{{end}}</span>
+  {{- if .Candidate}}<span class="plate" data-new><b translate="no">{{.Candidate.ID}}</b> <span>{{.Weight}}% of traffic</span></span>{{end}}
+</span>{{end}}
+
+{{define "line"}}<li class="line">
+  <a class="line-name" href="/app/projects/{{.Project}}/{{.Name}}">{{template "lamp" .Mode}}<span><b>{{if .Preview}}#{{.Preview}} {{end}}{{.Name}}</b><span class="line-state">{{.State}}</span></span></a>
+  <span class="line-host">{{if .Hosts}}<a href="https://{{index .Hosts 0}}" rel="noreferrer" target="_blank">{{index .Hosts 0}}</a>{{if gt (len .Hosts) 1}}<span class="muted"> and {{add (len .Hosts) -1}} more</span>{{end}}{{else if .Worker}}<span class="muted">Worker, no address</span>{{else}}<span class="muted">No address until it is deployed</span>{{end}}</span>
+  {{template "track" .}}
+  {{template "plates" .}}
+</li>{{end}}
+
+{{define "adopted-line"}}<li class="line">
+  <span class="line-name">{{template "lamp" .Mode}}<span><b>{{.Name}}</b><span class="line-state">{{if .Problem}}{{.Problem}}{{else}}Adopted, never restarted{{end}}</span></span></span>
+  <span class="line-host">{{if .Hosts}}<a href="https://{{index .Hosts 0}}" rel="noreferrer" target="_blank">{{index .Hosts 0}}</a>{{else}}<span class="muted">Reached inside the project only</span>{{end}}</span>
+  <svg class="track" viewBox="0 0 240 26" preserveAspectRatio="none" aria-hidden="true"><path class="bed" d="M0 13H240"/><path class="lamps" data-mode="{{if .Problem}}stop{{else}}lit{{end}}" d="M4 13H240"/></svg>
+  <span class="plates"><span class="plate">{{if .Spec}}<span>{{image .Spec.Image}}</span>{{else}}Waiting for the agent’s first report{{end}}</span></span>
+</li>{{end}}
+
+{{define "event"}}<li class="event">
+  {{template "lamp" (mode .Kind)}}
+  <div><p><b>{{kindof .Kind}}</b>{{if eq .Service "host"}} <a href="/app/activity?service=host">this server</a>{{else if .Service}} <a href="/app/activity?service={{.Service}}">{{.Service}}</a>{{end}} {{template "when" .At}}</p>
+  <p class="event-text">{{sentence .Message}}</p></div>
+</li>{{end}}
+
+{{define "run-rows"}}{{range .}}<tr>
+  <td><a href="/app/runs/{{.ID}}" translate="no">{{.ID}}</a></td>
+  <td>{{template "run-status" .Status}}</td>
+  <td><a href="/app/projects/{{.Project}}/{{.Service}}">{{.Project}}/{{.Service}}</a></td>
+  <td>{{if .PR}}Pull request #{{.PR}}{{else if .Branch}}{{.Branch}}{{else}}{{.Ref}}{{end}}{{if .SHA}} <code>{{sha .SHA}}</code>{{end}}</td>
+  <td>{{template "when" .CreatedAt}}</td>
+  <td class="num">{{took .CreatedAt .FinishedAt}}</td>
+</tr>{{end}}{{end}}
+
+{{define "run-head"}}<tr><th scope="col">Run</th><th scope="col">Result</th><th scope="col">Service</th><th scope="col">Built from</th><th scope="col">Started</th><th scope="col" class="num">Took</th></tr>{{end}}
+
+{{define "run-status"}}<span class="state" data-mode="{{if eq . "passed" "promoted"}}go{{else if eq . "failed" "interrupted" "rolled_back"}}stop{{else if eq . "running" "queued" "releasing"}}wait{{else}}off{{end}}">{{status .}}</span>{{end}}
+
+{{define "error"}}<p class="form-error" role="alert" hidden></p>{{end}}
+{{define "cancel"}}<button type="button" class="btn" data-variant="outline" data-close>Cancel</button>{{end}}

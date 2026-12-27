@@ -28,7 +28,12 @@ Updated at the end of every work session.
   - `handover.sh` took Docker 29's "invalid IP" for an address, so the undo refused
   - the agent's directory did not exist before the first plan, so the documented backup failed
   - the Windows CLI did not build, which stopped every release
-- Next: Phase 1d (dashboard) starts only with the owner's design session (a gate).
+- 2026-12-27: Phase 1d is built: landing page, login page (no sign-up), dashboard for projects, releases, runs
+  with live output, domains, environment, cron jobs, activity and settings; `zyphron server passkey`;
+  `docs/openapi.yaml`. Skipped from the design: recovery codes (D16). Read-only in the dashboard, set with the
+  CLI: volumes, commands, networks, header rules. Not possible anywhere yet: deleting a project or a service.
+- Next: the owner reviews and merges, tags the first release, then the migration on the reference server
+  ([MIGRATION.md](MIGRATION.md)).
 - Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, reviewed
   (standards + spec over `a4d7166..0c3cb4b`), findings fixed with failing-first tests, CI green.
   Adopted containers (adopt/list/forget; agent connects, limits live, reports gone, stopped, unhealthy and
@@ -305,7 +310,7 @@ Full list with costs in the Phase 1b ledger and commits.
 - The registry has no authentication; only BuildKit and the host's loopback
   reach it. A collaborator's Dockerfile `RUN` step could still delete images.
 - Previews get only `preview: env:`; production env never reaches them.
-- Check runs have no link to a page (there is no dashboard yet); their summary
+- Check runs have no link to a page yet (the dashboard has one per run); their summary
   shows the last 50 log lines and `zyphron logs <run>`.
 - The master key is in the backups only when `paths` has `/etc/zyphron` (the sample does), and the restic
   password then unlocks both: keep a copy of each elsewhere (INSTALL.md, Backups).
@@ -327,9 +332,6 @@ These are never done automatically:
 - Opening a pull request from `go-rewrite` and merging it (PR #1 holds the design docs).
 - Tagging the first release (`v0.1.0`): the release workflow signs and publishes a draft.
 - Merging pull requests into `main`.
-- The new dashboard design (to be made with the owner). The dashboard moved from
-  Phase 1c to Phase 1d so it starts after that design session; until then
-  everything is reachable from the CLI and the API.
 - Phase 1c will need (none done automatically): DNS records for the base domain
   (`<base>` and `*.<base>`), a DNS provider token for wildcard certificates
   (scoped to that zone), a Cloudflare token for the proxy switch, a second

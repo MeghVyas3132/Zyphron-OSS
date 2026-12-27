@@ -1,0 +1,14 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{block "title" .}}{{.Title}} – Zyphron{{end}}</title>
+{{block "head" .}}{{end}}
+<meta name="theme-color" content="#cbd3cb">
+<link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/national-park.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{asset "public.css"}}">
+</head>
+{{template "body" .}}
+</html>{{end}}

@@ -1,7 +1,8 @@
 # Installing Zyphron
 
-> Status: pre-release. Phase 0 ships the agent, the server API, backups and the
-> installer skeleton; the dashboard, deploys from GitHub and domains come in Phase 1.
+> Status (2026-12-27): version 1 is built and has no tagged release yet, so the
+> one-command installer has nothing to download: build from source until then
+> (`make build`, then [by hand](#the-same-steps-by-hand) from step 3).
 
 Servers: Linux amd64 or arm64 with Docker Engine and systemd; 2 GB RAM minimum
 (`lite`), 4 GB recommended. The CLI also runs on macOS and Windows.
@@ -69,6 +70,38 @@ units both read; `zyphron server init --profile` sets it too (restart both).
 
    If 80/443 already belong to another Caddy on the host, run Zyphron behind it:
    [deploy/staging/README.md](../deploy/staging/README.md).
+
+## The dashboard
+
+The server serves three things to a browser: Zyphron's landing page at `/`, a
+login page, and the dashboard behind it. There is no sign-up page: an install
+has one owner, who logs in with a passkey. The first one is added with a link
+from the server, which works once, for 15 minutes:
+
+```sh
+sudo zyphron server passkey
+```
+
+Open it on the device whose passkey you want to use. More passkeys are added in
+the dashboard's Settings; run the command again if you lose them all.
+
+Passkeys belong to one address, and browsers want HTTPS for it. The default is
+`https://<domain>`, where the server answers once it [deploys
+itself](#zyphron-deploying-itself), or `https://zyphron.<ip>.sslip.io` without a
+domain. To serve it elsewhere, set the address for the server and route it to
+`127.0.0.1:7800` in your proxy:
+
+```sh
+echo ZYPHRON_DASHBOARD_URL=https://ops.example.com | sudo tee -a /etc/zyphron/server.env
+```
+
+To keep it off the internet, use `ZYPHRON_DASHBOARD_URL=http://localhost:7800`
+and an SSH tunnel (`ssh -L 7800:127.0.0.1:7800 <server>`). Changing the address
+later means adding the passkeys again. A self-deployed server takes the setting
+from its own service: `zyphron services set zyphron/server --env
+ZYPHRON_DASHBOARD_URL=...`, then a deploy.
+
+`ZYPHRON_NO_LANDING=1` sends `/` to the login page instead of the landing page.
 
 ## Names and custom domains
 

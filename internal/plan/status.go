@@ -13,6 +13,23 @@ type Status struct {
 	// Adopted is each adopted container as found (by name): the server records
 	// the first report as its spec.
 	Adopted map[string]ObservedAdopted `json:"adopted,omitempty"`
+	// Host is the machine's memory, disks and CPU pressure (nil when unknown).
+	Host *HostReading `json:"host,omitempty"`
+}
+
+// HostReading is the machine as the agent last read it.
+type HostReading struct {
+	MemoryTotal     uint64        `json:"memory_total"`
+	MemoryAvailable uint64        `json:"memory_available"`
+	Disks           []DiskReading `json:"disks,omitempty"`
+	CPUPressure     float64       `json:"cpu_pressure"` // percent of the last minute tasks waited for a CPU
+}
+
+// DiskReading is one watched filesystem.
+type DiskReading struct {
+	Path  string `json:"path"`
+	Total uint64 `json:"total"`
+	Free  uint64 `json:"free"`
 }
 
 // ObservedAdopted is an adopted container as the agent found it.

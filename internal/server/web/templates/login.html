@@ -1,0 +1,7 @@
+{{define "body"}}<body class="door"><main>
+  <a class="wordmark" href="/" translate="no">{{template "mark"}}Zyphron</a>
+  <h1>Log in</h1>
+  <p>This server has one owner. If that is you, use your passkey.</p>
+  <form data-passkey-login="{{.Data}}"><button type="submit" class="button">Use your passkey</button>{{template "error"}}</form>
+  <p class="small">Lost it? Run <code>zyphron server passkey</code> on the server.</p>
+</main><script src="{{asset "login.js"}}" defer></script></body>{{end}}

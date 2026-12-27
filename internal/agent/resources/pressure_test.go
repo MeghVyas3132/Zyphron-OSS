@@ -130,3 +130,13 @@ func TestProcHostReadsFixtures(t *testing.T) {
 		t.Fatalf("disk %d/%d %v", free, total, err)
 	}
 }
+
+func TestReadForTheDashboard(t *testing.T) {
+	h := healthy()
+	h.cpu = 12
+	got := (&Pressure{Host: h, Paths: []string{"/", "/missing"}}).Read()
+	if got == nil || got.MemoryTotal != 24*gb || got.MemoryAvailable != 12*gb || got.CPUPressure != 12 ||
+		len(got.Disks) != 1 || got.Disks[0].Total != 200*gb || got.Disks[0].Free != 100*gb {
+		t.Fatalf("read %+v", got)
+	}
+}

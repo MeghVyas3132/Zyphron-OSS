@@ -1,4 +1,4 @@
-// Package api is the server's HTTP API, used by the agent, the CLI and (later)
+// Package api is the server's HTTP API, used by the agent, the CLI and
 // the dashboard.
 package api
 
@@ -144,8 +144,18 @@ type server struct {
 	afterMu         sync.Mutex
 }
 
+type ownerKey struct{}
+
+// AsOwner marks a request as the owner's, already authenticated: the dashboard
+// calls the API in-process after checking its session.
+func AsOwner(ctx context.Context) context.Context { return context.WithValue(ctx, ownerKey{}, true) }
+
 func (s *server) auth(kind string, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if kind == "owner" && r.Context().Value(ownerKey{}) != nil {
+			next(w, r)
+			return
+		}
 		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || tok == "" {
 			writeError(w, http.StatusUnauthorized, "missing bearer token")
