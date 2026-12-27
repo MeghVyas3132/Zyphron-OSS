@@ -1,8 +1,7 @@
 # Installing Zyphron
 
-> Status (2026-12-27): version 1 is built and has no tagged release yet, so the
-> one-command installer has nothing to download: build from source until then
-> (`make build`, then [by hand](#the-same-steps-by-hand) from step 3).
+> Status (2026-12-27): v0.1.0 is the first release. It has not run in production
+> yet, so try it on a server you can afford to rebuild.
 
 Servers: Linux amd64 or arm64 with Docker Engine and systemd; 2 GB RAM minimum
 (`lite`), 4 GB recommended. The CLI also runs on macOS and Windows.
@@ -10,8 +9,9 @@ Servers: Linux amd64 or arm64 with Docker Engine and systemd; 2 GB RAM minimum
 ## One command
 
 ```sh
-curl -fsSL https://zyphron.art/install.sh | sh
-sh install.sh --dry-run     # see every step first
+curl -fsSLO https://raw.githubusercontent.com/MeghVyas3132/Zyphron-OSS/main/install.sh
+sh install.sh --dry-run        # see every step first
+sh install.sh
 sh install.sh --profile lite   # deploys images only (no BuildKit, no registry)
 ```
 

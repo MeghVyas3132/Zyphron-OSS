@@ -1,7 +1,7 @@
 #!/bin/sh
 # Zyphron installer.
 #
-#   curl -fsSL https://zyphron.art/install.sh | sh
+#   curl -fsSLO https://raw.githubusercontent.com/MeghVyas3132/Zyphron-OSS/main/install.sh && sh install.sh
 #   sh install.sh --dry-run            # print every step, change nothing
 #   sh install.sh --version v0.1.0     # a specific release
 #   sh install.sh --profile lite       # deploys images only: no BuildKit, no registry (default: full)

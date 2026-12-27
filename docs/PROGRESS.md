@@ -32,7 +32,12 @@ Updated at the end of every work session.
   with live output, domains, environment, cron jobs, activity and settings; `zyphron server passkey`;
   `docs/openapi.yaml`. Skipped from the design: recovery codes (D16). Read-only in the dashboard, set with the
   CLI: volumes, commands, networks, header rules. Not possible anywhere yet: deleting a project or a service.
-- Next: the owner reviews and merges, tags the first release, then the migration on the reference server
+- 2026-12-27: `go-rewrite` (PR #6) and the dashboard (PR #7) are merged into `main`, and v0.1.0 is the first
+  release. Fixed on the way, all in tests: restored files were not cleaned up on Linux, and two tests read Docker's
+  state while it was still changing.
+- Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
+  the reference server's own apps (the rehearsal uses three generic ones).
+- Next: rehearse the reference server's apps on the replica, then the migration, led by the owner
   ([MIGRATION.md](MIGRATION.md)).
 - Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, reviewed
   (standards + spec over `a4d7166..0c3cb4b`), findings fixed with failing-first tests, CI green.
@@ -329,8 +334,7 @@ These are never done automatically:
 - Creating an email account for notifications (Resend or SMTP), verifying the
   sender domain's DNS records with Resend, and putting the key on the server
   (`ZYPHRON_RESEND_KEY_FILE` or `ZYPHRON_SMTP_URL`, see docs/INSTALL.md).
-- Opening a pull request from `go-rewrite` and merging it (PR #1 holds the design docs).
-- Tagging the first release (`v0.1.0`): the release workflow signs and publishes a draft.
+- Tagging a release: the release workflow signs the files and makes a draft, which the owner publishes.
 - Merging pull requests into `main`.
 - Phase 1c will need (none done automatically): DNS records for the base domain
   (`<base>` and `*.<base>`), a DNS provider token for wildcard certificates

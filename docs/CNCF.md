@@ -31,7 +31,7 @@ for a single-company maintainer base, no adopters and early maturity.
 
 ## Honest assessment
 
-- **Landscape listing: realistic** once the Go version has a first release.
+- **Landscape listing: realistic** now that the Go version has a first release (v0.1.0).
   Zyphron fits the PaaS / application platform area next to other self-hosted
   platforms.
 - **Sandbox: possible later, not now.** The TOC looks for real adopters, more
