@@ -17,6 +17,17 @@ type Plan struct {
 	// Adopted are containers Zyphron did not create and never stops, restarts,
 	// recreates or removes (design §7.17).
 	Adopted []Adopted `json:"adopted,omitempty"`
+	// DNS is the DNS provider connected on the server; nil when none ever was
+	// (the host's own `zyphron dns set` then counts).
+	DNS *DNS `json:"dns,omitempty"`
+}
+
+// DNS names the revision of the server's DNS settings. The agent asks for the
+// secret itself (GET /v1/agent/dns): plans are stored and logged. An empty
+// Domain means the provider was disconnected.
+type DNS struct {
+	Domain string `json:"domain,omitempty"`
+	Rev    string `json:"rev,omitempty"`
 }
 
 // Adopted is a container Zyphron manages without ever restarting it: it

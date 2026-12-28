@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,11 +16,13 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare/cftest"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/testutil"
 )
 
@@ -459,53 +462,79 @@ func TestDomainAPI(t *testing.T) {
 	e.call("DELETE", "/v1/projects/demo/domains/shop.example.com", "", http.StatusNotFound)
 }
 
-type fakeProxier struct {
-	calls []string
-	fail  error
-}
+// plainBox stands in for the master key.
+type plainBox struct{}
 
-func (f *fakeProxier) SetProxied(_ context.Context, name string, on bool) error {
-	f.calls = append(f.calls, fmt.Sprintf("%s=%v", name, on))
-	if f.fail != nil {
-		return f.fail
-	}
-	if strings.HasSuffix(name, ".zyphron.test") {
-		return fmt.Errorf("%w: covered by a wildcard", cloudflare.ErrNoRecord)
-	}
-	return nil
+func (plainBox) Seal(b []byte) ([]byte, error) { return append([]byte("sealed:"), b...), nil }
+func (plainBox) Open(b []byte) ([]byte, error) { return bytes.TrimPrefix(b, []byte("sealed:")), nil }
+
+const cfToken = "cf-token-0123456789-0123456789-012345"
+
+func (e *env) withCloudflare() *cftest.API {
+	api := cftest.New(e.t, cfToken, "zyphron.test", "example.com")
+	base := compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256, PublicIP: netip.MustParseAddr("203.0.113.7")}
+	e.h, e.rel = NewServer(Config{Store: e.d, Model: e.d, Domains: e.d, Adopted: e.d, Ops: e.d, Base: base,
+		DNS: &dnsconn.Conn{Secrets: e.d, Box: plainBox{}, Base: base, API: api.URL}})
+	return api
 }
 
 func TestCloudflareAPI(t *testing.T) {
 	e := newEnv(t, 0)
 	e.setup()
 	ctx := context.Background()
-	// No Cloudflare token: the switch says how to give one.
 	if rec := do(t, e.h, "PUT", "/v1/projects/demo/cloudflare", e.owner, `{"proxied":true}`); rec.Code != http.StatusConflict ||
-		!strings.Contains(rec.Body.String(), "dns set cloudflare") {
-		t.Fatalf("no token: %d %s", rec.Code, rec.Body)
+		!strings.Contains(rec.Body.String(), "cloudflare connect") {
+		t.Fatalf("not connected: %d %s", rec.Code, rec.Body)
 	}
-	cf := &fakeProxier{}
-	h, rel := NewServer(Config{Store: e.d, Model: e.d, Domains: e.d, Cloudflare: cf,
-		Base: compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256}})
-	e.h, e.rel = h, rel
-	e.call("POST", "/v1/projects/demo/domains", `{"host":"shop.example.com"}`, http.StatusCreated)
+	cf := e.withCloudflare()
+	if e.plan().DNS != nil {
+		t.Fatal("the plan names a DNS provider before one was connected")
+	}
+	if got := e.call("PUT", "/v1/cloudflare", `{"token":"`+strings.ToUpper(cfToken)+`"}`, http.StatusUnprocessableEntity); got["error"] == "" {
+		t.Fatal("a wrong token without a reason")
+	}
+	got := e.call("PUT", "/v1/cloudflare", `{"token":"`+cfToken+`"}`, http.StatusOK)
+	if got["connected"] != true || got["wildcard_ok"] != true || cf.At("*.zyphron.test") != "A 203.0.113.7" {
+		t.Fatalf("connected %v, records %v", got, cf.At("*.zyphron.test"))
+	}
+	// The plan names the connection, never the token; only the agent may ask for it.
+	p := e.plan()
+	if b, _ := json.Marshal(p); p.DNS == nil || p.DNS.Domain != "zyphron.test" || strings.Contains(string(b), cfToken) {
+		t.Fatalf("plan DNS %+v", p.DNS)
+	}
+	if rec := do(t, e.h, "GET", "/v1/agent/dns", e.owner, ""); rec.Code != http.StatusForbidden && rec.Code != http.StatusUnauthorized {
+		t.Fatalf("the owner's token reads the provider's secret: %d", rec.Code)
+	}
+	if rec := do(t, e.h, "GET", "/v1/agent/dns", e.agent, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), cfToken) {
+		t.Fatalf("agent: %d %s", rec.Code, rec.Body)
+	}
+
+	// Custom domains get their record; a record somebody else made stays.
+	if got := e.call("POST", "/v1/projects/demo/domains", `{"host":"shop.example.com"}`, http.StatusCreated); got["record_made"] != true {
+		t.Fatalf("domain %v", got)
+	}
+	cf.Put("example.com", cloudflare.Record{Type: "A", Name: "old.example.com", Content: "198.51.100.9"})
+	if got := e.call("POST", "/v1/projects/demo/domains", `{"host":"old.example.com"}`, http.StatusCreated); got["record_made"] == true ||
+		!strings.Contains(fmt.Sprint(got["note"]), "198.51.100.9") || cf.At("old.example.com") != "A 198.51.100.9" {
+		t.Fatalf("a record of somebody else: %v, now %s", got, cf.At("old.example.com"))
+	}
+	e.call("DELETE", "/v1/projects/demo/domains/old.example.com", "", http.StatusNoContent)
+	if cf.At("old.example.com") == "" {
+		t.Fatal("removing the domain removed a record Zyphron did not make")
+	}
+
+	// The proxy switch: the project's own name gets a record while proxied.
 	prod, _ := e.rel.CreateRelease(ctx, "demo", "web", "web:1", "")
 	e.promote(prod)
-
-	got := e.call("PUT", "/v1/projects/demo/cloudflare", `{"proxied":true}`, http.StatusOK)
-	changed, _ := got["changed"].([]any)
-	skipped, _ := got["skipped"].([]any)
-	if got["proxied"] != true || len(changed) != 1 || changed[0] != "shop.example.com" || len(skipped) != 1 {
-		t.Fatalf("response %v (calls %v)", got, cf.calls)
-	}
-	if on, _ := e.d.CloudflareOn(ctx, "demo"); !on {
-		t.Fatal("switch not stored")
+	got = e.call("PUT", "/v1/projects/demo/cloudflare", `{"proxied":true}`, http.StatusOK)
+	if changed, _ := got["changed"].([]any); got["proxied"] != true || len(changed) != 2 || !cf.Proxied("shop.example.com") || !cf.Proxied("demo.zyphron.test") {
+		t.Fatalf("response %v", got)
 	}
 	if r := e.plan().Routes; len(r) != 1 || !r[0].Cloudflare {
 		t.Fatalf("routes %+v", r)
 	}
-	// Cloudflare refusing (a bad token) changes nothing.
-	cf.fail = errors.New("cloudflare PATCH: status 403: Invalid access token")
+	// Cloudflare refusing changes nothing.
+	cf.Refuse("Invalid access token")
 	if rec := do(t, e.h, "PUT", "/v1/projects/demo/cloudflare", e.owner, `{"proxied":false}`); rec.Code != http.StatusBadGateway ||
 		!strings.Contains(rec.Body.String(), "Invalid access token") {
 		t.Fatalf("cloudflare error: %d %s", rec.Code, rec.Body)
@@ -513,7 +542,68 @@ func TestCloudflareAPI(t *testing.T) {
 	if on, _ := e.d.CloudflareOn(ctx, "demo"); !on {
 		t.Fatal("switch changed although Cloudflare refused")
 	}
+	cf.Refuse("")
+	e.call("PUT", "/v1/projects/demo/cloudflare", `{"proxied":false}`, http.StatusOK)
+	if cf.At("demo.zyphron.test") != "" || cf.Proxied("shop.example.com") {
+		t.Fatal("unproxied names keep their proxied records")
+	}
 	e.call("PUT", "/v1/projects/nope/cloudflare", `{"proxied":true}`, http.StatusNotFound)
+
+	// Deleting the project takes the records Zyphron made with it.
+	e.call("DELETE", "/v1/projects/demo", "", http.StatusOK)
+	if cf.At("shop.example.com") != "" {
+		t.Fatal("the deleted project's record is still there")
+	}
+	// Disconnecting keeps the wildcard record: sites use it.
+	e.call("DELETE", "/v1/cloudflare", "", http.StatusNoContent)
+	if d := e.plan().DNS; d == nil || d.Domain != "" || cf.At("*.zyphron.test") == "" {
+		t.Fatalf("after disconnecting: plan %+v, wildcard %q", d, cf.At("*.zyphron.test"))
+	}
+	e.call("DELETE", "/v1/cloudflare", "", http.StatusConflict)
+}
+
+// An address is a project's own, checked against everything that answers under
+// the base domain, and can change later.
+func TestAddresses(t *testing.T) {
+	e := newEnv(t, 0)
+	cf := e.withCloudflare()
+	e.call("PUT", "/v1/cloudflare", `{"token":"`+cfToken+`"}`, http.StatusOK)
+	cf.Put("zyphron.test", cloudflare.Record{Type: "A", Name: "live.zyphron.test", Content: "198.51.100.9"})
+
+	if got := e.call("GET", "/v1/addresses?for=acme/My_Shop.git", "", http.StatusOK); got["subdomain"] != "my-shop" || got["free"] != true {
+		t.Fatalf("suggestion %v", got)
+	}
+	if got := e.call("POST", "/v1/projects", `{"name":"shop","subdomain":"my-shop"}`, http.StatusCreated); got["host"] != "my-shop.zyphron.test" {
+		t.Fatalf("created %v", got)
+	}
+	if got := e.call("GET", "/v1/addresses?for=acme/my-shop", "", http.StatusOK); got["subdomain"] != "my-shop-2" {
+		t.Fatalf("suggestion for a taken name %v", got)
+	}
+	for name, want := range map[string]string{"my-shop": "shop", "live": "outside Zyphron", "pr-4-x": "previews", "No": "lowercase"} {
+		if got := e.call("GET", "/v1/addresses?name="+name, "", http.StatusOK); got["free"] == true || !strings.Contains(fmt.Sprint(got["why"]), want) {
+			t.Fatalf("%s: %v, want why with %q", name, got, want)
+		}
+	}
+	e.call("POST", "/v1/projects", `{"name":"my-shop"}`, http.StatusConflict)
+	e.call("POST", "/v1/projects", `{"name":"live"}`, http.StatusConflict)
+	e.call("POST", "/v1/projects", `{"name":"live","take":true}`, http.StatusCreated)
+
+	e.call("PUT", "/v1/projects/shop/services/web", `{"port":8080}`, http.StatusOK)
+	prod, err := e.rel.CreateRelease(context.Background(), "shop", "web", "web:1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.promote(prod)
+	if h := e.plan().Routes[0].Hosts; !slices.Equal(h, []string{"my-shop.zyphron.test"}) {
+		t.Fatalf("hosts %v", h)
+	}
+	e.call("PUT", "/v1/projects/shop/address", `{"subdomain":"live"}`, http.StatusConflict)
+	e.call("PUT", "/v1/projects/shop/address", `{"subdomain":"store"}`, http.StatusOK)
+	if h := e.plan().Routes[0].Hosts; !slices.Equal(h, []string{"store.zyphron.test"}) {
+		t.Fatalf("hosts after the change %v", h)
+	}
+	e.call("POST", "/v1/projects", `{"name":"my-shop"}`, http.StatusCreated) // free again
+	e.call("PUT", "/v1/projects/nope/address", `{"subdomain":"x"}`, http.StatusNotFound)
 }
 
 // The agent's OOM rule asks the server for a raise: the server checks the
@@ -613,8 +703,12 @@ func TestHostClashesRefused(t *testing.T) {
 			t.Fatalf("events: %d %s", rec.Code, rec.Body)
 		}
 	}
-	// x's api answers at api-x.<base>: project api-x's bare service would take it.
-	e.call("POST", "/v1/projects", `{"name":"api-x"}`, http.StatusCreated)
+	// x's api answers at api-x.<base>: no project gets that address, and one that
+	// had it before x's service came cannot serve there.
+	e.call("POST", "/v1/projects", `{"name":"api-x"}`, http.StatusConflict)
+	if err := e.d.CreateProject(ctx, "api-x"); err != nil {
+		t.Fatal(err)
+	}
 	rec := do(t, e.h, "PUT", "/v1/projects/api-x/services/web", e.owner, `{"port":8080}`)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "api-x.") {
 		t.Fatalf("clashing service: %d %s", rec.Code, rec.Body)

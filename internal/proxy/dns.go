@@ -13,11 +13,13 @@ import (
 type Wildcard struct {
 	Domain string
 	DNS    DNSProvider
+	// SecretFile holds the provider's secret, at a path Caddy can read.
+	SecretFile string
 }
 
 // DNSProvider is a caddy-dns module and its settings. Config holds the
-// non-secret settings; the secret reaches Caddy as the environment variable
-// SecretEnv names, never in the config.
+// non-secret settings; the secret reaches Caddy in Wildcard.SecretFile, never
+// in the config.
 type DNSProvider struct {
 	Name   string            `json:"name"`
 	Config map[string]string `json:"config,omitempty"`
@@ -70,13 +72,8 @@ func (p DNSProvider) Validate() error {
 	return nil
 }
 
-// SecretEnv is the environment variable Caddy reads the provider's secret from.
-func (p DNSProvider) SecretEnv() string {
-	return "ZYPHRON_DNS_" + strings.ToUpper(providers[p.Name].secret)
-}
-
-func (p DNSProvider) caddyJSON() map[string]any {
-	m := map[string]any{"name": p.Name, providers[p.Name].secret: "{env." + p.SecretEnv() + "}"}
+func (p DNSProvider) caddyJSON(secretFile string) map[string]any {
+	m := map[string]any{"name": p.Name, providers[p.Name].secret: "{file." + secretFile + "}"}
 	for k, v := range p.Config {
 		m[k] = v
 	}
@@ -86,6 +83,6 @@ func (p DNSProvider) caddyJSON() map[string]any {
 func wildcardPolicy(w Wildcard, a ACME) map[string]any {
 	iss := acmeIssuer(a)
 	iss["module"] = "acme"
-	iss["challenges"] = map[string]any{"dns": map[string]any{"provider": w.DNS.caddyJSON()}}
+	iss["challenges"] = map[string]any{"dns": map[string]any{"provider": w.DNS.caddyJSON(w.SecretFile)}}
 	return map[string]any{"subjects": []string{"*." + w.Domain, w.Domain}, "issuers": []any{iss}}
 }

@@ -58,9 +58,8 @@ going to the **old containers**; then the ports change hands. No app moves yet.
 
 1. In `/etc/zyphron/system.yaml` give `zyphron-caddy` the ports
    127.0.0.1:8081 and 127.0.0.1:8444 before the agent's first start.
-2. A domain behind Cloudflare's proxy needs `zyphron dns set cloudflare` now
-   (see [INSTALL.md](INSTALL.md#behind-cloudflares-proxy)), while restarting
-   Zyphron's Caddy disturbs nobody, and later
+2. A domain behind Cloudflare's proxy needs Cloudflare connected
+   (see [INSTALL.md](INSTALL.md#behind-cloudflares-proxy)), and later
    `zyphron projects cloudflare <project> on`.
 3. Adopt every container that serves a site, also those that become services
    later. Zyphron only connects it to its network:

@@ -14,7 +14,7 @@
 
 - Module path `github.com/MeghVyas3132/Zyphron-OSS`; binary `zyphron`; Go `1.27`.
 - Every binary builds for linux/amd64 and linux/arm64; CLI also darwin and windows.
-- Container labels: `art.zyphron.managed=true`, `art.zyphron.service=<service id>`, `art.zyphron.spec=<spec hash>`; the agent never stops, removes or recreates a container without `art.zyphron.managed=true`.
+- Container labels: `zyphron.managed=true`, `zyphron.service=<service id>`, `zyphron.spec=<spec hash>`; the agent never stops, removes or recreates a container without `zyphron.managed=true`.
 - Agent state file: `/var/lib/zyphron/agent/plan.json` (configurable); written atomically (temp file + fsync + rename).
 - Server listens on `127.0.0.1:7800` by default; agent API calls carry `Authorization: Bearer <agent token>`.
 - No telemetry, no phoning home. No AI-tool attribution in commits, code or docs.
@@ -96,7 +96,7 @@
 **Interfaces:**
 - Consumes: `plan.Plan`, `runtime.Runtime`.
 - Produces: `type Result struct { Started, Replaced, Removed []string; Errors map[string]error }`; `func Reconcile(ctx, rt runtime.Runtime, p plan.Plan) Result`.
-- Algorithm (decided): consider only observed containers with `art.zyphron.managed=true`. For each plan container: if a managed container for the service exists with the same `art.zyphron.spec` and is running → nothing; if stopped → start; if spec differs → **start-before-stop**: pull, create `<name>-<short hash>`, start, wait `Healthy` (or 10 s running when no health check), then stop+remove the old one; on any failure remove the new one and keep the old. Managed containers whose service is not in the plan → stop+remove. Networks ensured first.
+- Algorithm (decided): consider only observed containers with `zyphron.managed=true`. For each plan container: if a managed container for the service exists with the same `zyphron.spec` and is running → nothing; if stopped → start; if spec differs → **start-before-stop**: pull, create `<name>-<short hash>`, start, wait `Healthy` (or 10 s running when no health check), then stop+remove the old one; on any failure remove the new one and keep the old. Managed containers whose service is not in the plan → stop+remove. Networks ensured first.
 - [x] **Step 1: Failing tests (fake runtime):** `TestStartsMissing`; `TestNoopWhenInSync` (second call → empty Result); `TestReplaceStartsNewBeforeStoppingOld` (fake records call order); `TestFailedPullKeepsOldRunning` (Errors has the service, old still running, other services reconciled); `TestFailedStartRemovesNewKeepsOld`; `TestRemovesManagedNotInPlan`; `TestIgnoresForeignContainers` — a running unlabeled container named exactly like a plan container is neither stopped nor removed, and the plan container is created with a non-colliding name.
 - [x] **Steps 2–5:** FAIL → implement → PASS → commit `feat(agent): reconcile containers to plan`.
 
@@ -170,7 +170,7 @@
 ### Task 11: System components, release pipeline and installer skeleton
 
 **Files:**
-- Create: `deploy/system.yaml` (Postgres 17 and Caddy as plan containers with `art.zyphron.system=true`), `internal/agent/system.go` + test (agent merges system containers from `/etc/zyphron/system.yaml` with the server plan; system containers are reconciled even when no server plan exists), `deploy/systemd/zyphron-agent.service`, `.goreleaser.yaml`, `install.sh`, `.github/workflows/release.yml`
+- Create: `deploy/system.yaml` (Postgres 17 and Caddy as plan containers with `zyphron.system=true`), `internal/agent/system.go` + test (agent merges system containers from `/etc/zyphron/system.yaml` with the server plan; system containers are reconciled even when no server plan exists), `deploy/systemd/zyphron-agent.service`, `.goreleaser.yaml`, `install.sh`, `.github/workflows/release.yml`
 - [x] **Step 1: Failing test** `TestSystemContainersAppliedWithoutServerPlan` and `TestPlanCannotOverrideSystemService` (a server plan container with the same `Service` as a system one is rejected with an error in Result).
 - [x] **Step 2–4:** FAIL → implement → PASS.
 - [x] **Step 5:** `goreleaser release --snapshot --clean` builds linux amd64/arm64, darwin amd64/arm64, windows amd64; `shellcheck install.sh`; `install.sh --dry-run` on the Mac prints the steps (detect OS/arch, download, verify checksum, install binary, install systemd unit, write `/etc/zyphron`) without executing.

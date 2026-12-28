@@ -45,9 +45,15 @@ func TestVerifyCNAME(t *testing.T) {
 	if ok, why := v.Check(context.Background(), "www.example.com", "shop", false); !ok {
 		t.Fatalf("not verified: %s", why)
 	}
-	// A CNAME to another project's name is not this project's domain.
-	if ok, _ := v.Check(context.Background(), "www.example.com", "blog", false); ok {
-		t.Fatal("verified for the wrong project")
+	// A CNAME to another name of this server is fine when it leads here: the
+	// project's address may have changed since.
+	if ok, why := v.Check(context.Background(), "www.example.com", "blog", false); !ok {
+		t.Fatalf("not verified through another name of this server: %s", why)
+	}
+	v = verifier(fakeDNS{cnames: map[string]string{"www.example.com": "elsewhere.example.net."},
+		hosts: map[string][]string{"www.example.com": {"198.51.100.9"}}})
+	if ok, _ := v.Check(context.Background(), "www.example.com", "shop", false); ok {
+		t.Fatal("verified although it leads elsewhere")
 	}
 }
 

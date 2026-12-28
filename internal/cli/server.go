@@ -27,6 +27,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
@@ -36,6 +37,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/domains"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/ops"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/watchdog"
@@ -172,10 +174,6 @@ func newServerCmd() *cobra.Command {
 				return err
 			}
 			base.Network, base.DefaultMemoryMB, base.Self = network, defaultMemMB, self
-			cf, err := cloudflareFrom(dnsPaths{settings: dnsSettingsPath, secret: dnsSecretPath, key: keyFile})
-			if err != nil {
-				return err
-			}
 			if err := sealEnv(ctx, d, keyFile, log); err != nil {
 				return err
 			}
@@ -199,22 +197,23 @@ func newServerCmd() *cobra.Command {
 				hook = &github.Webhook{Store: hookStore{DB: d, Settings: gh}, Runs: runner, Log: log}
 				ghCfg = &api.GitHubConfig{PublicURL: publicURL, App: gh, Links: d, Webhook: hook}
 			}
+			dns := dnsConnection(base, d, keyFile, dnsconf.Paths{Settings: dnsSettingsPath, Secret: dnsSecretPath, Key: keyFile}, log)
 			var runs api.Runner = runner
 			if lite {
 				runs = nil
 			}
 			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runs, RunStore: d, GitHub: ghCfg, Log: log,
-				Base: base, Domains: d, Adopted: d, Ops: d, Cloudflare: cf,
+				Base: base, Domains: d, Adopted: d, Ops: d, DNS: dns,
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
-			runner.Releaser, runner.Preview, runner.SetStack = releaser, releaser.Preview, d.SetStack
+			runner.Releaser, runner.Preview, runner.SetDetected = releaser, releaser.Preview, d.SetDetected
 			go domainPoller(base, d, listeners, releaser, log).Run(ctx)
 			go (&watchdog.Watchdog{Store: d, Feed: recordAndNotify(d, listeners, log), Log: log, Open: openKinds(d)}).Run(ctx)
 			go upkeep(ctx, d, recordAndNotify(d, listeners, log), log)
 			if hook != nil {
 				hook.PRs = releaser // a closed pull request's preview is removed
 			}
-			cfg := web.Config{DB: d, API: handler, Base: base, URL: dashboardURL, NoLanding: noLanding, Lite: lite, GitHub: gh,
+			cfg := web.Config{DB: d, API: handler, Base: base, URL: dashboardURL, NoLanding: noLanding, Lite: lite, GitHub: gh, DNS: dns,
 				MailTo: mail.to, AllocatableMB: allocatable(allocMB), Done: ctx.Done(), Log: log}
 			if notifier == nil {
 				cfg.MailTo = ""
@@ -760,6 +759,23 @@ func baseFrom(domain string, domainSet bool, publicIPs string) (compile.Base, er
 	}
 	b.Domain = strings.ToLower(strings.TrimSuffix(domain, "."))
 	return b, nil
+}
+
+// dnsConnection is the server's connection to Cloudflare; until one is made in
+// the dashboard, the token of the host's `zyphron dns set cloudflare` serves.
+func dnsConnection(base compile.Base, d *db.DB, keyFile string, host dnsconf.Paths, log *slog.Logger) *dnsconn.Conn {
+	c := &dnsconn.Conn{Secrets: d, Base: base, API: os.Getenv("ZYPHRON_CLOUDFLARE_API")}
+	if box, err := secret.Load(keyFile); err == nil {
+		c.Box = box
+	}
+	c.Host = func() (string, bool) {
+		s, tok, err := host.Load()
+		if err != nil {
+			log.Warn("the host's DNS settings", "err", err)
+		}
+		return tok, err == nil && s != nil && s.Provider.Name == "cloudflare"
+	}
+	return c
 }
 
 // domainPoller checks custom domains' DNS every minute and republishes the

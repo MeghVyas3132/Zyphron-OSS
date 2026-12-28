@@ -23,18 +23,21 @@ type DomainStore interface {
 type domainView struct {
 	domains.Domain
 	Record domains.Record `json:"record"`
+	// Made: Zyphron made the record in Cloudflare. Note says why it did not.
+	Made bool   `json:"record_made,omitempty"`
+	Note string `json:"note,omitempty"`
 }
 
 // record is the DNS record the owner creates for host. Without a base domain
 // (sslip.io quick start) there is no name to CNAME to: an address record.
-func (s *server) record(host, project string) domains.Record {
+func (s *server) record(host, label string) domains.Record {
 	b := s.pub.base
 	if b.Domain == "" {
 		ip := b.PublicIP
 		if !ip.IsValid() {
 			ip = netip.IPv4Unspecified()
 		}
-		r := domains.RecordFor(host, project, "", ip)
+		r := domains.RecordFor(host, label, "", ip)
 		if r.Type == "CNAME" {
 			r = domains.Record{Type: "A", Name: host, Value: ip.Unmap().String()}
 			if ip.Is6() && !ip.Is4In6() {
@@ -43,7 +46,7 @@ func (s *server) record(host, project string) domains.Record {
 		}
 		return r
 	}
-	return domains.RecordFor(host, project, b.Domain, b.PublicIP)
+	return domains.RecordFor(host, label, b.Domain, b.PublicIP)
 }
 
 func (s *server) addDomain(w http.ResponseWriter, r *http.Request) {
@@ -68,11 +71,17 @@ func (s *server) addDomain(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "add domain", err)
 		return
 	}
-	s.audit(r, "domain.add", map[string]any{"project": project, "service": b.Service, "host": host})
-	writeJSON(w, http.StatusCreated, domainView{
+	label := s.label(r.Context(), project)
+	made, note := s.makeRecord(r.Context(), project, label, host)
+	s.audit(r, "domain.add", map[string]any{"project": project, "service": b.Service, "host": host, "record_made": made})
+	why := "waiting for DNS: create the record below; Zyphron checks every minute"
+	if made {
+		why = "Zyphron made the record in Cloudflare; waiting for DNS to answer with it"
+	}
+	writeJSON(w, http.StatusCreated, domainView{Made: made, Note: note,
 		Domain: domains.Domain{Host: host, Project: project, Service: b.Service, Status: domains.StatusPending,
-			Why: "waiting for DNS: create the record below; Zyphron checks every minute"},
-		Record: s.record(host, project)})
+			Why: why},
+		Record: s.record(host, label)})
 }
 
 func (s *server) listDomains(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +93,7 @@ func (s *server) listDomains(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]domainView, 0, len(ds))
 	for _, d := range ds {
-		out = append(out, domainView{Domain: d, Record: s.record(d.Host, project)})
+		out = append(out, domainView{Domain: d, Record: s.record(d.Host, d.Label)})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -101,6 +110,7 @@ func (s *server) removeDomain(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "publish", fmt.Errorf("domain removed, plan not published: %w", err))
 		return
 	}
+	s.dropRecord(r.Context(), host)
 	s.audit(r, "domain.remove", map[string]any{"project": project, "host": host})
 	w.WriteHeader(http.StatusNoContent)
 }

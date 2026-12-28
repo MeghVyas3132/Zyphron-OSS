@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -18,6 +19,8 @@ import (
 
 // GitHubApp creates the server's GitHub App from the manifest flow.
 type GitHubApp interface {
+	// Repos lists the repositories the app is installed on.
+	Repos(ctx context.Context) ([]github.Repo, error)
 	Convert(ctx context.Context, code string) (github.Credentials, error)
 	Save(ctx context.Context, c github.Credentials) error
 }
@@ -78,6 +81,7 @@ func (s *setupStates) valid(st string, consume bool) bool {
 func (s *server) mountGitHub(mux *http.ServeMux, cfg *GitHubConfig) {
 	s.github, s.states = cfg, &setupStates{m: map[string]time.Time{}}
 	mux.Handle("GET /v1/github/manifest", s.auth("owner", s.githubManifest))
+	mux.Handle("GET /v1/github/repos", s.auth("owner", s.githubRepos))
 	mux.HandleFunc("GET /api/github/setup", s.githubSetup)
 	mux.HandleFunc("GET /api/github/callback", s.githubCallback)
 	mux.Handle("POST /api/github/webhook", cfg.Webhook)
@@ -91,6 +95,26 @@ func (s *server) githubManifest(w http.ResponseWriter, _ *http.Request) {
 		"setup_url": strings.TrimRight(s.github.PublicURL, "/") + "/api/github/setup?state=" + st,
 		"expires":   time.Now().Add(setupTTL).UTC(),
 	})
+}
+
+func (s *server) githubRepos(w http.ResponseWriter, r *http.Request) {
+	repos, err := s.github.App.Repos(r.Context())
+	if err != nil {
+		s.refuseRepos(w, err)
+		return
+	}
+	if repos == nil {
+		repos = []github.Repo{}
+	}
+	writeJSON(w, http.StatusOK, repos)
+}
+
+func (s *server) refuseRepos(w http.ResponseWriter, err error) {
+	code := http.StatusBadGateway
+	if errors.Is(err, github.ErrNotSetUp) {
+		code = http.StatusConflict
+	}
+	writeError(w, code, err.Error())
 }
 
 var orgRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)

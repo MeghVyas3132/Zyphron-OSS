@@ -1,15 +1,18 @@
 package cli
 
 import (
-	"encoding/json"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
-	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/proxy"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/secret"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
 )
 
 func TestDNSSetWritesSettings(t *testing.T) {
@@ -20,16 +23,16 @@ func TestDNSSetWritesSettings(t *testing.T) {
 	}
 	settings, secret := filepath.Join(dir, "dns.json"), filepath.Join(dir, "secrets", "dns-token")
 	key := testKey(t, dir)
-	paths := dnsPaths{settings: settings, secret: secret, key: key}
+	paths := dnsconf.Paths{Settings: settings, Secret: secret, Key: key}
 	out, err := run(t, "dns", "set", "cloudflare", "--domain", "Zyphron.Example", "--token-file", token,
-		"--settings-file", settings, "--secret-file", secret, "--master-key-file", key, "--caddy-image", "ghcr.io/meghvyas3132/zyphron-caddy:0.1.0")
+		"--settings-file", settings, "--secret-file", secret, "--master-key-file", key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "restart") {
+	if !strings.Contains(out, "*.zyphron.example") {
 		t.Fatalf("output %q", out)
 	}
-	s, tok, err := loadDNS(paths)
+	s, tok, err := paths.Load()
 	if err != nil || s == nil || s.Domain != "zyphron.example" || s.Provider.Name != "cloudflare" || tok != "cf-s3cret" {
 		t.Fatalf("loaded %+v, %q, %v", s, tok, err)
 	}
@@ -54,49 +57,8 @@ func TestDNSSetWritesSettings(t *testing.T) {
 		t.Fatal("secret as a setting accepted")
 	}
 	// No settings: no wildcard.
-	if s, _, err := loadDNS(dnsPaths{settings: filepath.Join(dir, "none.json"), secret: secret, key: key}); s != nil || err != nil {
+	if s, _, err := (dnsconf.Paths{Settings: filepath.Join(dir, "none.json"), Secret: secret, Key: key}).Load(); s != nil || err != nil {
 		t.Fatalf("missing settings: %+v, %v", s, err)
-	}
-}
-
-// With DNS settings the agent runs Zyphron's Caddy build. The token reaches
-// it through an env file the agent writes, never through the plan (which is
-// stored, diffed and logged); a new token still changes the spec.
-func TestDNSOverlayOnCaddy(t *testing.T) {
-	sys := plan.Plan{Containers: []plan.Container{
-		{Service: "zyphron-postgres", Image: "postgres:17-alpine", System: true},
-		{Service: "zyphron-caddy", Image: "caddy:2.11-alpine", System: true, Env: map[string]string{"A": "1"}},
-	}}
-	s := &dnsSettings{Domain: "zyphron.example", CaddyImage: "ghcr.io/meghvyas3132/zyphron-caddy:0.1.0"}
-	s.Provider.Name = "cloudflare"
-	run := t.TempDir()
-	got, err := withDNS(sys, s, "cf-s3cret", run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := got.Containers[1]
-	if c.Image != s.CaddyImage || c.Env["A"] != "1" || c.EnvFile == "" {
-		t.Fatalf("caddy %+v", c)
-	}
-	if b, _ := json.Marshal(got); strings.Contains(string(b), "cf-s3cret") {
-		t.Fatalf("the token is in the plan: %s", b)
-	}
-	env, err := os.ReadFile(c.EnvFile)
-	if err != nil || string(env) != "ZYPHRON_DNS_API_TOKEN=cf-s3cret\n" {
-		t.Fatalf("env file %q, %v", env, err)
-	}
-	if fi, _ := os.Stat(c.EnvFile); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("env file mode %v", fi.Mode())
-	}
-	rotated, _ := withDNS(sys, s, "cf-n3w", run)
-	if rotated.Containers[1].SpecHash() == c.SpecHash() {
-		t.Fatal("a new token does not recreate Caddy")
-	}
-	if sys.Containers[1].Image != "caddy:2.11-alpine" || sys.Containers[1].EnvFile != "" {
-		t.Fatal("the loaded system plan was changed in place")
-	}
-	if _, err := withDNS(plan.Plan{}, s, "x", run); err == nil {
-		t.Fatal("no Caddy component, yet DNS settings applied")
 	}
 }
 
@@ -109,39 +71,27 @@ func testKey(t *testing.T, dir string) string {
 	return key
 }
 
-// The server uses the token `zyphron dns set cloudflare` saved for the proxy
-// switch; another provider (or none) means no switch.
-func TestCloudflareFromDNSSettings(t *testing.T) {
+// The server uses the token `zyphron dns set cloudflare` saved until Cloudflare
+// is connected in the dashboard; another provider (or none) is not Cloudflare.
+func TestServerUsesTheHostsToken(t *testing.T) {
 	dir := t.TempDir()
-	settings, secretPath := filepath.Join(dir, "dns.json"), filepath.Join(dir, "dns-token")
-	paths := dnsPaths{settings: settings, secret: secretPath, key: testKey(t, dir)}
-	box, err := secret.Load(paths.key)
-	if err != nil {
-		t.Fatal(err)
+	paths := dnsconf.Paths{Settings: filepath.Join(dir, "dns.json"), Secret: filepath.Join(dir, "dns-token"), Key: testKey(t, dir)}
+	conn := dnsConnection(compile.Base{Domain: "zyphron.example"}, nil, paths.Key, paths, slog.New(slog.DiscardHandler))
+	conn.Secrets = nil
+	if _, err := conn.Client(t.Context()); !errors.Is(err, dnsconn.ErrNotConnected) {
+		t.Fatalf("no settings: %v", err)
 	}
-	if p, err := cloudflareFrom(paths); p != nil || err != nil {
-		t.Fatalf("no settings: %v, %v", p, err)
-	}
-	write := func(provider string) {
-		b := `{"domain":"zyphron.example","provider":{"name":"` + provider + `"},"caddy_image":"x"}`
-		if err := os.WriteFile(settings, []byte(b), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		sealed, err := box.Seal([]byte("cf-s3cret"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(secretPath, sealed, 0o600); err != nil {
+	save := func(name string, config map[string]string) {
+		if err := paths.Save(dnsconf.Settings{Domain: "zyphron.example", Provider: proxy.DNSProvider{Name: name, Config: config}}, "cf-s3cret"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("hetzner")
-	if p, err := cloudflareFrom(paths); p != nil || err != nil {
-		t.Fatalf("hetzner: %v, %v", p, err)
+	save("hetzner", nil)
+	if _, err := conn.Client(t.Context()); !errors.Is(err, dnsconn.ErrNotConnected) {
+		t.Fatalf("hetzner: %v", err)
 	}
-	write("cloudflare")
-	p, err := cloudflareFrom(paths)
-	if c, ok := p.(cloudflare.Client); err != nil || !ok || c.Token != "cf-s3cret" {
-		t.Fatalf("cloudflare: %#v, %v", p, err)
+	save("cloudflare", nil)
+	if c, err := conn.Client(t.Context()); err != nil || c.Token != "cf-s3cret" {
+		t.Fatalf("cloudflare: %#v, %v", c, err)
 	}
 }

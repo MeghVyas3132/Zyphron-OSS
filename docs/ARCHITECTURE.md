@@ -48,7 +48,7 @@ The older TypeScript architecture is on the deprecated `legacy-typescript` branc
 | Load tests *(planned)* | k6 | stress testing from the dashboard |
 | Backups | restic → any S3-compatible store, SFTP or local disk | encrypted, off-server, restore-tested |
 | Outside-in checks | `zyphron watch` on another machine (Gatus was the first idea) | probes public URLs, heartbeats to the server, emails directly when the server is unreachable |
-| DNS / CDN | any `caddy-dns` provider; Cloudflare's API for the proxy switch | wildcard certificates by DNS-01; per-project orange cloud, with client IPs trusted only from Cloudflare's ranges |
+| DNS / CDN | any `caddy-dns` provider; Cloudflare's API for the wildcard record, custom domains' records and the proxy switch | wildcard certificates by DNS-01; per-project orange cloud, with client IPs trusted only from Cloudflare's ranges |
 | Email | SMTP or Resend | notifications |
 | Releases / install | GoReleaser, cosign, install script | signed builds for every platform |
 

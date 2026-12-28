@@ -44,6 +44,8 @@ containers:
       - {source: /run/zyphron/caddy, target: /run/zyphron/caddy}
       # Access log for release analysis, read by the agent at the same path.
       - {source: /var/log/zyphron/caddy, target: /var/log/zyphron/caddy}
+      # The DNS provider's secret, written by the agent for root only.
+      - {source: /var/lib/zyphron/caddy, target: /var/lib/zyphron/caddy, read_only: true}
       - {source: zyphron-caddy-data, target: /data}
       - {source: zyphron-caddy-config, target: /config}
     # On a host whose 80/443 are still served by another proxy, use other host ports
@@ -52,7 +54,7 @@ containers:
       - {host: 80, container: 80}
       - {host: 443, container: 443}
       - {host: 443, container: 443, proto: udp}
-    # A change here, or `zyphron dns set`, restarts Caddy when the agent restarts:
+    # A change here restarts Caddy when the agent restarts:
     # two cannot share the ports. deploy/edge-handover does it without downtime.
     update: recreate
     # Every deploy loads a new configuration, on new listening sockets: Linux

@@ -15,6 +15,8 @@ type domainOut struct {
 	Service string `json:"service"`
 	Status  string `json:"status"`
 	Why     string `json:"why"`
+	Made    bool   `json:"record_made"`
+	Note    string `json:"note"`
 	Record  struct {
 		Type  string `json:"type"`
 		Name  string `json:"name"`
@@ -45,6 +47,14 @@ points at this server. Without /<service> it serves the project's main service.`
 		var d domainOut
 		if err := ca.call(cmd.Context(), "POST", "/v1/projects/"+url.PathEscape(project)+"/domains", body, &d); err != nil {
 			return err
+		}
+		if d.Made {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: Zyphron made the record %s %s in Cloudflare.\n`zyphron domains list %s` shows when it is verified.\n",
+				d.Host, d.Record.Type, d.Record.Value, project)
+			return nil
+		}
+		if d.Note != "" {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Note: %s\n\n", d.Note)
 		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n\nCreate this DNS record at your DNS provider:\n\n  %s  %s  %s\n\n"+
 			"Then `zyphron domains list %s` shows when it is verified.\n", d.Host, d.Status, d.Record.Type, d.Record.Name, d.Record.Value, project)

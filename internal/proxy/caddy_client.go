@@ -121,8 +121,11 @@ type Applier struct {
 	Options      Options
 }
 
+// SetWildcard changes the wildcard certificate the next Apply asks for.
+func (a *Applier) SetWildcard(w *Wildcard) { a.Options.Wildcard = w }
+
 // Apply renders routes and loads them into Caddy.
-func (a Applier) Apply(ctx context.Context, routes []plan.Route) error {
+func (a *Applier) Apply(ctx context.Context, routes []plan.Route) error {
 	cfg, err := BuildConfig(routes, a.UpstreamAddr, a.Options)
 	if err != nil {
 		return err

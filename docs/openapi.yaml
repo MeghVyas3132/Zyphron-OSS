@@ -52,22 +52,149 @@ paths:
             application/json:
               schema: {type: object, properties: {kind: {type: string}}}
         '401': {$ref: '#/components/responses/Error'}
-  /v1/projects:
-    post:
-      operationId: createProject
-      summary: 'Create a project; it answers at <project>.<domain>'
+  /v1/cloudflare:
+    get:
+      operationId: cloudflareStatus
+      summary: 'The connection to Cloudflare and where the wildcard record points'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {connected: {type: boolean}, domain: {type: string}, on_host: {type: boolean, description: the token came from zyphron dns set}, wildcard: {type: string}, wildcard_ok: {type: boolean}, problem: {type: string}}}
+        '401': {$ref: '#/components/responses/Error'}
+    put:
+      operationId: connectCloudflare
+      summary: 'Connect Cloudflare: makes the wildcard record and gets the wildcard certificate'
       x-token: owner
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [name], properties: {name: {type: string}}}
+            schema: {type: object, required: [token], properties: {token: {type: string}}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {connected: {type: boolean}, domain: {type: string}, on_host: {type: boolean, description: the token came from zyphron dns set}, wildcard: {type: string}, wildcard_ok: {type: boolean}, problem: {type: string}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: disconnectCloudflare
+      summary: 'Forget the Cloudflare token; the DNS records stay'
+      x-token: owner
+      responses:
+        '204':
+          description: Done
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /v1/addresses:
+    get:
+      operationId: address
+      summary: 'Whether an address is free (name), or a free one made from a repository’s name (for)'
+      x-token: owner
+      parameters:
+        - {name: name, in: query, schema: {type: string}}
+        - {name: for, in: query, schema: {type: string}}
+        - {name: project, in: query, description: the project asking, schema: {type: string}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {subdomain: {type: string}, host: {type: string}, free: {type: boolean}, why: {type: string, description: why it is not free}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /v1/apps:
+    post:
+      operationId: createApp
+      summary: 'Create an app from a repository: a project, a service and its first run'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [repo], properties: {repo: {type: string}, branch: {type: string}, project: {type: string}, service: {type: string}, subdomain: {type: string}, port: {type: integer}, health_path: {type: string}, take: {type: boolean, description: use the address although something outside Zyphron does}}}
       responses:
         '201':
           description: Done
           content:
             application/json:
-              schema: {type: object, properties: {name: {type: string}}}
+              schema: {type: object, properties: {project: {type: string}, service: {type: string}, host: {type: string}, run: {type: string}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+  /v1/github/repos:
+    get:
+      operationId: githubRepos
+      summary: 'The repositories the GitHub App is installed on'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {type: object, properties: {full_name: {type: string}, default_branch: {type: string}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/address:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+    put:
+      operationId: setAddress
+      summary: 'Change the address of a project; the old one stops answering'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [subdomain], properties: {subdomain: {type: string}, take: {type: boolean, description: use the address although something outside Zyphron does}}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {subdomain: {type: string}, host: {type: string}, free: {type: boolean}, why: {type: string, description: why it is not free}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /v1/agent/dns:
+    get:
+      operationId: agentDNS
+      summary: 'The DNS provider and its secret, for the agent'
+      x-token: agent
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {domain: {type: string}, provider: {type: object}, rev: {type: string}, secret: {type: string}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/projects:
+    post:
+      operationId: createProject
+      summary: 'Create a project; it answers at <subdomain>.<domain>, by default its name'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name], properties: {name: {type: string}, subdomain: {type: string}, take: {type: boolean, description: use the address although something outside Zyphron does}}}
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {name: {type: string}, subdomain: {type: string}, host: {type: string}}}
         '401': {$ref: '#/components/responses/Error'}
         '400': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}

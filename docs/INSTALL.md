@@ -105,17 +105,47 @@ ZYPHRON_DASHBOARD_URL=...`, then a deploy.
 
 ## Names and custom domains
 
-Projects answer at `<project>.<domain>`. Set the base domain and the server's
-public IP in `/etc/zyphron/server.env` (read by the server's unit), with a
-wildcard DNS record `*.<domain>` pointing at that IP:
+An app answers at `<address>.<domain>`. A new app is asked for its address; the
+repository's name is suggested, and a name something already uses is refused. Set
+the base domain and the server's public IP in `/etc/zyphron/server.env` (read by
+the server's unit):
 
 ```sh
 ZYPHRON_DOMAIN=zyphron.example
 ZYPHRON_PUBLIC_IP=203.0.113.7
 ```
 
-Without a domain of your own, set only the IP: projects then answer at
-`<project>.<ip-with-dashes>.sslip.io`, which resolves with no DNS set up.
+Without a domain of your own, set only the IP: apps then answer at
+`<address>.<ip-with-dashes>.sslip.io`, which resolves with no DNS set up.
+
+**With Cloudflare**, connect it once: in the dashboard under Settings, or
+
+```sh
+zyphron cloudflare connect --api-token-file ./cf-token
+zyphron cloudflare status
+```
+
+The token needs one permission, Zone, DNS, Edit, for the base domain's zone (in
+Cloudflare: My Profile, API Tokens, the template "Edit zone DNS"). Zyphron stores it
+encrypted, makes the record `*.<domain>` for this server, and gets one certificate
+for `<domain>` and `*.<domain>`, so every new app is online over HTTPS at once.
+Nothing restarts. It marks the records it makes and never changes or removes any
+other: a wildcard record that leads elsewhere is reported, not replaced, and a
+name with a record of its own keeps it. `zyphron cloudflare disconnect` forgets the
+token; the records stay.
+
+**With another DNS provider**, make a wildcard record `*.<domain>` pointing at the
+IP yourself.
+
+```sh
+zyphron apps create acme/shop --address shop   # project, service and first deploy
+zyphron projects create shop --address store   # an empty project
+zyphron projects address shop shop2            # change it; the old one stops answering
+```
+
+An app that is being moved here has a name in use elsewhere: `--take` (in the
+dashboard: "Use it anyway") gives it to the new project. Visitors still go where the
+name's own record leads until you change it.
 
 A custom domain is routed only once its DNS points at this server:
 
@@ -125,8 +155,10 @@ zyphron domains list shop                   # pending, verified or failing, and 
 zyphron domains remove shop www.shop.example
 ```
 
-A subdomain gets a CNAME to `<project>.<domain>`; an apex domain gets an A
-record to the server's IP. Zyphron checks pending domains every minute and
+A subdomain gets a CNAME to `<address>.<domain>`; an apex domain gets an A
+record to the server's IP. When Cloudflare is connected and its token covers the
+domain, Zyphron makes that record; otherwise, and when the name has another record
+already, it shows it to you. Zyphron checks pending domains every minute and
 verified ones every six hours. A domain that stops pointing here keeps being
 served for three days, then is unrouted and the owner is emailed.
 
@@ -153,31 +185,33 @@ by the DNS-01 challenge: new projects and previews are served over HTTPS at
 once, and their names never appear in certificate transparency logs.
 Providers: cloudflare, route53, hetzner, desec, gandi, namecheap.
 
+[Connecting Cloudflare](#names-and-custom-domains) does this by itself. For the other
+providers, on the server:
+
 ```sh
-# a Cloudflare token with Zone.DNS edit on that zone only
-sudo zyphron dns set cloudflare --domain zyphron.example --token-file ./cf-token
+sudo zyphron dns set hetzner --domain zyphron.example --token-file ./dns-token
 # route53 also needs: --setting access_key_id=AKIA... --setting region=eu-west-1
-sudo systemctl restart zyphron-agent
 ```
 
 The token is sealed with the master key, like every stored credential (run
-`server init` first). Restarting the agent replaces Caddy, so sites do not answer
-for a moment; [deploy/edge-handover](../deploy/edge-handover/README.md) avoids
-that. The agent then runs the Zyphron Caddy of its own release
-(`ghcr.io/meghvyas3132/zyphron-caddy`), with the token in its environment through a file on tmpfs (`/run/zyphron`), never in
-Caddy's config or the plan. `sudo zyphron dns unset` goes back to one
-certificate per name.
+`server init` first). Caddy reads it from a file only root can read, in
+`/var/lib/zyphron/caddy`; it is never in Caddy's config or the plan. The agent uses a
+new token within a minute, without a restart, and keeps the old one if Caddy refuses
+the new. This needs Zyphron's own Caddy with that directory mounted, as in the shipped
+`/etc/zyphron/system.yaml`; an older file needs the mount added, which
+replaces Caddy once ([deploy/edge-handover](../deploy/edge-handover/README.md) does
+that without a gap). `sudo zyphron dns unset` goes back to one certificate per name.
 
 ### Behind Cloudflare's proxy
 
-With `zyphron dns set cloudflare`, a project can sit behind Cloudflare's proxy:
+With Cloudflare connected, a project can sit behind Cloudflare's proxy:
 
 ```sh
 zyphron projects cloudflare shop on    # or off
 ```
 
 This turns the proxy on for the project's records held in Cloudflare (it lists
-any it cannot change, such as names under a wildcard record). While it is on,
+any it cannot change, such as names whose DNS is elsewhere). While it is on,
 the domain checks accept Cloudflare's addresses, and Caddy takes the visitor's
 address from `CF-Connecting-IP`, only on requests coming from Cloudflare.
 

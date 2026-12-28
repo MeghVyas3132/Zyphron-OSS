@@ -16,6 +16,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/proxy"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
@@ -38,7 +39,7 @@ func newAgentCmd() *cobra.Command {
 	var autoHTTPS bool
 	var askListen string
 	var acme proxy.ACME
-	var dnsSettingsPath, dnsSecretPath, masterKeyPath, runDir string
+	var dnsSettingsPath, dnsSecretPath, masterKeyPath, dnsDir string
 	var mail mailSettings
 	var ballastFloor int
 	var internalListen, backupConfig string
@@ -56,17 +57,6 @@ func newAgentCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var wildcard *proxy.Wildcard
-			dns, dnsSecret, err := loadDNS(dnsPaths{settings: dnsSettingsPath, secret: dnsSecretPath, key: masterKeyPath})
-			if err != nil {
-				return err
-			}
-			if dns != nil {
-				if system, err = withDNS(system, dns, dnsSecret, runDir); err != nil {
-					return err
-				}
-				wildcard = &proxy.Wildcard{Domain: dns.Domain, DNS: dns.Provider}
-			}
 			rt, err := runtime.NewDocker()
 			if err != nil {
 				return err
@@ -81,11 +71,12 @@ func newAgentCmd() *cobra.Command {
 				cfg.Backups = &backup.Scheduler{ConfigPath: backupConfig, StatePath: filepath.Join(filepath.Dir(state), "backup.json"), Docker: rt, Log: log}
 			}
 			if caddyAdmin != "" {
-				cfg.Proxy = proxy.Applier{
+				cfg.DNS = &dnsconf.Keeper{Paths: dnsconf.Paths{Settings: dnsSettingsPath, Secret: dnsSecretPath, Key: masterKeyPath}, Dir: dnsDir, Refused: caddyLacks(system, dnsDir)}
+				cfg.Proxy = &proxy.Applier{
 					Client:       proxy.Client{Admin: caddyAdmin},
 					UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
 					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
-						AutoHTTPS: autoHTTPS, ACME: acme, Wildcard: wildcard, CloudflareRanges: cloudflareRanges(), InternalListen: internalListen, AskListen: askListen, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
+						AutoHTTPS: autoHTTPS, ACME: acme, CloudflareRanges: cloudflareRanges(), InternalListen: internalListen, AskListen: askListen, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
 				}
 				cfg.AccessLog = accessLog
 				if caddyProbe != "" && caddyProbeListen != "" {
@@ -148,7 +139,7 @@ func newAgentCmd() *cobra.Command {
 	f.StringVar(&dnsSecretPath, "dns-secret", defaultDNSSecret, "the DNS provider's sealed secret, written by `zyphron dns set`")
 	addMailFlags(f, &mail)
 	f.StringVar(&masterKeyPath, "master-key-file", defaultMasterKey, "key that opens the DNS provider's secret")
-	f.StringVar(&runDir, "run-dir", "/run/zyphron", "tmpfs directory for files handed to containers (Caddy's DNS secret)")
+	f.StringVar(&dnsDir, "caddy-secrets", "/var/lib/zyphron/caddy", "directory, at the same path on the host and in the Caddy container, for the DNS provider's secret")
 	defFloor, _ := strconv.Atoi(os.Getenv("ZYPHRON_BALLAST_FLOOR_PERCENT"))
 	f.IntVar(&ballastFloor, "ballast-floor-percent", defFloor, "keep host memory use at least this percent of total with a ballast that yields to real use (0: off); for hosts that reclaim idle machines (or ZYPHRON_BALLAST_FLOOR_PERCENT)")
 	f.BoolVar(&heal, "care", true, "watch live services: restart a copy that stops answering, and report what a restart does not fix")
@@ -167,6 +158,23 @@ func cloudflareRanges() []string {
 		out = append(out, p.String())
 	}
 	return out
+}
+
+// caddyLacks says why Caddy cannot read files in dir: "" when it can, or when
+// the system file runs no Caddy to know of.
+func caddyLacks(system plan.Plan, dir string) string {
+	for _, c := range system.Containers {
+		if c.Service != caddyComponent {
+			continue
+		}
+		for _, m := range c.Volumes {
+			if m.Source == dir && m.Target == dir {
+				return ""
+			}
+		}
+		return fmt.Sprintf("Caddy cannot read %s: add {source: %s, target: %s, read_only: true} to the volumes of %s in system.yaml, then restart the agent", dir, dir, dir, caddyComponent)
+	}
+	return ""
 }
 
 // edgeNetwork is the network Caddy's published ports are on, "" without Caddy.

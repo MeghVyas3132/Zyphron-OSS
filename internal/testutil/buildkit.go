@@ -37,7 +37,7 @@ func StartBuildKit(t testing.TB, image, network string) string {
 	if err := rt.Pull(ctx, c.Image); err != nil {
 		t.Fatal(err)
 	}
-	id, err := rt.Create(ctx, c, map[string]string{"art.zyphron.test": "buildkit"})
+	id, err := rt.Create(ctx, c, map[string]string{"zyphron.test": "buildkit"})
 	if err != nil {
 		t.Fatal(err)
 	}

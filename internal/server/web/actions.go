@@ -20,6 +20,25 @@ import (
 func (h *handler) mountActions(app *http.ServeMux) {
 	app.HandleFunc("POST /app/logout", h.logout)
 	app.HandleFunc("POST /app/projects", h.createProject)
+	app.HandleFunc("POST /app/apps", h.createApp)
+	app.HandleFunc("GET /app/repos", func(w http.ResponseWriter, r *http.Request) { h.pass(w, r, "/v1/github/repos") })
+	app.HandleFunc("GET /app/address", func(w http.ResponseWriter, r *http.Request) {
+		q := url.Values{}
+		for _, k := range []string{"name", "for", "project"} {
+			q.Set(k, r.URL.Query().Get(k))
+		}
+		h.pass(w, r, "/v1/addresses?"+q.Encode())
+	})
+	app.HandleFunc("POST /app/projects/{p}/address", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPut, projectPath(r)+"/address", map[string]any{"subdomain": strings.ToLower(field(r, "subdomain")),
+			"take": r.FormValue("take") == "on"}, "Address changed", "")
+	})
+	app.HandleFunc("POST /app/settings/cloudflare", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPut, "/v1/cloudflare", map[string]string{"token": field(r, "token")}, "Cloudflare connected", "")
+	})
+	app.HandleFunc("POST /app/settings/cloudflare/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, "/v1/cloudflare", nil, "Cloudflare disconnected", "")
+	})
 	app.HandleFunc("POST /app/projects/{p}/services", h.createService)
 	app.HandleFunc("POST /app/projects/{p}/domains", h.addDomain)
 	app.HandleFunc("POST /app/projects/{p}/domains/{host}/remove", func(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +233,35 @@ func number(r *http.Request, body map[string]any, name, label string) error {
 
 func (h *handler) createProject(w http.ResponseWriter, r *http.Request) {
 	name := strings.ToLower(field(r, "name"))
-	h.act(w, r, http.MethodPost, "/v1/projects", map[string]string{"name": name}, "Project created", "/app/projects/"+url.PathEscape(name))
+	h.act(w, r, http.MethodPost, "/v1/projects", map[string]any{"name": name, "subdomain": strings.ToLower(field(r, "subdomain")), "take": r.FormValue("take") == "on"}, "Project created", "/app/projects/"+url.PathEscape(name))
+}
+
+// createApp puts a repository online and goes to its first run.
+func (h *handler) createApp(w http.ResponseWriter, r *http.Request) {
+	body := map[string]any{"repo": field(r, "repo"), "branch": field(r, "branch"), "subdomain": strings.ToLower(field(r, "subdomain")),
+		"take": r.FormValue("take") == "on"}
+	if err := number(r, body, "port", "Port"); err != nil {
+		h.refuse(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	code, b := h.call(r, http.MethodPost, "/v1/apps", body)
+	var out struct {
+		Run string `json:"run"`
+	}
+	if code/100 != 2 || json.Unmarshal(b, &out) != nil {
+		h.refuse(w, code, apiError(b))
+		return
+	}
+	h.done(w, "Building it now", "/app/runs/"+url.PathEscape(out.Run))
+}
+
+// pass hands a page's script the API's answer to a read.
+func (h *handler) pass(w http.ResponseWriter, r *http.Request, path string) {
+	code, b := h.call(r, http.MethodGet, path, nil)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_, _ = w.Write(b)
 }
 
 func (h *handler) createService(w http.ResponseWriter, r *http.Request) {

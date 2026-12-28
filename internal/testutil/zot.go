@@ -44,7 +44,7 @@ func StartZot(t testing.TB, image, network string) (hostURL, name string) {
 	if err := rt.Pull(ctx, c.Image); err != nil {
 		t.Fatal(err)
 	}
-	id, err := rt.Create(ctx, c, map[string]string{"art.zyphron.test": "zot"})
+	id, err := rt.Create(ctx, c, map[string]string{"zyphron.test": "zot"})
 	if err != nil {
 		t.Fatal(err)
 	}

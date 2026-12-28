@@ -59,7 +59,7 @@ func (d *DB) AddDomain(ctx context.Context, project, service, host string) error
 	})
 }
 
-const domainColumns = `r.host, p.name, s.name, r.status, r.why, p.cloudflare_proxied, r.checked_at, r.failing_since
+const domainColumns = `r.host, p.name, s.name, r.status, r.why, p.cloudflare_proxied, r.checked_at, r.failing_since, coalesce(p.subdomain, p.name)
 	from routes r join services s on s.id = r.service_id join projects p on p.id = s.project_id`
 
 // ListDomains returns a project's custom domains by host.
@@ -80,7 +80,7 @@ func (d *DB) queryDomains(ctx context.Context, q string, args ...any) ([]domains
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domains.Domain, error) {
 		var x domains.Domain
 		var checked, failing *time.Time
-		err := row.Scan(&x.Host, &x.Project, &x.Service, &x.Status, &x.Why, &x.Proxied, &checked, &failing)
+		err := row.Scan(&x.Host, &x.Project, &x.Service, &x.Status, &x.Why, &x.Proxied, &checked, &failing, &x.Label)
 		if checked != nil {
 			x.CheckedAt = checked.UTC()
 		}

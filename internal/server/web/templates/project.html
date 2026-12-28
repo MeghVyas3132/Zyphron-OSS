@@ -9,7 +9,11 @@
 </div>{{else}}<div class="panel panel-blank"><p>A service is one container image and how to run it. Create it, then deploy an image{{if not .Lite}} or link a repository{{end}}.</p><button class="btn" data-open="new-service">Create a service</button></div>{{end}}
 
 <section aria-labelledby="domains">
-  <div class="section-head"><h2 id="domains">Domains</h2>{{if .HasPort}}<button class="btn" data-variant="outline" data-size="sm" data-open="new-domain">Add a domain</button>{{end}}</div>
+  <div class="section-head"><h2 id="domains">Address and domains</h2>{{if .HasPort}}<button class="btn" data-variant="outline" data-size="sm" data-open="new-domain">Add a domain</button>{{end}}</div>
+  <form class="form-grid address" hx-post="/app/projects/{{$p}}/address" hx-swap="none" hx-confirm="It answers at the new address at once, and stops answering at the old one." data-title="Change the address?" data-yes="Change address" data-tone="default" data-address-project="{{$p}}">
+    <div class="field"><label for="p-address">Its address</label><div class="affix"><input class="input" id="p-address" name="subdomain" type="text" required maxlength="32" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" value="{{.Label}}" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="p-address-help"><span>{{.Under}}</span></div><p id="p-address-help" data-address-help role="status"></p></div>
+    <label class="check" data-take hidden><input type="checkbox" class="input" name="take"> Use it anyway, I am moving this app in</label>
+    {{template "error"}}<div class="form-end"><button type="submit" class="btn" data-variant="outline" data-size="sm">Change address</button></div></form>
   {{if .Domains}}<div class="table-container"><table class="table">
     <thead><tr><th scope="col">Domain</th><th scope="col">DNS check</th><th scope="col">Record to create</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>{{range .Domains}}<tr>
@@ -18,7 +22,7 @@
       <td><code class="copy" data-copy="{{.Record.Value}}">{{.Record.Type}} {{.Record.Value}}</code></td>
       <td class="num"><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/projects/{{$p}}/domains/{{.Host}}/remove" hx-swap="none" hx-confirm="Zyphron stops serving {{.Host}} at once." data-title="Remove {{.Host}}?" data-yes="Remove domain">Remove</button></td>
     </tr>{{end}}</tbody></table></div>
-  {{else}}<p class="muted">{{if .HasPort}}The project answers at its own address already. Add a domain you own to serve it there too.{{else}}Add a service with a port first; a domain needs something to serve.{{end}}</p>{{end}}
+  {{else}}<p class="muted">{{if .HasPort}}Add a domain you own to serve it there too.{{else}}Add a service with a port first; a domain needs something to serve.{{end}}</p>{{end}}
   {{if .HasPort}}<form class="switch-row" hx-post="/app/projects/{{$p}}/cloudflare" hx-trigger="change" hx-swap="none"><label><input type="checkbox" role="switch" class="input" name="proxied"{{if .Cloudflare}} checked{{end}}> Behind Cloudflare’s proxy</label>{{template "error"}}</form>{{end}}
 </section>
 
@@ -45,7 +49,7 @@
 </form></dialog>
 
 <dialog id="new-domain" class="dialog" aria-labelledby="new-domain-title"><form hx-post="/app/projects/{{$p}}/domains" hx-swap="none">
-  <header><h2 id="new-domain-title">Add a domain</h2><p>Zyphron shows the DNS record to create, waits until it points here, then serves the domain over HTTPS.</p></header>
+  <header><h2 id="new-domain-title">Add a domain</h2><p>{{if .DNSConnected}}Zyphron makes the DNS record if the domain is in your Cloudflare account, and shows it to you otherwise.{{else}}Zyphron shows the DNS record to create, waits until it points here, then serves the domain over HTTPS.{{end}}</p></header>
   <section>
     <div class="field"><label for="d-host">Domain</label><input class="input" id="d-host" name="host" type="text" required autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url" placeholder="www.shop.example…"></div>
     <div class="field"><label for="d-service">Served by</label><select class="select" id="d-service" name="service">{{range .Lines}}{{if not .Worker}}<option>{{.Name}}</option>{{end}}{{end}}</select></div>

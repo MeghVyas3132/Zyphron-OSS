@@ -153,6 +153,15 @@ func (s *Settings) App(ctx context.Context) (*App, error) {
 	return a, err
 }
 
+// Repos lists the repositories the app is installed on.
+func (s *Settings) Repos(ctx context.Context) ([]Repo, error) {
+	a, err := s.App(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.Repos(ctx)
+}
+
 // Credentials returns the stored app's credentials, or ErrNotSetUp.
 func (s *Settings) Credentials(ctx context.Context) (Credentials, error) {
 	c, _, err := s.load(ctx)

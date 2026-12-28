@@ -88,7 +88,7 @@ func TestE2EPlanToContainers(t *testing.T) {
 	if err := rt.Pull(ctx, caddy.Image); err != nil {
 		t.Fatal(err)
 	}
-	cid, err := rt.Create(ctx, caddy, map[string]string{"art.zyphron.test": "e2e"})
+	cid, err := rt.Create(ctx, caddy, map[string]string{"zyphron.test": "e2e"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestE2EPlanToContainers(t *testing.T) {
 			ServerURL: srv.URL, Token: agentTok, StatePath: filepath.Join(t.TempDir(), "plan.json"),
 			Interval: 2 * time.Second, LongPoll: 5 * time.Second, RetryMin: 200 * time.Millisecond, RetryMax: time.Second,
 			Runtime: rt, Reconcile: agent.Options{HealthTimeout: 30 * time.Second, PollEvery: 200 * time.Millisecond, StopTimeout: 5 * time.Second},
-			Proxy: proxy.Applier{Client: admin, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
+			Proxy: &proxy.Applier{Client: admin, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
 				Options: proxy.Options{AdminListen: "0.0.0.0:2019", AdminOrigins: []string{origin}, HTTPPort: 80, AccessLog: true}},
 		})
 	}()

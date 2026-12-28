@@ -12,7 +12,7 @@ import (
 
 // OOMKill is a container of a Zyphron service killed for running out of memory.
 type OOMKill struct {
-	Service string // the art.zyphron.service label
+	Service string // the zyphron.service label
 	At      time.Time
 }
 

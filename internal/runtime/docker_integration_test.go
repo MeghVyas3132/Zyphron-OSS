@@ -50,7 +50,7 @@ func TestDockerLifecycle(t *testing.T) {
 		Networks: []string{network}, MemoryMB: 64, Restart: "unless-stopped",
 		Env: map[string]string{"WHOAMI_NAME": "it"},
 	}
-	labels := map[string]string{"art.zyphron.managed": "true", "art.zyphron.service": "it"}
+	labels := map[string]string{"zyphron.managed": "true", "zyphron.service": "it"}
 	id, err := rt.Create(ctx, c, labels)
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -65,7 +65,7 @@ func TestDockerLifecycle(t *testing.T) {
 		t.Fatalf("list: %v", err)
 	}
 	o, ok := findByID(obs, id)
-	if !ok || !o.Running || o.Labels["art.zyphron.service"] != "it" || o.Image != image {
+	if !ok || !o.Running || o.Labels["zyphron.service"] != "it" || o.Image != image {
 		t.Fatalf("after start: found=%v observed=%+v", ok, o)
 	}
 	healthy, err := rt.Healthy(ctx, id)
@@ -112,7 +112,7 @@ func TestDockerAliases(t *testing.T) {
 		{plan.Container{Service: "plain", Name: "plain-x-" + suffix}, "plain", ""},
 	} {
 		tc.c.Image, tc.c.Networks = image, []string{network}
-		id, err := rt.Create(ctx, tc.c, map[string]string{"art.zyphron.managed": "true"})
+		id, err := rt.Create(ctx, tc.c, map[string]string{"zyphron.managed": "true"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +142,7 @@ func TestRemoveDeletesAnonymousVolumes(t *testing.T) {
 	if err := rt.Pull(ctx, img); err != nil {
 		t.Fatal(err)
 	}
-	id, err := rt.Create(ctx, plan.Container{Service: "vol", Name: "zy-it-anonvol", Image: img}, map[string]string{"art.zyphron.test": "vol"})
+	id, err := rt.Create(ctx, plan.Container{Service: "vol", Name: "zy-it-anonvol", Image: img}, map[string]string{"zyphron.test": "vol"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestDockerEnvFile(t *testing.T) {
 	}
 	c := plan.Container{Service: "envfile", Name: "envfile-" + time.Now().Format("150405.000")[7:], Image: image, System: true,
 		Env: map[string]string{"A": "1"}, EnvFile: f}
-	id, err := rt.Create(ctx, c, map[string]string{"art.zyphron.managed": "true"})
+	id, err := rt.Create(ctx, c, map[string]string{"zyphron.managed": "true"})
 	if err != nil {
 		t.Fatal(err)
 	}

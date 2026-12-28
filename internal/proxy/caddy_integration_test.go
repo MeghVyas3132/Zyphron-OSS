@@ -36,7 +36,7 @@ func run(t *testing.T, ctx context.Context, rt *runtime.Docker, c plan.Container
 	} else if err := rt.Pull(ctx, c.Image); err != nil {
 		t.Fatal(err)
 	}
-	id, err := rt.Create(ctx, c, map[string]string{"art.zyphron.test": "proxy"})
+	id, err := rt.Create(ctx, c, map[string]string{"zyphron.test": "proxy"})
 	if err != nil {
 		t.Fatal(err)
 	}

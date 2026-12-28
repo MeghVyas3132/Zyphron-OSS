@@ -20,7 +20,7 @@ import (
 )
 
 // LabelTestJob marks the container of a server job with the job's id.
-const LabelTestJob = "art.zyphron.test-job"
+const LabelTestJob = "zyphron.test-job"
 
 // Job defaults (spec §7.5: 1 CPU, 2 GB, below live apps).
 // jobPids caps a test job's processes: generous for parallel test runners,
