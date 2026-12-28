@@ -299,7 +299,7 @@ func (h *handler) createService(w http.ResponseWriter, r *http.Request) {
 func (h *handler) saveService(w http.ResponseWriter, r *http.Request) {
 	body := map[string]any{"health_path": field(r, "health_path"), "strategy": field(r, "strategy"), "require_tests": r.FormValue("require_tests") == "on",
 		"no_heal": r.FormValue("heal") != "on"}
-	for _, f := range [][2]string{{"port", "Port"}, {"replicas", "Replicas"}, {"memory_mb", "Memory"}, {"max_memory_mb", "Highest memory"}, {"cpus", "CPUs"}, {"slo", "Requests to answer"}} {
+	for _, f := range [][2]string{{"port", "Port"}, {"replicas", "Copies"}, {"max_replicas", "Copies under load"}, {"memory_mb", "Memory"}, {"max_memory_mb", "Highest memory"}, {"cpus", "CPUs"}, {"slo", "Requests to answer"}} {
 		if err := number(r, body, f[0], f[1]); err != nil {
 			h.refuse(w, http.StatusBadRequest, err.Error())
 			return

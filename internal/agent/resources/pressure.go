@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -162,7 +163,7 @@ func (p *Pressure) Read() *plan.HostReading {
 	if err != nil {
 		return nil
 	}
-	out := &plan.HostReading{MemoryTotal: total, MemoryAvailable: avail}
+	out := &plan.HostReading{CPUs: runtime.NumCPU(), MemoryTotal: total, MemoryAvailable: avail}
 	out.CPUPressure, _ = p.Host.CPUPressure() // 0 on kernels without PSI
 	for _, path := range p.Paths {
 		if free, size, err := p.Host.DiskFree(path); err == nil && size > 0 {

@@ -164,6 +164,7 @@ var kindNames = map[string]string{
 	"host.disk_filling": "Disk filling up", "host.inodes_low": "Room for files low", "host.reboot_needed": "Restart needed",
 	"host.unit_failed": "System unit failed", "host.clock_unsynced": "Clock not synchronised", "host.security_updates": "Security updates waiting",
 	"service.deleted": "Service deleted", ops.KindReport: "Weekly report",
+	ops.KindScaleUp: "More copies", ops.KindScaleDown: "Fewer copies", ops.KindOverloaded: "Out of CPU",
 	ops.KindBurn: "Error budget going fast", ops.KindHeld: "Release waits", ops.KindOverridden: "Released without budget",
 	"notify.email_failed": "Email not sent", "github.report_failed": "GitHub not updated",
 }
@@ -240,7 +241,7 @@ type line struct {
 	Hosts     []string
 	Worker    bool // no port: nothing is routed to it
 	Stack     string
-	Replicas  int
+	Replicas  int // running now
 	Stable    *compile.Release
 	Candidate *compile.Release
 	Strategy  string // of the release in progress
@@ -342,7 +343,7 @@ func (h *handler) board(ctx context.Context, only string) (board, compile.Snapsh
 		bp := boardProject{Name: proj.Name}
 		for _, s := range proj.Services {
 			id := proj.Name + "-" + s.Name
-			l := line{Project: proj.Name, Name: s.Name, Hosts: hosts[id], Worker: s.Port == 0, Stack: s.Stack, Replicas: max(s.Replicas, 1),
+			l := line{Project: proj.Name, Name: s.Name, Hosts: hosts[id], Worker: s.Port == 0, Stack: s.Stack, Replicas: s.Copies(),
 				Stable: s.Stable, Candidate: s.Candidate, Problem: problems[id], Preview: s.PreviewPR}
 			if s.Candidate != nil {
 				if err := h.progress(ctx, &l, s); err != nil {
@@ -490,7 +491,7 @@ func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
 					versions++
 				}
 			}
-			d.GivenMB += versions * max(s.Replicas, 1) * compile.Memory(s, h.Base)
+			d.GivenMB += versions * s.Copies() * compile.Memory(s, h.Base)
 		}
 	}
 	if d.Recent, err = h.DB.RecentEvents(ctx, db.EventFilter{Limit: 8}); err != nil {

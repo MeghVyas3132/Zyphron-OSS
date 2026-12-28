@@ -1019,6 +1019,7 @@ components:
         health_path: {type: string}
         release_command: {type: array, items: {type: string}, description: Runs before the new version takes traffic}
         require_tests: {type: boolean}
+        max_replicas: {type: integer, minimum: 0, maximum: 20, description: Copies there may be while their CPU is busy; 0 never adds any}
         slo: {type: number, description: "Percent of requests to answer without a server error, 90 to 99.99; 0 only measures, against 99.5"}
         no_heal: {type: boolean, description: Report a copy that stops answering without restarting it}
         command: {type: array, items: {type: string}}
@@ -1088,6 +1089,7 @@ components:
     Host:
       type: object
       properties:
+        cpus: {type: integer}
         memory_total: {type: integer}
         memory_available: {type: integer}
         cpu_pressure: {type: number, description: Percent of the last minute tasks waited for a CPU}

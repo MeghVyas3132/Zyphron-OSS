@@ -128,18 +128,18 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 		var id int64
 		err := tx.QueryRow(ctx, `
 			insert into services (project_id, name, port, replicas, strategy, policy, env, memory_mb, cpus, health_path, release_command, require_tests,
-				preview_pr, preview_of, env_sealed, max_memory_mb, volumes, command, networks, cron, http, no_heal, slo)
-			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23 from projects p where p.name = $1
+				preview_pr, preview_of, env_sealed, max_memory_mb, volumes, command, networks, cron, http, no_heal, slo, max_replicas)
+			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24 from projects p where p.name = $1
 			on conflict (project_id, name) do update set port = excluded.port, replicas = excluded.replicas,
 				strategy = excluded.strategy, policy = excluded.policy, env = excluded.env, env_sealed = excluded.env_sealed,
 				memory_mb = excluded.memory_mb,
 				cpus = excluded.cpus, health_path = excluded.health_path, release_command = excluded.release_command,
 				require_tests = excluded.require_tests, max_memory_mb = excluded.max_memory_mb,
 				volumes = excluded.volumes, command = excluded.command, networks = excluded.networks, cron = excluded.cron, http = excluded.http,
-				no_heal = excluded.no_heal, slo = excluded.slo
+				no_heal = excluded.no_heal, slo = excluded.slo, max_replicas = excluded.max_replicas
 			returning id`,
 			project, s.Name, s.Port, max(s.Replicas, 1), s.Strategy, policy, envJSON, s.MemoryMB, s.CPUs, s.HealthPath, cmd,
-			s.RequireTests, previewPR, previewOf, sealed, s.MaxMemoryMB, volumes, command, networks, cronJSON, httpJSON, s.NoHeal, s.SLO).Scan(&id)
+			s.RequireTests, previewPR, previewOf, sealed, s.MaxMemoryMB, volumes, command, networks, cronJSON, httpJSON, s.NoHeal, s.SLO, s.MaxReplicas).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("project %s: %w", project, ErrNotFound)
 		}
@@ -254,7 +254,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	rows, err := d.pool.Query(ctx, `
 		select p.name, coalesce(p.subdomain, ''), p.cloudflare_proxied, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
 			s.env_sealed is not null, s.memory_mb, s.cpus, s.max_memory_mb, s.stack,
-			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks, s.cron, s.http, s.no_heal, s.slo,
+			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks, s.cron, s.http, s.no_heal, s.slo, s.max_replicas, s.scaled, s.scaled_at,
 			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id
 				and r.status in ('verified', 'failing')), '{}'),
 			st.id, st.image, c.id, c.image, c.strategy
@@ -277,7 +277,8 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			name, strategy, health, action                                   *string
 			port, replicas, memory                                           *int
 			cpus, slo                                                        *float64
-			maxMemory                                                        *int
+			maxMemory, maxReplicas, scaled                                   *int
+			scaledAt                                                         *time.Time
 			stack                                                            *string
 			policy, env, cmd, volumes, command, networks, cronJSON, httpJSON []byte
 			envSealed                                                        bool
@@ -289,7 +290,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			stableID, stableImage, candID, candImage, candStrategy           *string
 		)
 		if err := rows.Scan(&proj, &subdomain, &cloudflare, &sid, &name, &port, &replicas, &strategy, &policy, &env, &envSealed, &memory, &cpus, &maxMemory, &stack,
-			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &cronJSON, &httpJSON, &noHeal, &slo, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
+			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &cronJSON, &httpJSON, &noHeal, &slo, &maxReplicas, &scaled, &scaledAt, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
 			return snap, err
 		}
 		if n := len(snap.Projects); n == 0 || snap.Projects[n-1].Name != proj {
@@ -299,7 +300,10 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			continue // a project with no services
 		}
 		s := compile.Service{Name: *name, Port: *port, Replicas: *replicas, Strategy: *strategy, MemoryMB: *memory,
-			CPUs: *cpus, MaxMemoryMB: *maxMemory, Stack: *stack, HealthPath: *health, Action: *action, ActionRevision: *actionRev, RequireTests: *requireTests, NoHeal: *noHeal, SLO: *slo}
+			CPUs: *cpus, MaxMemoryMB: *maxMemory, Stack: *stack, HealthPath: *health, Action: *action, ActionRevision: *actionRev, RequireTests: *requireTests, NoHeal: *noHeal, SLO: *slo, MaxReplicas: *maxReplicas, Scaled: *scaled}
+		if scaledAt != nil {
+			s.ScaledAt = *scaledAt
+		}
 		if previewPR != nil {
 			s.PreviewPR, s.PreviewOf = *previewPR, *previewOf
 		}
@@ -501,6 +505,12 @@ func (d *DB) SetMemory(ctx context.Context, project, service string, mb, ceiling
 		return fmt.Errorf("service %s/%s: %w", project, service, ErrNotFound)
 	}
 	return nil
+}
+
+// SetScaled records how many copies the load asks for.
+func (d *DB) SetScaled(ctx context.Context, project, service string, copies int, at time.Time) error {
+	return d.execOne(ctx, `update services s set scaled = $3, scaled_at = $4 from projects p
+		where s.project_id = p.id and p.name = $1 and s.name = $2`, project, service, copies, at)
 }
 
 // LastEventAt is when service last had an event of kind (ok false: never).

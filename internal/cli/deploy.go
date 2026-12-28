@@ -122,6 +122,7 @@ server's memory), and so do header rules and redirects; the other settings apply
 	c := ownerFlags(set)
 	var (
 		port, replicas, memory, maxMemory int
+		maxReplicas                       int
 		cpus, slo                         float64
 		strategy, health, cmdl, command   string
 		env, volumes, networks, crons     []string
@@ -135,6 +136,7 @@ server's memory), and so do header rules and redirects; the other settings apply
 	f := set.Flags()
 	f.IntVar(&port, "port", 0, "container port to route to (0: a worker, no route)")
 	f.IntVar(&replicas, "replicas", 1, "replicas")
+	f.IntVar(&maxReplicas, "max-replicas", 0, "add copies up to this many while their CPU is busy, and remove them after ten quiet minutes (0: never)")
 	f.StringVar(&strategy, "strategy", "", "blue-green, canary, rolling or recreate (default: blue-green, rolling with replicas)")
 	f.IntVar(&memory, "memory", 0, "memory limit in MB (default: the stack's: Node and Python 512, Go and static 256; else the server's)")
 	f.IntVar(&maxMemory, "max-memory", 0, "how far the OOM rule may raise memory, in MB (default: 4x the limit, capped at the server's memory budget)")
@@ -166,7 +168,7 @@ server's memory), and so do header rules and redirects; the other settings apply
 			flag, key string
 			value     any
 		}{
-			{"port", "port", port}, {"replicas", "replicas", replicas}, {"strategy", "strategy", strategy},
+			{"port", "port", port}, {"replicas", "replicas", replicas}, {"max-replicas", "max_replicas", maxReplicas}, {"strategy", "strategy", strategy},
 			{"memory", "memory_mb", memory}, {"max-memory", "max_memory_mb", maxMemory}, {"cpus", "cpus", cpus}, {"slo", "slo", slo}, {"health-path", "health_path", health},
 		} {
 			if cmd.Flags().Changed(f.flag) {
