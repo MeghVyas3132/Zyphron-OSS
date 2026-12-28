@@ -51,6 +51,7 @@ Markdown skips the tests.
 | unit | unit tests on Linux (amd64, arm64) and macOS | `scripts/test-ci.sh unit` |
 | core, server, e2e | tests against real Docker, Postgres and Caddy, on amd64 and arm64 | `scripts/test-ci.sh e2e 1/2` |
 | coverage | all parts together stay above the floor | `scripts/coverage.sh 57 test-results` |
+| install.sh on a fresh server | the archives install with every part, on old and new Ubuntu; an image builds and an app answers | on a throwaway machine: `sudo bash test/rehearsal/install.sh <dir with the archives> install.sh` |
 | edge handover | ports 80 and 443 change hands without a failed request | `make test-rehearsal` |
 | release archives | every platform a release ships for builds; checksums match | `goreleaser release --snapshot --clean --skip=sign,sbom` |
 | caddy image, server image | they build, work, and have no high vulnerability with a fix | `scripts/scan-image.sh IMAGE` |
