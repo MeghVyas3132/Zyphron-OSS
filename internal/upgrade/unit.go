@@ -114,9 +114,17 @@ func StartUnit(ctx context.Context, dir string) error {
 func RemoveUnit(ctx context.Context, dir string) error {
 	_ = systemctl(ctx, "disable", "--quiet", unitName)
 	for _, p := range []string{unitPath, filepath.Join(dir, "request.json"), updaterIn(dir)} {
-		_ = os.Remove(p)
+		_ = os.Remove(p) //nolint:gosec // fixed names in the updater's own directory
 	}
 	return systemctl(ctx, "daemon-reload")
+}
+
+// ForgetRequest takes back what the agent asked for, once it is done.
+func ForgetRequest(dir string) error {
+	if err := os.Remove(filepath.Join(dir, "request.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDir(dir)
 }
 
 // Request is the build the agent asked for, or an empty one: also when it is

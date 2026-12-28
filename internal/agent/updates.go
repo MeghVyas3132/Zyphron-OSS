@@ -65,6 +65,7 @@ type updateState struct {
 	Told     string         `json:"told,omitempty"`    // version announced
 	Tries    map[string]int `json:"tries,omitempty"`   // of versions that failed
 	Reported time.Time      `json:"reported"`          // end of the last update told about
+	Edge     time.Time      `json:"edge"`              // end of the last change of Caddy told about
 }
 
 func (u *Updates) load() {
@@ -245,6 +246,17 @@ func (u *Updates) Tick(ctx context.Context) []release.Event {
 	if j.Step != "" && !j.Ended.Equal(u.st.Reported) {
 		u.launched = time.Time{}
 		out = append(out, u.report(j, now))
+	}
+	if r, err := upgrade.ReadEdge(u.Dir); err != nil {
+		u.Log.Error("the last change of Caddy's record", "err", err)
+	} else if !r.Ended.Equal(u.st.Edge) {
+		u.st.Edge = r.Ended
+		u.save()
+		if r.OK {
+			out = append(out, u.event(KindUpdated, "caddy", now, "Zyphron's Caddy was replaced by "+r.Image+"; the sites stayed online"))
+		} else {
+			out = append(out, u.event(KindUpdateFailed, "caddy", now, fmt.Sprintf("Zyphron's Caddy was not replaced by %s: %s", r.Image, strings.TrimRight(r.Why, ". "))))
+		}
 	}
 	if u.Unable != "" || u.starting() {
 		return out

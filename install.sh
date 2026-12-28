@@ -160,7 +160,10 @@ if [ "$DRY_RUN" -eq 1 ] || [ ! -f /etc/zyphron/zot/config.json ]; then
 fi
 if [ "$DRY_RUN" -eq 1 ] || [ ! -f /etc/zyphron/system.yaml ]; then
   run $sudo install -m 0600 "$tmp/deploy/system.yaml" /etc/zyphron/system.yaml
-  run $sudo sed -i "s|image: caddy:2.11-alpine|image: ghcr.io/meghvyas3132/zyphron-caddy:$num|" /etc/zyphron/system.yaml
+  # Its image is named after what it is made of; releases up to 0.2.1 went by their number.
+  caddy=$num
+  [ "$DRY_RUN" -eq 1 ] || caddy=$("$tmp/zyphron" update-host caddy-tag 2>/dev/null) || caddy=$num
+  run $sudo sed -i "s|image: caddy:2.11-alpine|image: ghcr.io/meghvyas3132/zyphron-caddy:$caddy|" /etc/zyphron/system.yaml
 fi
 if [ "$DRY_RUN" -eq 1 ]; then
   say "  would run: generate /etc/zyphron/secrets/postgres-password (32 random bytes, mode 0600) if missing"

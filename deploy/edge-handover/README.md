@@ -34,6 +34,13 @@ The undo is the same three steps with the two edges swapped.
   sitting.
 - A check that fails moves no traffic, or moves it back.
 
+## Zyphron's own Caddy
+
+`replace.sh IMAGE` uses the same steps to give Zyphron's Caddy another image, and
+goes back to the old one when the new one does not serve every site. An update of
+Zyphron runs it by itself when `deploy/caddy` changed; run again, it goes on where
+an earlier run was cut off. `test/rehearsal/migration.sh` rehearses it.
+
 ## Before
 
 - Zyphron's Caddy runs beside the old edge: in `/etc/zyphron/system.yaml` its

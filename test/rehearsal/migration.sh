@@ -369,6 +369,61 @@ apps() {
   clean "archived"
 }
 
+caddy_images() {
+  local v=$1 ref=ghcr.io/meghvyas3132/zyphron-caddy
+  printf 'FROM %s:%s\nLABEL rehearsal=good\n' $ref "$v" | docker build -q -t $ref:good - >/dev/null
+  printf 'FROM %s:%s\nLABEL rehearsal=better\n' $ref "$v" | docker build -q -t $ref:better - >/dev/null
+  # It runs and has the ports, but no site.
+  printf 'FROM %s:%s\nRUN mv /usr/bin/caddy /usr/bin/real && printf "#!/bin/sh\\nexec real respond --listen :80 nothing\\n" >/usr/bin/caddy && chmod +x /usr/bin/caddy\n' $ref "$v" |
+    docker build -q -t $ref:broken - >/dev/null
+}
+caddy_image() { docker inspect -f '{{.Config.Image}}' "$(component zyphron-caddy)"; }
+replace_caddy() { # TAG
+  systemd-run -q --collect --wait --unit=rehearse-edge zyphron update-host edge --tag "$1"
+}
+caddy_is() { # TAG what
+  sleep 3
+  [[ $(caddy_image) == *":$1" ]] || fail "$2: $(caddy_image) runs"
+  grep -q "zyphron-caddy:$1\$" /etc/zyphron/system.yaml || fail "$2: system.yaml names another image"
+  systemctl is-active -q zyphron-agent || fail "$2: the agent does not run"
+  if docker inspect zyphron-caddy-handover >/dev/null 2>&1; then fail "$2: the copy is still there"; fi
+  if [[ $(iptables-save) == *zyphron-edge-handover* ]]; then fail "$2: rules are left"; fi
+  clean "$2"
+}
+in_the_middle() { # stopped|written: where a replacement by "better" is
+  case $1 in
+    stopped) ! systemctl is-active -q zyphron-agent ;;
+    written) grep -q 'zyphron-caddy:better$' /etc/zyphron/system.yaml ;;
+  esac
+}
+caddy_replaced() {
+  say "6. Zyphron's own Caddy gets another version"
+  local v at end first
+  v=$(caddy_image) && v=${v##*:}
+  caddy_images "$v"
+  grep -q '^ZYPHRON_UNSIGNED_UPDATES=1' /etc/zyphron/zyphron.env || echo 'ZYPHRON_UNSIGNED_UPDATES=1' >>/etc/zyphron/zyphron.env
+  replace_caddy good || fail "not replaced: $(journalctl -u rehearse-edge -n 40 --no-pager -o cat)"
+  caddy_is good "Caddy was replaced"
+  if replace_caddy broken; then fail "a Caddy without sites was accepted"; fi
+  caddy_is good "a Caddy that serves no site: the one before is back"
+  for at in stopped written; do
+    systemd-run -q --collect --unit=rehearse-edge zyphron update-host edge --tag better
+    end=$((SECONDS + 120))
+    until in_the_middle $at; do
+      ((SECONDS < end)) || fail "never $at"
+      sleep 0.05
+    done
+    systemctl kill -s KILL rehearse-edge
+    until ! systemctl is-active -q rehearse-edge; do sleep 0.2; done
+    replace_caddy better || fail "cut off when $at, and not finished: $(journalctl -u rehearse-edge -n 60 --no-pager -o cat)"
+    caddy_is better "cut off when $at, and finished by the next run"
+    [[ $at == written ]] || { replace_caddy good && caddy_is good "and back"; }
+  done
+  # The agent and the owner hear of it.
+  first=$(jq -r .ok /var/lib/zyphron/update/edge.json)
+  [[ $first == true ]] || fail "edge.json: $(cat /var/lib/zyphron/update/edge.json)"
+}
+
 finish() {
   say "the visitors' account"
   local s n orders
@@ -395,5 +450,6 @@ install_zyphron
 backups
 edge
 apps
+caddy_replaced
 finish
 echo "PASS"

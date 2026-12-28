@@ -404,8 +404,13 @@ What an update does, whoever started it:
    the agent may have no trouble the old one did not have.
 5. If they do not, the old version returns by itself, and you get an email that
    says why. Zyphron does not try that version again unless you ask.
+6. If the version comes with another Caddy, that is replaced last. A copy of the
+   running one takes over new connections while the old one finishes its answers,
+   and the new one must serve every site that answers now before it gets the
+   ports. If it does not, the old Caddy returns, and you get an email.
 
-Your sites are not part of any of this: containers and Caddy keep running. The
+Your apps are not part of any of this, and no request is refused. Only connections
+that stay open for minutes, such as WebSockets, reconnect when Caddy is replaced. The
 dashboard is away for a moment, or up to half a minute if the old version has to
 return. A build that a restart cuts off anyway starts over. A crash or a power
 cut in the middle is no special case: the update is finished or taken back when
@@ -417,8 +422,9 @@ A private mirror (`--release-url`) offers versions in `channels.json`, such as
 `{"stable": "0.3.0"}`. One that serves builds nobody signed needs
 `ZYPHRON_UNSIGNED_UPDATES=1` in `/etc/zyphron/zyphron.env`.
 
-Not updated yet: Caddy, Postgres, the registry and BuildKit, whose versions are
-in `/etc/zyphron/system.yaml`.
+A Caddy of your own in `/etc/zyphron/system.yaml` is left alone. Postgres, the
+registry and BuildKit are not updated by themselves; their versions are in the
+same file.
 
 ## Upgrading by hand
 

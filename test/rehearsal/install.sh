@@ -44,7 +44,8 @@ docker run -d --name mirror -p 127.0.0.1:9443:9443 -v "$work/rel:/srv:ro" caddy:
 until_ok 20 "the release mirror" docker cp -q mirror:/data/caddy/pki/authorities/local/root.crt /usr/local/share/ca-certificates/zyphron-mirror.crt
 update-ca-certificates >/dev/null 2>&1
 # This version's Caddy image is not published yet; the plain one serves as well here.
-docker tag caddy:2.11-alpine "ghcr.io/meghvyas3132/zyphron-caddy:$v"
+tar -xzOf "$DIR/$archive" zyphron >"$work/zyphron" && chmod 755 "$work/zyphron"
+docker tag caddy:2.11-alpine "ghcr.io/meghvyas3132/zyphron-caddy:$("$work/zyphron" update-host caddy-tag)"
 
 for time in first second; do
   say "install.sh, the $time time"

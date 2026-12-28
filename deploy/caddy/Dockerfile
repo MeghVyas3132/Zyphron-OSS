@@ -13,6 +13,9 @@
 # Every module is pinned; a module
 # whose repository has had no release in 18 months is left out (digitalocean,
 # porkbun, ovh as of 2026-12). The list matches internal/proxy/dns.go.
+#
+# Servers replace their Caddy when this file or a patch changes. To give them
+# Alpine's security fixes alone, change this date: 2026-12-28.
 ARG CADDY_VERSION=2.11.9
 
 FROM caddy:2.11-builder-alpine AS build

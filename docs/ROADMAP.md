@@ -103,7 +103,7 @@ host upkeep checks, cleanup, the weekly report.
 - [x] **3.9 Full monitoring, one switch.** OpenTelemetry, metrics storage,
   VictoriaLogs, Jaeger and Grafana, installed, connected and limited by Zyphron.
 - [ ] **3.10 Outside view.** Status page, stress and chaos testing.
-- [ ] **3.11 Zyphron's own delivery** ([D22](DECISIONS.md)). Built before go-live.
+- [x] **3.11 Zyphron's own delivery** ([D22](DECISIONS.md)). Built before go-live.
   - *Following `main`* (an owner who controls the repository): a push that passes every check deploys
     itself: server, agent and Caddy, with no failed request and no lost job.
   - *Following releases* (everyone else): signed releases on a `stable` or `beta`
@@ -113,8 +113,7 @@ host upkeep checks, cleanup, the weekly report.
     and database changes that the previous version can still work with.
   - CI proves it on every change: upgrade from the last release and back, under load,
     on amd64 and arm64, with the server killed at every step of the upgrade.
-  - Done: all of it for the agent and the server. To do: Caddy, whose ports another copy
-    has to hold meanwhile.
+  - Caddy is replaced only when `deploy/caddy` changed, while a copy of the old one serves.
 
 **Go-live on a first production server** (finishes phase 2): a full simulation first, then
 stage by stage, each with the owner's yes. Needs 3.1 to 3.3 and 3.11; the rest can

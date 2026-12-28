@@ -451,8 +451,11 @@ func TestE2EPipelines(t *testing.T) {
 		v3 := releaseOf(runFor(sha3, 5*time.Minute))
 		waitFor(t, 2*time.Minute, "v3 rolled back", func() bool { return eventFor(v3, release.KindRolledBack) != nil })
 		counts, others = l.end()
-		if counts["other"] != 0 || counts["app500"] == 0 {
-			t.Fatalf("traffic during the broken canary: %v %q", counts, others)
+		// Zyphron's own test requests can find it before a visitor does.
+		why := eventFor(v3, release.KindRolledBack).Message
+		byTest := strings.Contains(why, "test requests")
+		if counts["other"] != 0 || counts["app500"] == 0 && !byTest || !byTest && !strings.Contains(why, "5xx") {
+			t.Fatalf("traffic during the broken canary, rolled back because %q: %v %q", why, counts, others)
 		}
 		for i := range 10 {
 			if got := get(host); got != "200 version v2" {
@@ -461,7 +464,7 @@ func TestE2EPipelines(t *testing.T) {
 		}
 		waitFor(t, 30*time.Second, "the rollback on GitHub", func() bool {
 			for _, c := range gh.find("POST", "/statuses") {
-				if c.Body["state"] == "failure" && strings.Contains(fmt.Sprint(c.Body["description"]), "5xx") {
+				if c.Body["state"] == "failure" && (strings.Contains(fmt.Sprint(c.Body["description"]), "5xx") || strings.Contains(fmt.Sprint(c.Body["description"]), "test requests")) {
 					return true
 				}
 			}

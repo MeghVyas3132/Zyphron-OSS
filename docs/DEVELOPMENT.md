@@ -89,7 +89,8 @@ works). It takes a directory with `install.sh`, a release archive and its
 `deploy/caddy` must be in the VM's Docker under the tag that version asks for.
 
 `TestCaddyReloadKeepsNewConnections` needs Zyphron's Caddy:
-`docker build -t zyphron-caddy:ci deploy/caddy`, then
+`docker build -t zyphron-caddy:ci deploy/caddy` (published as
+`scripts/caddy-tag.sh` says), then
 `ZYPHRON_CADDY_IMAGE=zyphron-caddy:ci`.
 
 Integration and rehearsal tests pull `postgres:17-alpine`, `caddy:2.11-alpine`,
