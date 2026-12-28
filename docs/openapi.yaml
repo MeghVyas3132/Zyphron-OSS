@@ -569,6 +569,223 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
         '504': {$ref: '#/components/responses/Error'}
+  /v1/containers/{name}/stop:
+    post:
+      operationId: stopContainer
+      summary: 'Stop a container Zyphron did not make and does not look after'
+      x-token: owner
+      parameters: [{name: name, in: path, required: true, schema: {type: string}}]
+      responses:
+        '204': {description: Stopped or finishing its work}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/containers/{name}/start:
+    post:
+      operationId: startContainer
+      summary: 'Start such a container again'
+      x-token: owner
+      parameters: [{name: name, in: path, required: true, schema: {type: string}}]
+      responses:
+        '204': {description: Started}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/tokens:
+    get:
+      operationId: listTokens
+      summary: 'The live tokens, without their secrets'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: {type: integer}
+                    kind: {type: string, enum: [owner, agent, watch]}
+                    name: {type: string}
+                    created_at: {type: string, format: date-time}
+                    last_used_at: {type: [string, 'null'], format: date-time, description: To about ten minutes}
+        '401': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createToken
+      summary: 'Create an owner token; the answer is the only time it is shown'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, maxLength: 60, description: What it is for}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: {type: string}
+                  token: {type: string}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /v1/tokens/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    delete:
+      operationId: revokeToken
+      summary: 'Revoke an owner token; those of the agent and the outside monitor stay'
+      x-token: owner
+      responses:
+        '204': {description: Revoked}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/server/reboot:
+    get:
+      operationId: rebootStatus
+      summary: 'Whether the server needs a restart, and whether one is planned'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reboot'}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: planReboot
+      summary: 'Restart the server, now or later; it waits for releases and backups, and checks afterwards that everything runs again'
+      x-token: owner
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                at: {type: string, format: date-time, description: Within a week; now if left out}
+      responses:
+        '200':
+          description: Planned
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reboot'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: cancelReboot
+      summary: 'Cancel a planned restart'
+      x-token: owner
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reboot'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/server/disk:
+    get:
+      operationId: diskStatus
+      summary: 'What the images take on the disk, and how much of it nothing needs'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Disk'}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/server/disk/clean:
+    post:
+      operationId: cleanDisk
+      summary: 'Remove images nothing uses; those the last five releases of a service need stay'
+      x-token: owner
+      parameters:
+        - {name: all, in: query, schema: {type: boolean}, description: 'Also those Zyphron did not pull, which may not be pullable again'}
+      responses:
+        '200':
+          description: Done, or still going on (cleaning)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Disk'}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/existing:
+    get:
+      operationId: existingApps
+      summary: 'The apps that run on the server without Zyphron: Compose projects and single containers'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    app: {type: string, description: "A Compose project, or container:<name>"}
+                    name: {type: string}
+                    containers: {type: array, items: {$ref: '#/components/schemas/ContainerInfo'}}
+                    projects: {type: array, items: {type: string}, description: Projects that adopted one of its containers}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/existing/{app}:
+    parameters: [{name: app, in: path, required: true, schema: {type: string}}]
+    get:
+      operationId: proposeImport
+      summary: 'What bringing an app in would do; changes nothing'
+      x-token: owner
+      parameters:
+        - {name: into, in: query, schema: {type: string}, description: The project; suggested if empty}
+        - {name: adopt, in: query, schema: {type: array, items: {type: string}}, description: Containers to adopt instead of moving}
+        - {name: service, in: query, schema: {type: array, items: {type: string}}, description: Containers to move although they look stateful}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Import'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: importApp
+      summary: 'Bring an app in: services start next to the old containers, databases are adopted, nothing is stopped'
+      x-token: owner
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                into: {type: string}
+                adopt: {type: array, items: {type: string}}
+                service: {type: array, items: {type: string}}
+      responses:
+        '202':
+          description: The deploys run
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Import'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
   /v1/logs:
     get:
       operationId: logs
@@ -1022,6 +1239,25 @@ components:
         application/json:
           schema: {type: object, properties: {error: {type: string}}}
   schemas:
+    Reboot:
+      type: object
+      properties:
+        needed: {type: boolean, description: An installed update waits for a restart}
+        at: {type: string, format: date-time, description: When it is planned; the year 1 if not}
+        restarting: {type: boolean}
+        busy: {type: string, description: What it would wait for now}
+        alone: {type: array, items: {type: string}, description: 'Containers Docker leaves stopped; Zyphron starts them again'}
+        quiet: {type: string, format: date-time, description: 'The quietest hour of the next day, once learned'}
+    Disk:
+      type: object
+      properties:
+        images: {type: integer}
+        bytes: {type: integer}
+        unused: {type: integer, description: Left from old releases}
+        unused_bytes: {type: integer}
+        others: {type: integer, description: 'Nothing uses these either, but Zyphron did not pull them'}
+        others_bytes: {type: integer}
+        cleaning: {type: boolean}
     Backups:
       type: object
       properties:
@@ -1050,6 +1286,28 @@ components:
         ran: {type: string, format: date-time}
         ok: {type: string, format: date-time, description: The last that passed}
         failing: {type: boolean}
+    Import:
+      type: object
+      properties:
+        project: {type: string}
+        services:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              container: {type: string}
+              port: {type: integer}
+              env: {type: array, items: {type: string}, description: Names only}
+              command: {type: array, items: {type: string}}
+              volumes: {type: array, items: {type: object}}
+              networks: {type: array, items: {type: string}}
+              memory_mb: {type: integer}
+              cpus: {type: number}
+        adopt:
+          type: array
+          items: {type: object, properties: {container: {type: string}, why: {type: string}}}
+        notes: {type: array, items: {type: string}, description: What to know before}
     ContainerInfo:
       type: object
       properties:

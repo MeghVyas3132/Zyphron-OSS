@@ -3,7 +3,26 @@
 {{if .Silent}}<p class="form-error" role="status">What runs now could not be read: {{.Silent}}.</p>{{end}}
 {{template "history" .History}}
 {{if .Apps}}<section aria-labelledby="apps"><h2 id="apps">Your services</h2><div class="table-container"><table class="table"><thead><tr>{{template "machine-head"}}<th scope="col" class="num">Requests a minute</th></tr></thead><tbody>{{range .Apps}}<tr>{{template "machine-row" .}}<td class="num">{{with .Use}}{{.Requests}}{{end}}</td></tr>{{end}}</tbody></table></div></section>{{end}}
-{{if .Others}}<section aria-labelledby="others"><h2 id="others">Other containers</h2><div class="table-container"><table class="table"><thead><tr>{{template "machine-head"}}</tr></thead><tbody>{{range .Others}}<tr>{{template "machine-row" .}}</tr>{{end}}</tbody></table></div></section>{{end}}
+{{if .Others}}<section aria-labelledby="others"><h2 id="others">Other containers</h2><p><a href="/app/existing">Bring an app that runs here into Zyphron</a></p><div class="table-container"><table class="table"><thead><tr>{{template "machine-head"}}</tr></thead><tbody>{{range .Others}}<tr>{{template "machine-row" .}}</tr>{{end}}</tbody></table></div></section>{{end}}
+{{with .Reboot}}<section aria-labelledby="restart"><h2 id="restart">Restart</h2>
+{{if .Restarting}}<p role="status">{{template "lamp" "wait"}} The server is restarting.</p>
+{{else if not .At.IsZero}}<p role="status">{{template "lamp" "wait"}} Planned for <time datetime="{{stamp .At}}" data-clock>{{clock .At}}</time>{{with .Busy}}; it waits, because {{.}}{{end}}.</p>
+<button class="btn" data-variant="outline" data-size="sm" hx-post="/app/server/reboot/cancel" hx-swap="none">Cancel the restart</button>
+{{else}}<p>{{if .Needed}}{{template "lamp" "wait"}} An installed update waits for a restart.{{else}}No update waits for one.{{end}} Every site is away meanwhile, usually for a minute or two. Zyphron waits for releases and backups to end, and afterwards checks that everything runs again.</p>
+{{if .Alone}}<p class="muted">Docker does not start {{join .Alone ", "}} again by itself, so Zyphron will.</p>{{end}}
+<div class="actions">{{with .Quiet}}<button class="btn" data-variant="outline" data-size="sm" hx-post="/app/server/reboot" hx-vals='{"at":"{{stamp .}}"}' hx-swap="none">Restart at the quietest hour, <time datetime="{{stamp .}}" data-clock>{{clock .}}</time></button>{{end}}
+<button class="btn" data-variant="outline" data-size="sm" data-open="reboot-at">Choose a time</button>
+<button class="btn" data-variant="{{if .Needed}}outline{{else}}ghost{{end}}" data-size="sm" hx-post="/app/server/reboot" hx-swap="none" hx-confirm="Every site on this server is away until it is back, this dashboard too." data-title="Restart the server now?" data-yes="Restart now">Restart now</button></div>
+<dialog id="reboot-at" class="dialog" aria-labelledby="reboot-title"><form hx-post="/app/server/reboot" hx-swap="none">
+  <header><h2 id="reboot-title">Restart the server</h2><p>Within the next week, in your own time zone.</p></header>
+  <section><div class="field"><label for="reboot-time">When</label><input class="input" id="reboot-time" name="at" type="datetime-local" required></div>{{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn">Plan the restart</button></footer>
+</form></dialog>{{end}}</section>{{end}}
+{{with .Disk}}<section aria-labelledby="disk"><h2 id="disk">Images on the disk</h2>
+<p>{{.Images}} images take up to {{bytes .Bytes}}. {{if .Cleaning}}Unused ones are being removed; Activity says when that is done.{{else if .Unused}}Left from old releases: {{.Unused}}, {{bytes .UnusedBytes}}. Zyphron removes them a week after their last use, sooner when the disk fills up.{{else}}Nothing is left over from old releases.{{end}}</p>
+{{if and .Others (not .Cleaning)}}<p class="muted">{{if .Unused}}Others{{else}}Some{{end}} that nothing uses ({{.Others}}, {{bytes .OthersBytes}}) were not pulled by Zyphron, so it leaves them alone.</p>{{end}}
+{{if and (or .Unused .Others) (not .Cleaning)}}<div class="actions">{{if .Unused}}<button class="btn" data-variant="outline" data-size="sm" hx-post="/app/server/clean" hx-swap="none">Remove what old releases left</button>{{end}}
+{{if .Others}}<button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/server/clean" hx-vals='{"all":"true"}' hx-swap="none" hx-confirm="No container uses them, running or stopped. One that was built on this server cannot be pulled again. Volumes are never touched." data-title="Remove every unused image?" data-yes="Remove them">Remove every unused image</button>{{end}}</div>{{end}}</section>{{end}}
 {{end}}{{end}}
 {{define "machine-head"}}<th scope="col">Name</th><th scope="col">State</th><th scope="col" class="num">CPU, cores</th><th scope="col" class="num">Memory</th><th scope="col" class="num">Limit</th>{{end}}
 {{define "machine-row"}}<td><a href="{{.URL}}">{{.Name}}</a></td><td>{{template "lamp" .Mode}} {{.Status}}</td>{{with .Use}}<td class="num">{{cores .CPU}}</td><td class="num">{{bytes .Mem}}</td><td class="num">{{if .MemLimit}}{{bytes .MemLimit}}{{else}}None{{end}}</td>{{else}}<td></td><td></td><td></td>{{end}}{{end}}

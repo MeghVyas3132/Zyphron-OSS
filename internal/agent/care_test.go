@@ -274,3 +274,72 @@ func TestCleanerRemovesOnlyWhatItPulledAndNobodyNeeds(t *testing.T) {
 }
 
 var _ release.Prober = (*ward)(nil)
+
+type imageHost struct {
+	*runtime.Fake
+	images  []runtime.LocalImage
+	removed []string
+	slow    chan struct{}
+}
+
+func (h *imageHost) Images(context.Context) ([]runtime.LocalImage, error) { return h.images, nil }
+func (h *imageHost) RemoveImage(_ context.Context, ref string) (int64, error) {
+	if h.slow != nil {
+		<-h.slow
+	}
+	h.removed = append(h.removed, ref)
+	h.images = slices.DeleteFunc(slices.Clone(h.images), func(i runtime.LocalImage) bool { return slices.Contains(i.Names, ref) || i.ID == ref })
+	return 1, nil
+}
+
+func TestTheOwnerCleansTheDisk(t *testing.T) {
+	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	old := now.Add(-48 * time.Hour)
+	h := &imageHost{Fake: runtime.NewFake(), images: []runtime.LocalImage{
+		{ID: "sha256:1", Names: []string{"app@sha256:x"}, Size: 1 << 30, Created: old, Used: true},
+		{ID: "sha256:2", Names: []string{"app@sha256:rollback"}, Size: 1, Created: old},
+		{ID: "sha256:3", Size: 1, Created: old}, // imported by id; a release keeps it
+		{ID: "sha256:4", Names: []string{"app@sha256:old"}, Size: 5, Created: old},
+		{ID: "sha256:5", Size: 7, Created: old}, // lost its name
+		{ID: "sha256:6", Names: []string{"handmade:1"}, Size: 11, Created: old},
+		{ID: "sha256:7", Names: []string{"new:1"}, Size: 1, Created: now},
+		{ID: "sha256:8", Names: []string{"justpulled:1"}, Size: 1, Created: old},
+	}}
+	c := &Cleaner{RT: h, StatePath: filepath.Join(t.TempDir(), "images.json"), Now: func() time.Time { return now.Add(-2 * time.Hour) }}
+	c.Pulled("app@sha256:old")
+	c.Now = func() time.Time { return now }
+	c.Pulled("justpulled:1")
+	keep := []string{"app@sha256:rollback", "sha256:3"}
+	st, err := c.Disk(t.Context(), plan.DiskAsk{Keep: keep}, time.Second)
+	if err != nil || st.Images != 8 || st.Unused != 2 || st.UnusedBytes != 12 || st.Others != 1 || st.OthersBytes != 11 || len(h.removed) != 0 {
+		t.Fatalf("%+v %v %v", st, err, h.removed)
+	}
+	st, err = c.Disk(t.Context(), plan.DiskAsk{Keep: keep, Clean: true}, time.Second)
+	if err != nil || st.Images != 6 || st.Unused != 0 || st.Others != 1 || strings.Join(h.removed, " ") != "app@sha256:old sha256:5" {
+		t.Fatalf("%+v %v %v", st, err, h.removed)
+	}
+	if evs := c.Tick(t.Context(), plan.Plan{}, nil, false); len(evs) != 1 || !strings.Contains(evs[0].Message, "2 of 2") {
+		t.Fatalf("%+v", evs)
+	}
+	// A slow disk: the answer does not wait, and the agent's loop is not held up.
+	h.slow = make(chan struct{})
+	if st, err = c.Disk(t.Context(), plan.DiskAsk{Keep: keep, Clean: true, All: true}, time.Millisecond); err != nil || !st.Cleaning {
+		t.Fatalf("%+v %v", st, err)
+	}
+	c.Pulled("other")
+	if evs := c.Tick(t.Context(), plan.Plan{}, nil, false); len(evs) != 0 {
+		t.Fatalf("%+v", evs)
+	}
+	close(h.slow)
+	for i := 0; ; i++ {
+		if evs := c.Tick(t.Context(), plan.Plan{}, nil, false); len(evs) == 1 {
+			break
+		} else if i > 1000 {
+			t.Fatal("never done")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if h.removed[len(h.removed)-1] != "handmade:1" || len(h.images) != 5 {
+		t.Fatalf("%v, %d left", h.removed, len(h.images))
+	}
+}

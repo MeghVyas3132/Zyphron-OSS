@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -39,6 +40,9 @@ type Cleaner struct {
 	loaded bool
 	last   time.Time
 	pulled map[string]time.Time // image -> when it was last needed
+
+	cleaning bool            // the owner asked for it, and it goes on
+	said     []release.Event // for the next Tick
 }
 
 func (c *Cleaner) load() {
@@ -88,7 +92,11 @@ func (c *Cleaner) Tick(ctx context.Context, p plan.Plan, system []plan.Container
 			keep = 24 * time.Hour
 		}
 	}
-	if now.Sub(c.last) < every {
+	if said := c.said; len(said) > 0 {
+		c.said = nil
+		return said
+	}
+	if now.Sub(c.last) < every || c.cleaning {
 		return nil
 	}
 	c.last = now
@@ -144,4 +152,129 @@ func (c *Cleaner) Tick(ctx context.Context, p plan.Plan, system []plan.Container
 	return []release.Event{{ID: fmt.Sprintf("clean-%d", now.UnixNano()), Service: "host", Kind: KindCareCleaned, At: now.UTC(),
 		Message: fmt.Sprintf("removed %d old images nothing uses, up to %.1f GB: %s", len(gone), float64(freed)/float64(1<<30), strings.Join(gone[:min(len(gone), 5)], ", ")),
 		Numbers: map[string]float64{"images": float64(len(gone)), "bytes": float64(freed)}}}
+}
+
+// imageLister knows the machine's images (runtime.Docker).
+type imageLister interface {
+	ImageRemover
+	Images(ctx context.Context) ([]runtime.LocalImage, error)
+}
+
+// freshImage is how long a new image is left alone: a release may be about to
+// use it.
+const freshImage = time.Hour
+
+// Disk tells what the images take, and removes unused ones when asked to. An
+// image a container uses or q.Keep names always stays. Removing goes on when it
+// takes longer than wait; Cleaning says so, and Tick reports the end.
+func (c *Cleaner) Disk(ctx context.Context, q plan.DiskAsk, wait time.Duration) (plan.DiskStatus, error) {
+	d, ok := c.RT.(imageLister)
+	if !ok {
+		return plan.DiskStatus{}, errors.New("this agent cannot list images")
+	}
+	list, err := d.Images(ctx)
+	if err != nil {
+		return plan.DiskStatus{}, err
+	}
+	var out plan.DiskStatus
+	var due []runtime.LocalImage
+	c.mu.Lock()
+	c.load()
+	out.Cleaning = c.cleaning
+	for _, i := range list {
+		out.Images++
+		out.Bytes += i.Size
+		unused, mine := c.unused(i, q.Keep)
+		switch {
+		case !unused:
+			continue
+		case mine:
+			out.Unused, out.UnusedBytes = out.Unused+1, out.UnusedBytes+i.Size
+		default:
+			out.Others, out.OthersBytes = out.Others+1, out.OthersBytes+i.Size
+		}
+		if mine || q.All {
+			due = append(due, i)
+		}
+	}
+	if !q.Clean || out.Cleaning || len(due) == 0 {
+		c.mu.Unlock()
+		return out, nil
+	}
+	c.cleaning = true
+	c.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.remove(context.WithoutCancel(ctx), d, due, q.Keep)
+	}()
+	select {
+	case <-done:
+		return c.Disk(ctx, plan.DiskAsk{Keep: q.Keep}, 0)
+	case <-time.After(wait):
+		out.Cleaning = true
+		return out, nil
+	}
+}
+
+// unused says nothing needs i, and whether it can go without asking: the agent
+// pulled it, or it lost its name. Needs c.mu.
+func (c *Cleaner) unused(i runtime.LocalImage, keep []string) (unused, mine bool) {
+	names := append([]string{i.ID}, i.Names...)
+	needed := func(n string) bool { return slices.Contains(keep, n) }
+	if i.Used || c.Now().Sub(i.Created) < freshImage || slices.ContainsFunc(names, needed) {
+		return false, false
+	}
+	mine = len(i.Names) == 0
+	for _, n := range names {
+		if at, ok := c.pulled[n]; ok {
+			if c.Now().Sub(at) < freshImage {
+				return false, false
+			}
+			mine = true
+		}
+	}
+	return true, mine
+}
+
+func (c *Cleaner) remove(ctx context.Context, d ImageRemover, due []runtime.LocalImage, keep []string) {
+	removed, freed := 0, int64(0)
+	for _, i := range due {
+		c.mu.Lock()
+		unused, _ := c.unused(i, keep) // it may have been pulled again meanwhile
+		c.mu.Unlock()
+		if !unused {
+			continue
+		}
+		refs := i.Names
+		if len(refs) == 0 {
+			refs = []string{i.ID}
+		}
+		gone := true
+		for _, ref := range refs { // the last one takes the image along
+			if _, err := d.RemoveImage(ctx, ref); err != nil {
+				c.Log.Warn("unused image not removed", "image", ref, "err", err)
+				gone = false
+			}
+		}
+		if gone {
+			removed, freed = removed+1, freed+i.Size
+			c.mu.Lock()
+			for _, ref := range append([]string{i.ID}, i.Names...) {
+				delete(c.pulled, ref)
+			}
+			c.mu.Unlock()
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cleaning = false
+	if err := saveJSON(c.StatePath, c.pulled); err != nil {
+		c.Log.Error("save the list of pulled images", "err", err)
+	}
+	now := c.Now()
+	c.said = append(c.said, release.Event{ID: fmt.Sprintf("clean-%d", now.UnixNano()), Service: "host", Kind: KindCareCleaned, At: now.UTC(),
+		Message: fmt.Sprintf("you had %d of %d unused images removed, up to %.1f GB", removed, len(due), float64(freed)/float64(1<<30)),
+		Numbers: map[string]float64{"images": float64(removed), "bytes": float64(freed)}})
 }

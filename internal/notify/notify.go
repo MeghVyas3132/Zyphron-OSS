@@ -20,7 +20,7 @@ import (
 const KindEmailFailed = "notify.email_failed"
 
 // DefaultKinds are the events that email (spec §7.11); "x.*" matches a prefix.
-var DefaultKinds = []string{release.KindPromoted, release.KindRolledBack, release.KindFailed, "incident.*", "domain.unrouted", "resource.raised", "host.*", "cert.*", "cron.*", "backup.*", "restore.*", "care.gave_up", "release.held", "report.weekly"}
+var DefaultKinds = []string{release.KindPromoted, release.KindRolledBack, release.KindFailed, "incident.*", "domain.unrouted", "resource.raised", "host.*", "cert.*", "cron.*", "backup.*", "restore.*", "reboot.*", "care.gave_up", "release.held", "report.weekly"}
 
 // Message is one email. ID, when set, identifies it across retries (the
 // event's id): a mailer that supports it sends it at most once.

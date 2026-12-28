@@ -95,8 +95,8 @@ host upkeep checks, cleanup, the weekly report.
   limits from real use, slow leaks, which fixes work. The release strategy is picked
   by rule and quiet sites get test requests. Outages are left out, hard limits
   always win, every learned value can be seen and reset.
-- [ ] **3.7 Everything in the dashboard.** Backups and restore (built), import, tokens, upgrades,
-  cleanup, a planned reboot, a guided first setup.
+- [ ] **3.7 Everything in the dashboard.** Backups, restore, import, tokens, cleaning the
+  disk, a planned restart and a guided first setup (built); email settings.
 - [ ] **3.8 Plain-language summaries (optional).** A language model, such as Groq's,
   explains incidents, logs and reports and answers questions. It is off by default
   and can only read ([D20](DECISIONS.md)).
@@ -107,7 +107,7 @@ host upkeep checks, cleanup, the weekly report.
   - *Following `main`* (an owner who controls the repository): a push that passes every check deploys
     itself: server, agent and Caddy, with no failed request and no lost job.
   - *Following releases* (everyone else): signed releases on a `stable` or `beta`
-    channel, installed in a chosen maintenance window, or only announced.
+    channel, installed in a chosen maintenance window, from the dashboard, or only announced.
   - Both: signature and provenance checked before anything runs, the database backed up
     first, the new version tried next to the old one, automatic return to the old one,
     and database changes that the previous version can still work with.

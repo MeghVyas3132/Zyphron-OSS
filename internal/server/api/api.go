@@ -83,6 +83,11 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			mux.Handle("POST /v1/agent/asks/{id}", s.auth("agent", s.putAnswer))
 			mux.Handle("GET /v1/containers", s.auth("owner", s.containers))
 			mux.Handle("GET /v1/logs", s.auth("owner", s.logs))
+			mux.Handle("GET /v1/server/reboot", s.auth("owner", s.reboot))
+			mux.Handle("POST /v1/server/reboot", s.auth("owner", s.reboot))
+			mux.Handle("DELETE /v1/server/reboot", s.auth("owner", s.reboot))
+			mux.Handle("GET /v1/server/disk", s.auth("owner", s.disk))
+			mux.Handle("POST /v1/server/disk/clean", s.auth("owner", s.disk))
 			mux.Handle("GET /v1/backups", s.auth("owner", s.backups))
 			mux.Handle("POST /v1/backups", s.auth("owner", s.startBackup))
 			mux.Handle("GET /v1/status", s.auth("owner", s.status))
@@ -96,6 +101,11 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			s.adopted = cfg.Adopted
 			mux.Handle("POST /v1/projects/{p}/adopted", s.auth("owner", s.adopt))
 			mux.Handle("GET /v1/projects/{p}/adopted", s.auth("owner", s.listAdopted))
+			mux.Handle("GET /v1/existing", s.auth("owner", s.listExisting))
+			mux.Handle("GET /v1/existing/{app}", s.auth("owner", s.proposeImport))
+			mux.Handle("POST /v1/existing/{app}", s.auth("owner", s.importApp))
+			mux.Handle("POST /v1/containers/{name}/stop", s.auth("owner", s.powerContainer(false)))
+			mux.Handle("POST /v1/containers/{name}/start", s.auth("owner", s.powerContainer(true)))
 			mux.Handle("DELETE /v1/projects/{p}/adopted/{name}", s.auth("owner", s.forgetAdopted))
 		}
 		if cfg.Domains != nil {
@@ -125,6 +135,9 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 	if cfg.GitHub != nil {
 		s.mountGitHub(mux, cfg.GitHub)
 	}
+	if ts, ok := cfg.Store.(TokenStore); ok {
+		s.mountTokens(mux, ts)
+	}
 	if ws, ok := cfg.Store.(WatchStore); ok {
 		s.mountWatch(mux, ws)
 	}
@@ -150,6 +163,7 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 	mux.Handle("POST /v1/agent/status", s.auth("agent", s.postStatus))
 	mux.Handle("POST /v1/agent/events", s.auth("agent", s.postEvents))
 	mux.Handle("PUT /v1/plan", s.auth("owner", s.putPlan))
+	s.self = mux
 	return mux, Releaser{s: s}
 }
 
@@ -171,6 +185,7 @@ type server struct {
 	dns             *dnsconn.Conn
 	asks            *asks
 	done            <-chan struct{}
+	self            http.Handler // this API, for a request made of several
 	states          *setupStates
 	after           func(context.Context) // after a promotion (retention)
 	afterMu         sync.Mutex

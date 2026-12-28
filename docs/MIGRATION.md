@@ -134,6 +134,9 @@ zyphron import compose <compose-project> --into <project>          # dry run: re
 zyphron import compose <compose-project> --into <project> --apply  # services deployed next to the old containers
 ```
 
+The same on the dashboard: *Server*, *Bring an app that runs here into Zyphron*.
+A container that Compose did not start is `container:<name>`.
+
 The dry run lists each container, what it becomes and what to check first
 (published host ports, volumes shared during the switch, several exposed
 ports). `--adopt <name>` keeps a container as it is instead of moving it.
@@ -161,7 +164,8 @@ zyphron services set <project>/<service> --request-header '-Cf-Connecting-Ip' --
 - **Check:** k6 on the hostname through the move and the watch period.
 - **Then:** take its route out of `plan.json`, `zyphron plan apply -f plan.json`,
   `zyphron adopted forget <project> <container>` (refused while it is still
-  routed), and stop the old container (`docker stop <container>`; not `docker
+  routed), and stop the old container (*Stop* on its page, where *Start* brings it
+  back, or `docker stop <container>`; not `docker
   compose down`, which would also remove adopted containers). Once the whole
   project runs on Zyphron:
 

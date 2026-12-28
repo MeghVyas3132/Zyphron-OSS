@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
@@ -63,6 +63,18 @@ func (h *handler) mountActions(app *http.ServeMux) {
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/deploy", h.deploy)
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/forget", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodPost, servicePath(r)+"/forget", nil, "Forgotten: it learns anew", "")
+	})
+	app.HandleFunc("POST /app/existing/{app}", func(w http.ResponseWriter, r *http.Request) {
+		into := field(r, "into")
+		h.act(w, r, http.MethodPost, "/v1/existing/"+url.PathEscape(r.PathValue("app")),
+			map[string]any{"into": into, "adopt": r.Form["adopt"], "service": r.Form["service"]}, "", "/app/projects/"+url.PathEscape(into))
+	})
+	app.HandleFunc("POST /app/containers/{name}/{what}", func(w http.ResponseWriter, r *http.Request) {
+		what, said := "stop", "Container stopped"
+		if r.PathValue("what") == "start" {
+			what, said = "start", "Container started"
+		}
+		h.act(w, r, http.MethodPost, "/v1/containers/"+url.PathEscape(r.PathValue("name"))+"/"+what, nil, said, "")
 	})
 	app.HandleFunc("POST /app/backups", func(w http.ResponseWriter, r *http.Request) {
 		q := plan.BackupAsk{Start: r.FormValue("start"), Database: r.FormValue("database"), Snapshot: r.FormValue("snapshot")}
@@ -119,47 +131,31 @@ func (h *handler) mountActions(app *http.ServeMux) {
 		h.done(w, "Logged out "+plural(int(n), "other session"), "")
 	})
 	app.HandleFunc("POST /app/settings/github", h.connectGitHub)
+	app.HandleFunc("POST /app/settings/tokens", h.createToken)
+	app.HandleFunc("POST /app/settings/tokens/{id}/revoke", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, "/v1/tokens/"+url.PathEscape(r.PathValue("id")), nil, "Token revoked", "")
+	})
+	app.HandleFunc("POST /app/setup/hide", func(w http.ResponseWriter, _ *http.Request) {
+		h.setCookie(w, setupCookie, "hidden", 400*24*time.Hour)
+		h.done(w, "Put away. Settings has all of it", "")
+	})
+	app.HandleFunc("POST /app/server/reboot", h.planReboot)
+	app.HandleFunc("POST /app/server/reboot/cancel", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, "/v1/server/reboot", nil, "Restart cancelled", "")
+	})
+	app.HandleFunc("POST /app/server/clean", func(w http.ResponseWriter, r *http.Request) {
+		path := "/v1/server/disk/clean"
+		if field(r, "all") == "true" {
+			path += "?all=true"
+		}
+		h.act(w, r, http.MethodPost, path, nil, "Removing unused images", "")
+	})
 }
 
 // ---- calling the API ----
 
-// recorder keeps an API answer in memory.
-type recorder struct {
-	head http.Header
-	code int
-	body bytes.Buffer
-}
-
-func (r *recorder) Header() http.Header { return r.head }
-func (r *recorder) WriteHeader(c int) {
-	if r.code == 0 {
-		r.code = c
-	}
-}
-func (r *recorder) Write(b []byte) (int, error) {
-	r.WriteHeader(http.StatusOK)
-	return r.body.Write(b)
-}
-
-// call asks the API in-process, as the owner whose session was just checked.
 func (h *handler) call(r *http.Request, method, path string, body any) (int, []byte) {
-	var b []byte
-	if body != nil {
-		var err error
-		if b, err = json.Marshal(body); err != nil {
-			return http.StatusInternalServerError, nil
-		}
-	}
-	req, err := http.NewRequestWithContext(api.AsOwner(r.Context()), method, path, bytes.NewReader(b)) //nolint:gosec // served in-process below, never sent
-	if err != nil {
-		return http.StatusBadRequest, []byte(`{"error":"bad name"}`)
-	}
-	rec := &recorder{head: http.Header{}}
-	h.API.ServeHTTP(rec, req)
-	if rec.code == 0 {
-		rec.code = http.StatusOK
-	}
-	return rec.code, rec.body.Bytes()
+	return api.Call(r.Context(), h.API, method, path, body)
 }
 
 func apiError(body []byte) string {
@@ -183,6 +179,21 @@ func (h *handler) act(w http.ResponseWriter, r *http.Request, method, path strin
 		return
 	}
 	h.done(w, said, goTo)
+}
+
+// createToken hands the page a token, once: the server keeps only its hash.
+func (h *handler) createToken(w http.ResponseWriter, r *http.Request) {
+	code, b := h.call(r, http.MethodPost, "/v1/tokens", map[string]string{"name": field(r, "name")})
+	var out struct{ Name, Token string }
+	if code/100 != 2 || json.Unmarshal(b, &out) != nil {
+		h.refuse(w, code, apiError(b))
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := h.pages["settings"].ExecuteTemplate(w, "token-made", out); err != nil {
+		h.Log.Error("render", "page", "token-made", "err", err)
+	}
 }
 
 // done closes the form's dialog, says what happened and refreshes the page or
@@ -274,7 +285,7 @@ func (h *handler) pass(w http.ResponseWriter, r *http.Request, path string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_, _ = w.Write(b)
+	_, _ = w.Write(b) //nolint:gosec // JSON, and served as such
 }
 
 func (h *handler) createService(w http.ResponseWriter, r *http.Request) {

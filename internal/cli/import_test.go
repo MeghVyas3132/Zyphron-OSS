@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/compose"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
 
@@ -31,7 +32,7 @@ func composeFake() *runtime.Fake {
 func TestImportComposeDryRunAndApply(t *testing.T) {
 	rt := composeFake()
 	old := composeDocker
-	composeDocker = func() (composeSource, func(), error) { return rt, func() {}, nil }
+	composeDocker = func() (compose.Source, func(), error) { return rt, func() {}, nil }
 	t.Cleanup(func() { composeDocker = old })
 
 	out, err := run(t, "import", "compose", "legacy", "--into", "shop")

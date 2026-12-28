@@ -107,3 +107,6 @@ type serverError struct {
 }
 
 func (e *serverError) Error() string { return e.msg }
+
+// Status is the reply's HTTP status.
+func (e *serverError) Status() int { return e.Code }

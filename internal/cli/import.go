@@ -1,11 +1,8 @@
 package cli
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -18,15 +15,8 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
 
-// composeSource is what an import reads from Docker.
-type composeSource interface {
-	List(ctx context.Context) ([]runtime.Observed, error)
-	Inspect(ctx context.Context, ref string) (runtime.Inspected, error)
-	ImageDefaults(ctx context.Context, image string) (runtime.ImageDefaults, error)
-}
-
 // composeDocker opens Docker (a variable so tests can use a fake).
-var composeDocker = func() (composeSource, func(), error) {
+var composeDocker = func() (compose.Source, func(), error) {
 	d, err := runtime.NewDocker()
 	if err != nil {
 		return nil, nil, err
@@ -38,7 +28,7 @@ func newImportCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "import", Short: "Move existing apps into Zyphron"}
 	c := &cobra.Command{
 		Use:   "compose <compose-project>",
-		Short: "Move a running Compose project into a Zyphron project (dry run unless --apply)",
+		Short: "Move a running Compose project (or container:<name>) into a Zyphron project (dry run unless --apply)",
 		Long: `Read the running containers of a Compose project (run on the server: it needs
 Docker) and propose how each moves into Zyphron:
 
@@ -67,7 +57,7 @@ stopping the old containers, is the next step (docs/MIGRATION.md).`,
 			return err
 		}
 		defer done()
-		found, err := readCompose(cmd.Context(), src, args[0])
+		found, err := compose.Read(cmd.Context(), src, args[0])
 		if err != nil {
 			return err
 		}
@@ -80,7 +70,7 @@ stopping the old containers, is the next step (docs/MIGRATION.md).`,
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nThis was a dry run: --apply makes these changes.")
 			return nil
 		}
-		return applyProposal(cmd.Context(), cmd.OutOrStdout(), api, p)
+		return compose.Apply(cmd.Context(), api.call, p, cmd.OutOrStdout())
 	}
 	cmd.AddCommand(c, newArchiveCmd())
 	return cmd
@@ -167,29 +157,6 @@ adopted still runs.`,
 	return c
 }
 
-func readCompose(ctx context.Context, src composeSource, project string) ([]compose.Found, error) {
-	obs, err := src.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var out []compose.Found
-	for _, o := range obs {
-		if o.Labels[compose.LabelProject] != project || o.Labels[compose.LabelOneOff] == "True" {
-			continue // another project, or a one-off `docker compose run`
-		}
-		in, err := src.Inspect(ctx, o.ID)
-		if err != nil {
-			return nil, err
-		}
-		def, err := src.ImageDefaults(ctx, in.ImageID)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, compose.Found{Inspected: in, Image: def})
-	}
-	return out, nil
-}
-
 func printProposal(w io.Writer, p compose.Proposal) {
 	for _, s := range p.Services {
 		port := "a worker (no port)"
@@ -219,48 +186,10 @@ func printProposal(w io.Writer, p compose.Proposal) {
 	}
 }
 
-// applyProposal creates the project, adopts first (services may reach the
-// adopted containers on their networks), then sets and deploys each service.
-func applyProposal(ctx context.Context, w io.Writer, api *ownerClient, p compose.Proposal) error {
-	var se *serverError
-	if err := api.call(ctx, "POST", "/v1/projects", map[string]string{"name": p.Project}, nil); err != nil &&
-		(!errors.As(err, &se) || se.Code != http.StatusConflict) {
-		return err
-	}
-	proj := "/v1/projects/" + url.PathEscape(p.Project)
-	for _, a := range p.Adopt {
-		if err := api.call(ctx, "POST", proj+"/adopted", map[string]string{"name": a.Container}, nil); err != nil &&
-			(!errors.As(err, &se) || se.Code != http.StatusConflict) {
-			return fmt.Errorf("adopt %s: %w", a.Container, err)
-		}
-		_, _ = fmt.Fprintf(w, "adopted %s\n", a.Container)
-	}
-	for _, s := range p.Services {
-		body := struct {
-			Port     int               `json:"port,omitempty"`
-			Env      map[string]string `json:"env,omitempty"`
-			Command  []string          `json:"command,omitempty"`
-			Volumes  []plan.Mount      `json:"volumes,omitempty"`
-			Networks []string          `json:"networks,omitempty"`
-			MemoryMB int               `json:"memory_mb,omitempty"`
-			CPUs     float64           `json:"cpus,omitempty"`
-		}{s.Port, s.Env, s.Command, s.Volumes, s.Networks, s.MemoryMB, s.CPUs}
-		svc := proj + "/services/" + url.PathEscape(s.Name)
-		if err := api.call(ctx, "PUT", svc, body, nil); err != nil {
-			return fmt.Errorf("service %s: %w", s.Name, err)
-		}
-		if err := api.call(ctx, "POST", svc+"/deploy", map[string]string{"image": s.Image}, nil); err != nil {
-			return fmt.Errorf("deploy %s: %w", s.Name, err)
-		}
-		_, _ = fmt.Fprintf(w, "deploying %s/%s next to %s\n", p.Project, s.Name, s.Container)
-	}
-	return nil
-}
-
 // SetComposeSource makes imports read src instead of the host's Docker (for
 // tests whose containers carry their own scope); the returned func undoes it.
-func SetComposeSource(src composeSource) (restore func()) {
+func SetComposeSource(src compose.Source) (restore func()) {
 	old := composeDocker
-	composeDocker = func() (composeSource, func(), error) { return src, func() {}, nil }
+	composeDocker = func() (compose.Source, func(), error) { return src, func() {}, nil }
 	return func() { composeDocker = old }
 }

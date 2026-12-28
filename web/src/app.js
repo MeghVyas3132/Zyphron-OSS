@@ -77,6 +77,7 @@ document.addEventListener('click', (e) => {
     form.reset()
     delete form.dataset.dirty
     $('.form-error', form).hidden = true
+    if (open.dataset.open === 'new-token') $('#token-made').replaceChildren()
     const name = form.elements.name
     if (open.dataset.open === 'env') {
       name.value = open.dataset.fillName ?? ''
@@ -107,6 +108,14 @@ document.addEventListener('htmx:confirm', (e) => {
   dialog.returnValue = ''
   dialog.addEventListener('close', () => { if (dialog.returnValue === 'yes') e.detail.issueRequest(true) }, { once: true })
   dialog.showModal()
+})
+
+// The server reads times in UTC; the owner types them in their own time zone.
+document.addEventListener('htmx:configRequest', (e) => {
+  const form = e.target.closest('form')
+  for (const input of form?.querySelectorAll('input[type=datetime-local]') ?? []) {
+    if (input.value) e.detail.parameters[input.name] = new Date(input.value).toISOString().replace(/\.\d+/, '')
+  }
 })
 
 const button = (el) => (el.matches('form') ? $('[type=submit]', el) : el.matches('button') ? el : null)

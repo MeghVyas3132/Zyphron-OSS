@@ -135,6 +135,27 @@ func (l Learned) Quietest() (int, bool) {
 	return at, true
 }
 
+// QuietHour is when, within a day of now, all services together usually have the
+// least traffic; false while one of their hours is not known yet.
+func QuietHour(ls []Learned, now time.Time) (time.Time, bool) {
+	best, at := math.Inf(1), time.Time{}
+	for h := range 24 {
+		t := now.UTC().Truncate(time.Hour).Add(time.Duration(h+1) * time.Hour)
+		sum := 0.0
+		for _, l := range ls {
+			v, ok := l.At(t)
+			if !ok {
+				return time.Time{}, false
+			}
+			sum += v
+		}
+		if sum < best {
+			best, at = sum, t
+		}
+	}
+	return at, len(ls) > 0
+}
+
 // From says how much it was learned from.
 func (l Learned) From() string {
 	if l.Hours == 1 {

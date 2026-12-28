@@ -25,6 +25,11 @@ const (
 // CreateToken issues a new random token of kind and stores only its SHA-256.
 // The plain token is returned once and never again.
 func (d *DB) CreateToken(ctx context.Context, kind string) (string, error) {
+	return d.CreateNamedToken(ctx, kind, "")
+}
+
+// CreateNamedToken is CreateToken with what the token is for.
+func (d *DB) CreateNamedToken(ctx context.Context, kind, name string) (string, error) {
 	if kind != KindOwner && kind != KindAgent && kind != KindWatch {
 		return "", fmt.Errorf("unknown token kind %q", kind)
 	}
@@ -34,7 +39,7 @@ func (d *DB) CreateToken(ctx context.Context, kind string) (string, error) {
 	}
 	plain := "zy_" + kind + "_" + base64.RawURLEncoding.EncodeToString(b)
 	sum := sha256.Sum256([]byte(plain))
-	if _, err := d.pool.Exec(ctx, "insert into tokens(kind, hash) values ($1, $2)", kind, sum[:]); err != nil {
+	if _, err := d.pool.Exec(ctx, "insert into tokens(kind, hash, name) values ($1, $2, $3)", kind, sum[:], name); err != nil {
 		return "", fmt.Errorf("store token: %w", err)
 	}
 	return plain, nil
@@ -44,13 +49,47 @@ func (d *DB) CreateToken(ctx context.Context, kind string) (string, error) {
 // so comparison time does not depend on how much of the token matches.
 func (d *DB) CheckToken(ctx context.Context, plain, kind string) (bool, error) {
 	sum := sha256.Sum256([]byte(plain))
-	var ok bool
-	err := d.pool.QueryRow(ctx,
-		"select true from tokens where hash = $1 and kind = $2 and revoked_at is null", sum[:], kind).Scan(&ok)
+	var id int64
+	var stale bool
+	err := d.pool.QueryRow(ctx, `select id, last_used_at is null or last_used_at < now() - interval '10 minutes'
+		from tokens where hash = $1 and kind = $2 and revoked_at is null`, sum[:], kind).Scan(&id, &stale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	return ok, err
+	if err != nil {
+		return false, err
+	}
+	if stale {
+		// Only for the owner to see: a failure must not lock anyone out.
+		_, _ = d.pool.Exec(ctx, "update tokens set last_used_at = now() where id = $1", id)
+	}
+	return true, nil
+}
+
+// Token is a live token, without its secret.
+type Token struct {
+	ID         int64      `json:"id"`
+	Kind       string     `json:"kind"`
+	Name       string     `json:"name"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"` // to about ten minutes
+}
+
+// Tokens lists the live tokens, oldest first.
+func (d *DB) Tokens(ctx context.Context) ([]Token, error) {
+	rows, err := d.pool.Query(ctx, "select id, kind, name, created_at, last_used_at from tokens where revoked_at is null order by id")
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Token])
+}
+
+// RevokeOwnerToken disables an owner token; false: there is none with this id.
+// The agent's and the outside monitor's are not touched: without theirs they
+// fall silent.
+func (d *DB) RevokeOwnerToken(ctx context.Context, id int64) (bool, error) {
+	tag, err := d.pool.Exec(ctx, "update tokens set revoked_at = now() where id = $1 and kind = $2 and revoked_at is null", id, KindOwner)
+	return tag.RowsAffected() > 0, err
 }
 
 // RevokeToken disables a token.

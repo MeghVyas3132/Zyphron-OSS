@@ -81,6 +81,8 @@ type Config struct {
 	// Care restarts live copies that stop answering and reports what it cannot
 	// fix; its runtime, probe, stats and state file are set by Run. Nil: off.
 	Care *Caretaker
+	// Reboot restarts the machine when the owner planned it. Nil: never.
+	Reboot *Rebooter
 	// Clean removes old images this agent pulled. Nil: off.
 	Clean *Cleaner
 	// Certs checks the certificates Caddy serves for the plan's hosts, a
@@ -176,7 +178,6 @@ func Run(ctx context.Context, cfg Config) error {
 	go fetchLoop(ctx, cfg, client, &lastRev, polled, incoming)
 
 	rec := NewReconciler(cfg.Runtime, cfg.Reconcile)
-	go answerLoop(ctx, client, answerer{rt: cfg.Runtime, backups: cfg.Backups}, log)
 	if cfg.Usage != nil {
 		cfg.Usage.List = cfg.Runtime.List
 		q := &usage.Queue{Dir: filepath.Join(filepath.Dir(cfg.StatePath), "metrics")}
@@ -430,6 +431,22 @@ func Run(ctx context.Context, cfg Config) error {
 	// Cron and the caretaker run off this loop, which can be busy for minutes
 	// (pulls, drains): they read the services the loop last applied.
 	var cronServices atomic.Pointer[[]plan.Service]
+	if cfg.Reboot != nil && cfg.Reboot.Busy == nil {
+		cfg.Reboot.Busy = func() string {
+			if svcs := cronServices.Load(); svcs != nil {
+				for _, s := range *svcs {
+					if s.Candidate != nil {
+						return "a release of " + s.Name + " is going on"
+					}
+				}
+			}
+			if cfg.Backups != nil && cfg.Backups.Busy() {
+				return "a backup is running"
+			}
+			return ""
+		}
+	}
+	go answerLoop(ctx, client, answerer{rt: cfg.Runtime, backups: cfg.Backups, reboot: cfg.Reboot, clean: cfg.Clean}, log)
 	if have {
 		svcs := current.Services // its own variable: the loop overwrites current
 		cronServices.Store(&svcs)
@@ -518,6 +535,15 @@ func Run(ctx context.Context, cfg Config) error {
 		case now := <-hostTick.C:
 			if cfg.Pressure != nil {
 				evs := cfg.Pressure.Check(now)
+				for _, e := range evs {
+					log.Warn("host", "kind", e.Kind, "message", e.Message)
+				}
+				if err := queue.Put(evs); err != nil {
+					log.Error("queue events", "err", err)
+				}
+			}
+			if cfg.Reboot != nil {
+				evs := cfg.Reboot.Tick(ctx)
 				for _, e := range evs {
 					log.Warn("host", "kind", e.Kind, "message", e.Message)
 				}

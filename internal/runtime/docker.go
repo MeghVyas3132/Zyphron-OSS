@@ -260,6 +260,41 @@ func (d *Docker) Restart(ctx context.Context, id string, timeout time.Duration) 
 	return nil
 }
 
+// LocalImage is an image on this machine.
+type LocalImage struct {
+	ID      string
+	Names   []string // tags and digests it is known by
+	Size    int64
+	Created time.Time
+	Used    bool // by a container, running or not
+}
+
+// Images lists the machine's images.
+func (d *Docker) Images(ctx context.Context) ([]LocalImage, error) {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
+	cs, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, fmt.Errorf("list containers: %w", err)
+	}
+	used := map[string]bool{}
+	for _, c := range cs.Items {
+		used[c.ImageID] = true
+	}
+	res, err := d.cli.ImageList(ctx, client.ImageListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list images: %w", err)
+	}
+	out := make([]LocalImage, 0, len(res.Items))
+	for _, i := range res.Items {
+		// An untagged image keeps its digests, with <none> for a name that is gone.
+		nameless := func(n string) bool { return strings.HasPrefix(n, "<none>") }
+		out = append(out, LocalImage{ID: i.ID, Names: slices.DeleteFunc(append(slices.Clone(i.RepoTags), i.RepoDigests...), nameless),
+			Size: i.Size, Created: time.Unix(i.Created, 0), Used: used[i.ID]})
+	}
+	return out, nil
+}
+
 // RemoveImage deletes a local image and returns its size (layers other images
 // share are kept, so less may come free). Docker refuses one a container uses.
 // An image that is already gone is no error.
