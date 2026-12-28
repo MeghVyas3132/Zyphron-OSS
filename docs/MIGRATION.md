@@ -153,7 +153,11 @@ zyphron domains add <project>/<service> <hostname>   # verified at once: DNS alr
 ```
 
 The hostname moves to the new service when the domain is verified: a project's
-domain goes before the route in `plan.json`, which stays as the way back. Header
+domain goes before the route in `plan.json`, which stays as the way back. A name
+under Zyphron's own base domain is not a custom domain but a project's address, and
+moves the same way: `zyphron projects address <project> <label> --take`, and back with
+the project's name as the label. A `nip.io` or `sslip.io` name moves when it spells
+this server's IP. Header
 rules in `plan.json` do not follow; give them to the service **before** adding
 the domain:
 

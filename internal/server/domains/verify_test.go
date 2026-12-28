@@ -103,14 +103,14 @@ func TestNormalize(t *testing.T) {
 	good := map[string]string{"Shop.Example.COM": "shop.example.com", "bücher.example": "xn--bcher-kva.example",
 		"shop.example.com.": "shop.example.com"}
 	for in, want := range good {
-		if got, err := Normalize(in, "zyphron.example"); err != nil || got != want {
+		if got, err := Normalize(in, "zyphron.example", nil); err != nil || got != want {
 			t.Errorf("Normalize(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
 	for _, bad := range []string{"", "localhost", "203.0.113.7", "[2001:db8::1]", "*.example.com", "a..b.com",
 		"zyphron.example", "shop.zyphron.example", "x.shop.zyphron.example", "-bad.example.com", "has space.com",
 		strings.Repeat("a", 64) + ".com"} {
-		if got, err := Normalize(bad, "zyphron.example"); err == nil {
+		if got, err := Normalize(bad, "zyphron.example", nil); err == nil {
 			t.Errorf("Normalize(%q) = %q, want an error", bad, got)
 		}
 	}
@@ -119,12 +119,20 @@ func TestNormalize(t *testing.T) {
 // sslip.io and nip.io names resolve to whatever IP they spell, so one "verifies"
 // for anybody, and the quick start's generated hosts live there.
 func TestNormalizeRefusesWildcardDNSServices(t *testing.T) {
+	here := []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("2001:db8::7")}
 	for _, h := range []string{"shop.203-0-113-7.sslip.io", "a.203.0.113.7.nip.io", "SSLIP.IO"} {
-		if _, err := Normalize(h, ""); err == nil {
+		if _, err := Normalize(h, "", here); err == nil {
 			t.Errorf("%s accepted", h)
 		}
 	}
-	if _, err := Normalize("shop.example.com", ""); err != nil {
+	if _, err := Normalize("shop.example.com", "", here); err != nil {
 		t.Fatal(err)
+	}
+	// An app that has run on such a name moves in with it.
+	for h, ok := range map[string]bool{"203-0-113-7.nip.io": true, "shop.203.0.113.7.nip.io": true, "a.2001-db8--7.sslip.io": true,
+		"203-0-113-70.nip.io": false, "1203-0-113-7.nip.io": false, "203-0-113-7.example.nip.io": false, "nip.io": false} {
+		if _, err := Normalize(h, "zyphron.example", here); (err == nil) != ok {
+			t.Errorf("%s: %v", h, err)
+		}
 	}
 }

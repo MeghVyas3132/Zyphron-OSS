@@ -31,8 +31,9 @@ func checkLabel(label string) error {
 }
 
 // free checks that label is free for project. What Zyphron itself serves is
-// always refused; a name used outside Zyphron is not with take, for an app that
-// is being moved in.
+// always refused. With take, for an app that is being moved in, a name used
+// outside Zyphron is not, nor one of the owner's plan: the project's route goes
+// before that one, which answers again when the project gives the name back.
 func (s *server) free(ctx context.Context, snap compile.Snapshot, label, project string, take bool) error {
 	if err := checkLabel(label); err != nil {
 		return err
@@ -47,6 +48,9 @@ func (s *server) free(ctx context.Context, snap compile.Snapshot, label, project
 	if host == s.monitoringHost(ctx) {
 		return fmt.Errorf("%s %w: Zyphron's monitoring answers there", host, errInUse)
 	}
+	if take {
+		return nil
+	}
 	p, err := s.model.LatestPlan(ctx)
 	if err != nil {
 		s.log.Debug("no plan yet", "err", err)
@@ -56,7 +60,7 @@ func (s *server) free(ctx context.Context, snap compile.Snapshot, label, project
 			return fmt.Errorf("%s %w: a route written by hand answers there", host, errInUse)
 		}
 	}
-	if take || s.dns == nil {
+	if s.dns == nil {
 		return nil
 	}
 	why, err := s.dns.InUse(ctx, host)

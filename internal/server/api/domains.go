@@ -59,7 +59,7 @@ func (s *server) addDomain(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	host, err := domains.Normalize(b.Host, s.pub.base.Domain)
+	host, err := domains.Normalize(b.Host, s.pub.base.Domain, s.pub.base.PublicIPs())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
