@@ -153,6 +153,22 @@ verify_public() {
   done
 }
 
+# hold_strays NAME: the kernel misses a reset now and then and takes a connection
+# that ended for open. A visitor who uses that port again is sent to this Caddy,
+# by now without sites, and would be refused. Drop those instead: they ask again
+# by themselves, and once the container has stopped Docker has made the kernel
+# forget the old connection, so they reach the edge that serves.
+hold_strays() {
+  local v a
+  for v in 4 6; do
+    a=$(address "$1" $v)
+    [[ -n $a ]] || continue
+    # Only what opens a connection the kernel has as open: never a new one.
+    ensure "$v" filter DOCKER-USER -d "$a" -p tcp --syn -m conntrack --ctstate ESTABLISHED -j DROP ||
+      echo "handover: warning: a visitor may be refused while $1 lets go" >&2
+  done
+}
+
 # finishing NAME: is the Caddy still answering requests of the sites it let go?
 # A reload does not wait for them, and stopping Caddy then would cut them: it no
 # longer counts them as its own. Its goroutines tell, HTTP/3 included; without
@@ -183,6 +199,7 @@ drain() {
     printf '{"admin":{"listen":"localhost:2019","config":{"persist":false}}}' |
       timeout "$DRAIN" docker exec -i "$c" caddy reload --force --address "$1" --config - >/dev/null 2>&1
   }
+  hold_strays "$c"
   if ! let_go "$listen" && ! let_go localhost:2019; then
     echo "handover: warning: $c still has connections after ${DRAIN}s, or is no Caddy that takes a configuration: they end when it stops" >&2
   fi
@@ -297,6 +314,7 @@ cmd_finish() {
   drain "$TEMP"
   docker stop -t "$DRAIN" "$TEMP" >/dev/null
   docker rm "$TEMP" >/dev/null
+  remove_rules # those of its drain
   # The kernel does not see HTTP/3 connections end: forget those to the copy,
   # or a visitor's next packets would go to an address that is gone.
   if command -v conntrack >/dev/null; then

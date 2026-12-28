@@ -71,7 +71,7 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c := &http.Client{Transport: rt, Timeout: 10 * time.Second}
+			c := &http.Client{Transport: rt, Timeout: 25 * time.Second}
 			for ctx.Err() == nil {
 				began := time.Now()
 				who, ip, err := get(c, scheme+"://"+*host+*path, named)
@@ -117,7 +117,7 @@ func main() {
 		}
 		dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
 			_, port, _ := net.SplitHostPort(addr)
-			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, net.JoinHostPort(a.addr, port))
+			return (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, network, net.JoinHostPort(a.addr, port))
 		}
 		start(a.v+"-http-fresh", a.addr, a.from, &http.Transport{DialContext: dial, TLSClientConfig: conf(), DisableKeepAlives: true}, "http") // and follows a redirect to HTTPS
 		start(a.v+"-h1-keepalive", a.addr, a.from, &http.Transport{DialContext: dial, TLSClientConfig: conf(),
