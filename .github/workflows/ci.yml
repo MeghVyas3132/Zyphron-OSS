@@ -231,6 +231,25 @@ jobs:
             dist/checksums.txt
           retention-days: 7
 
+  install:
+    name: install.sh on a fresh server (${{ matrix.os }})
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archives
+          path: r
+      - run: sudo bash test/rehearsal/install.sh "$PWD/r" install.sh
+
   caddy-image:
     name: caddy image (${{ matrix.os }})
     needs: changes
@@ -301,7 +320,7 @@ jobs:
 
   ci:
     name: ci
-    needs: [changes, pull-request, lint, unit, integration, coverage, rehearsal, package, caddy-image, server-image, web]
+    needs: [changes, pull-request, lint, unit, integration, coverage, rehearsal, package, install, caddy-image, server-image, web]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

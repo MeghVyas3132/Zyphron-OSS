@@ -189,7 +189,11 @@ run $sudo install -m 0644 "$tmp/deploy/tmpfiles.d/zyphron.conf" /etc/tmpfiles.d/
 run $sudo systemd-tmpfiles --create /etc/tmpfiles.d/zyphron.conf
 # Rootless BuildKit needs a user namespace; hosts that restrict them through
 # AppArmor (Ubuntu 23.10+) get a profile that allows it, and BuildKit runs under it.
-if [ "$PROFILE" = full ] && { [ "$DRY_RUN" -eq 1 ] || [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = "Y" ]; }; then
+# AppArmor before 4.0 (Ubuntu 22.04, Debian 12) restricts none and cannot read the
+# profile; one that v0.2.1 left there would make every later reload fail.
+if [ "$PROFILE" = full ] && [ "$DRY_RUN" -eq 0 ] && [ ! -e /etc/apparmor.d/abi/4.0 ]; then
+  $sudo rm -f /etc/apparmor.d/zyphron-buildkit
+elif [ "$PROFILE" = full ] && { [ "$DRY_RUN" -eq 1 ] || [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = "Y" ]; }; then
   run $sudo install -m 0644 "$tmp/deploy/apparmor/zyphron-buildkit" /etc/apparmor.d/zyphron-buildkit
   run $sudo apparmor_parser -r /etc/apparmor.d/zyphron-buildkit
   run $sudo sed -i 's/apparmor=unconfined/apparmor=zyphron-buildkit/' /etc/zyphron/system.yaml

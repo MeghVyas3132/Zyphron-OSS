@@ -81,6 +81,9 @@ Updated at the end of every work session.
   disk while the server is away (two days). Postgres keeps minutes for a week and hours for a year. `zyphron top`,
   `zyphron metrics`, `GET /v1/usage` and `/v1/metrics`. Compared with `docker stats` on the replica: the same memory;
   100 requests sent, 100 counted. Not built: charts in the dashboard (3.3); requests of adopted containers.
+- 2026-12-28: v0.2.1 was published. Installing it from GitHub on a fresh machine showed that its `install.sh` stops half
+  way with the full profile on Ubuntu 22.04 and Debian 12: their AppArmor cannot read the BuildKit profile. Fixed on
+  `main`; CI now installs the archives with every part on Ubuntu 22.04 and 24.04, builds an image and serves an app.
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   a real server's apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner
