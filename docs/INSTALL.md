@@ -371,7 +371,56 @@ test database outside the server: previews cannot reach its containers); `previe
 runs the deploy branch by hand. The app's private key and webhook secret are
 stored encrypted with the master key (`/etc/zyphron/secrets/master.key`).
 
-## Upgrading the agent
+## Zyphron updating itself
+
+The dashboard's page of the server says which version runs and whether a newer
+one is out. Out of the box Zyphron looks four times a day, tells you once per
+version (by email too), and installs nothing until you say so:
+
+```sh
+zyphron update                      # what runs, and what is out
+zyphron update install              # install it now
+zyphron update set --mode window --at 03:30 --zone Europe/Paris   # by itself, in the two hours after
+zyphron update set --mode off       # do not even look
+```
+
+`--channel` chooses what counts as newer: `stable` (releases, the default),
+`beta` (release candidates too), or `main` (every change that passed all
+checks). Follow `main` only if you decide what is merged there: that code runs
+as root on your server minutes later. For a fork, the release URL in
+`/etc/zyphron/zyphron.env` says whose `main` it is.
+
+What an update does, whoever started it:
+
+1. It downloads the version and checks its signature, made by this repository's
+   release workflow. Without `cosign` on the server it fetches one whose
+   checksum is part of the running version. Nothing unsigned is installed.
+2. It writes the database to `/var/lib/zyphron/update/before-<version>.sql.gz`
+   (the newest three are kept), restores that into a copy and lets the new
+   version bring the copy up to date and read it.
+3. It waits for builds, releases and backups to end.
+4. It puts the new version in place and restarts the agent, then the server.
+   Both must run for 20 seconds without a restart, in touch with each other, and
+   the agent may have no trouble the old one did not have.
+5. If they do not, the old version returns by itself, and you get an email that
+   says why. Zyphron does not try that version again unless you ask.
+
+Your sites are not part of any of this: containers and Caddy keep running. The
+dashboard is away for a moment, or up to half a minute if the old version has to
+return. A build that a restart cuts off anyway starts over. A crash or a power
+cut in the middle is no special case: the update is finished or taken back when
+the machine is up again.
+
+To go back on purpose, use `zyphron agent upgrade --version v… --allow-downgrade`
+and restart `zyphron-server`; a version works with the database of the next one.
+A private mirror (`--release-url`) offers versions in `channels.json`, such as
+`{"stable": "0.3.0"}`. One that serves builds nobody signed needs
+`ZYPHRON_UNSIGNED_UPDATES=1` in `/etc/zyphron/zyphron.env`.
+
+Not updated yet: Caddy, Postgres, the registry and BuildKit, whose versions are
+in `/etc/zyphron/system.yaml`.
+
+## Upgrading by hand
 
 ```sh
 sudo zyphron agent upgrade                    # to the version the server runs

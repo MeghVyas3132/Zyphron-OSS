@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
@@ -13,6 +14,7 @@ import (
 )
 
 type fakeRuns struct {
+	active   int
 	started  []pipeline.Request
 	running  map[string]bool
 	runs     map[string]db.Run
@@ -126,5 +128,18 @@ func TestRunEndpoints(t *testing.T) {
 	}
 	if rec := do(t, h, "POST", "/v1/runs/p1/cancel", "owner-t", ""); rec.Code != http.StatusConflict {
 		t.Fatalf("cancel a finished run: %d", rec.Code)
+	}
+}
+
+func (f *fakeRuns) ActiveRunCount(context.Context) (int, error) { return f.active, nil }
+
+func TestBusyWithBuilds(t *testing.T) {
+	runs := &fakeRuns{}
+	h := NewWith(Config{Store: newFake(), Runs: runs, RunStore: runs})
+	for n, want := range map[int]string{0: `{"busy":""}`, 1: `{"busy":"a build is running"}`, 3: `{"busy":"3 builds are running"}`} {
+		runs.active = n
+		if rec := do(t, h, "GET", "/v1/agent/busy", "agent-t", ""); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
+			t.Errorf("%d: %d %s", n, rec.Code, rec.Body)
+		}
 	}
 }

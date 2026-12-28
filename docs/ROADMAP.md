@@ -113,6 +113,8 @@ host upkeep checks, cleanup, the weekly report.
     and database changes that the previous version can still work with.
   - CI proves it on every change: upgrade from the last release and back, under load,
     on amd64 and arm64, with the server killed at every step of the upgrade.
+  - Done: all of it for the agent and the server. To do: Caddy, whose ports another copy
+    has to hold meanwhile.
 
 **Go-live on a first production server** (finishes phase 2): a full simulation first, then
 stage by stage, each with the owner's yes. Needs 3.1 to 3.3 and 3.11; the rest can

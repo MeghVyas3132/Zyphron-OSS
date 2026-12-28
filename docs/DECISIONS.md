@@ -178,6 +178,11 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
 - **Why:** a push to a public repository must not become code running as root on other
   people's servers within minutes. A release is a decision, is signed, and has run in
   production first.
+- **How:** a process of its own carries the update through, started from a copy of the
+  version that works and written down before each step, so neither a broken agent nor a
+  power cut can leave the server without a way back. Signatures are checked with
+  cosign, pinned by checksum in the running version, instead of a library with
+  a long list of dependencies.
 - **Always:** the running version stays until the new one has proved itself, and comes
   back by itself if it does not. Apps keep serving either way: traffic never depends
   on the Zyphron server.

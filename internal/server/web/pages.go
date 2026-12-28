@@ -179,6 +179,7 @@ var kindNames = map[string]string{
 	ops.KindLeak: "Memory keeps growing", ops.KindTrafficLow: "Visitors stay away",
 	"monitoring.on": "Monitoring on", "monitoring.paused": "Monitoring paused",
 	"reboot.done": "Server restarted", "reboot.failed": "Restart failed",
+	"update.available": "New version of Zyphron", "update.done": "Zyphron updated", "update.failed": "Zyphron not updated",
 	"restore.done": "Copy restored", "restore.failed": "Restore failed",
 	ops.KindBurn: "Error budget going fast", ops.KindHeld: "Release waits", ops.KindOverridden: "Released without budget",
 	"notify.email_failed": "Email not sent", "github.report_failed": "GitHub not updated",
@@ -199,7 +200,7 @@ func kindName(kind string) string {
 // eventMode is the lamp beside an event: go, stop, wait or "" for none.
 func eventMode(kind string) string {
 	switch {
-	case strings.HasSuffix(kind, ".resolved"), kind == release.KindPromoted, kind == release.KindStableRecovered, kind == "reboot.done", kind == domains.KindVerified:
+	case strings.HasSuffix(kind, ".resolved"), kind == release.KindPromoted, kind == release.KindStableRecovered, kind == "reboot.done", kind == "update.done", kind == domains.KindVerified:
 		return "go"
 	case kind == release.KindRolledBack, kind == release.KindFailed, kind == "cert.expired", kind == domains.KindUnrouted,
 		strings.HasSuffix(kind, "failed"), kind == "care.gave_up", strings.HasPrefix(kind, "incident."):

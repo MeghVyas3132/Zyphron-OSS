@@ -53,7 +53,7 @@ Without --version it installs the version the server runs.`,
 					return nil
 				}}
 			if path, err := exec.LookPath("cosign"); err == nil {
-				u.Verify = cosignVerify(path)
+				u.Verify = upgrade.VerifyWith(path, set.releaseURL)
 			}
 			if err := u.Run(cmd.Context(), ver); err != nil {
 				return err
@@ -76,6 +76,7 @@ Without --version it installs the version the server runs.`,
 type upgradeFrom struct {
 	releaseURL string
 	requireSig bool
+	unsigned   bool // updates by itself accept what nobody signed: a private mirror
 }
 
 // upgradeSettings are where releases come from and whether they must be
@@ -87,6 +88,7 @@ func upgradeSettings(envFile string, requireSig bool) (upgradeFrom, error) {
 		return upgradeFrom{}, err
 	}
 	s := upgradeFrom{releaseURL: upgrade.DefaultBaseURL, requireSig: requireSig || kv["ZYPHRON_REQUIRE_SIGNATURE"] == "1"}
+	s.unsigned = !s.requireSig && kv["ZYPHRON_UNSIGNED_UPDATES"] == "1"
 	if u := kv["ZYPHRON_RELEASE_URL"]; u != "" {
 		s.releaseURL = u
 	}
@@ -120,28 +122,4 @@ func serverVersion(ctx context.Context, server, tokenFile string) (string, error
 		return "", err
 	}
 	return v.Version, nil
-}
-
-// cosignVerify checks the keyless signature GitHub Actions made on a release's
-// checksums.txt.
-func cosignVerify(cosign string) func(ctx context.Context, sums, bundle []byte) error {
-	return func(ctx context.Context, sums, bundle []byte) error {
-		dir, err := os.MkdirTemp("", "zyphron-verify-")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = os.RemoveAll(dir) }()
-		s, b := dir+"/checksums.txt", dir+"/checksums.txt.sigstore.json"
-		if err := errors.Join(os.WriteFile(s, sums, 0o600), os.WriteFile(b, bundle, 0o600)); err != nil {
-			return err
-		}
-		out, err := exec.CommandContext(ctx, cosign, "verify-blob", "--bundle", b, s, //nolint:gosec // cosign from PATH, fixed arguments
-			// Only the release workflow, run for a v* tag, signs releases.
-			"--certificate-identity-regexp", `^https://github\.com/MeghVyas3132/Zyphron-OSS/\.github/workflows/release\.yml@refs/tags/v`,
-			"--certificate-oidc-issuer", "https://token.actions.githubusercontent.com").CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("cosign: %w: %s", err, strings.TrimSpace(string(out)))
-		}
-		return nil
-	}
 }

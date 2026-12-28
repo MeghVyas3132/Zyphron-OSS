@@ -22,6 +22,7 @@ type RunStore interface {
 	Runs(ctx context.Context, project string, limit int) ([]db.Run, error)
 	GetRun(ctx context.Context, id string) (db.Run, error)
 	RunLogs(ctx context.Context, id string, after int64) ([]db.RunLogChunk, error)
+	ActiveRunCount(ctx context.Context) (int, error)
 	RequireTests(ctx context.Context, project, service string) (bool, error)
 }
 

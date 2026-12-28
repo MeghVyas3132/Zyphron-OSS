@@ -82,6 +82,17 @@ func TestRestartMarksRunsInterrupted(t *testing.T) {
 		t.Fatalf("interrupted %v, %v", ids, err)
 	}
 	r, _ := d.GetRun(ctx, id)
+	if again, err := d.CutOffBefore(ctx, r); err != nil || again {
+		t.Fatalf("cut off for the first time: %v, %v", again, err)
+	}
+	other := r
+	other.ID = "another"
+	if again, err := d.CutOffBefore(ctx, other); err != nil || !again {
+		t.Fatalf("the same commit was cut off before: %v, %v", again, err)
+	}
+	if n, err := d.ActiveRunCount(ctx); err != nil || n != 0 {
+		t.Fatalf("%d runs still active, %v", n, err)
+	}
 	want := map[string]string{"checkout": "passed", "test": "interrupted", "build": "skipped", "release": "skipped"}
 	for _, s := range r.Steps {
 		if s.Status != want[s.Name] {

@@ -158,7 +158,7 @@ func TestRequireSignatureWithoutCosignRefused(t *testing.T) {
 	}
 	r.untouched(t)
 	// A signature that does not verify is refused too.
-	r.u.Verify = func(context.Context, []byte, []byte) error { return errors.New("bad signature") }
+	r.u.Verify = func(context.Context, Build, []byte, []byte) error { return errors.New("bad signature") }
 	if err := r.u.Run(context.Background(), "0.2.0"); err == nil || !strings.Contains(err.Error(), "bad signature") {
 		t.Fatalf("%v", err)
 	}
@@ -204,12 +204,12 @@ func TestDowngradeRefused(t *testing.T) {
 
 func TestNewerThanDevAndSameAllowed(t *testing.T) {
 	for _, cur := range []string{"", "dev", "v0.1.9", "v0.2.0-rc.1", "v0.2.0"} {
-		if older("0.2.0", cur) {
+		if Older("0.2.0", cur) {
 			t.Errorf("0.2.0 counted older than %q", cur)
 		}
 	}
 	for _, cur := range []string{"v0.2.1", "0.10.0", "v1.0.0"} {
-		if !older("0.2.0", cur) {
+		if !Older("0.2.0", cur) {
 			t.Errorf("0.2.0 not older than %q", cur)
 		}
 	}

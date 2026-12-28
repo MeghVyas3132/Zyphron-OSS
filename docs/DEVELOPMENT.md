@@ -52,6 +52,7 @@ Markdown skips the tests.
 | core, server, e2e | tests against real Docker, Postgres and Caddy, on amd64 and arm64 | `scripts/test-ci.sh e2e 1/2` |
 | coverage | all parts together stay above the floor | `scripts/coverage.sh 57 test-results` |
 | install.sh on a fresh server | the archives install with every part, on old and new Ubuntu; an image builds and an app answers | on a throwaway machine: `sudo bash test/rehearsal/install.sh <dir with the archives> install.sh` |
+| updates itself and comes back | on that server, under load: a good version, one that does not run, one that cannot change the database, updaters killed in each step; then the last release on this version's database, and real signatures | `test/rehearsal/update-builds.sh u`, then `sudo bash test/rehearsal/update.sh u` |
 | edge handover | ports 80 and 443 change hands without a failed request | `make test-rehearsal` |
 | release archives | every platform a release ships for builds; checksums match | `goreleaser release --snapshot --clean --skip=sign,sbom` |
 | caddy image, server image | they build, work, and have no high vulnerability with a fix | `scripts/scan-image.sh IMAGE` |
@@ -62,6 +63,10 @@ Markdown skips the tests.
 `nightly.yml` installs Zyphron on a fresh machine and migrates a server under
 load (`test/rehearsal/migration.sh`), and runs the integration tests three times
 to find those that fail sometimes. A scheduled failure opens an issue.
+
+Every push to main that passes `ci` and `security` is signed and put into the
+prerelease `main-build` (`main.yml`), for servers that follow main. Its version
+is the next patch with the run's number, such as `0.3.1-main.57`.
 
 A `v*` tag on main runs all of `ci` again, then builds the archives and images,
 signs them, and attests where they were built. Check a download with

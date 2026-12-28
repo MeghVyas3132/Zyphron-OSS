@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -219,6 +220,9 @@ func newServerCmd() *cobra.Command {
 			go releaser.RunScaler(ctx)
 			go releaser.RunLearner(ctx)
 			go upkeep(ctx, d, recordAndNotify(d, listeners, log), log)
+			if !lite {
+				go runAgain(ctx, d, runner, interrupted, log)
+			}
 			if hook != nil {
 				hook.PRs = releaser // a closed pull request's preview is removed
 			}
@@ -376,7 +380,7 @@ passkey: the dashboard has no sign-up page. The link works once, for 15 minutes.
 			return err
 		},
 	}
-	cmd.AddCommand(initCmd, newTokenCmd(open), passkeyCmd)
+	cmd.AddCommand(newServerTryCmd(open), initCmd, newTokenCmd(open), passkeyCmd)
 	return cmd
 }
 
@@ -750,6 +754,37 @@ func reportInterrupted(ctx context.Context, runs interface {
 				obs.StepChanged(run, st.Name, st.Status)
 			}
 		}
+	}
+}
+
+// runAgain starts the runs over that the last stop of the server cut off, once
+// each. One that was releasing is left alone: the agent has the release.
+func runAgain(ctx context.Context, d interface {
+	GetRun(ctx context.Context, id string) (db.Run, error)
+	CutOffBefore(ctx context.Context, r db.Run) (bool, error)
+}, runs interface {
+	Start(ctx context.Context, req pipeline.Request) (string, error)
+}, ids []string, log *slog.Logger) {
+	for _, id := range ids {
+		r, err := d.GetRun(ctx, id)
+		if err != nil {
+			log.Error("read a run that was cut off", "run", id, "err", err)
+			continue
+		}
+		if slices.ContainsFunc(r.Steps, func(s db.Step) bool { return s.Name == pipeline.StepRelease && s.Status == pipeline.StatusInterrupted }) {
+			continue
+		}
+		if again, err := d.CutOffBefore(ctx, r); err != nil || again {
+			log.Warn("a run was cut off and is not started again", "run", id, "twice", again, "err", err)
+			continue
+		}
+		next, err := runs.Start(ctx, pipeline.Request{Project: r.Project, Service: r.Service, Trigger: r.Trigger, Ref: r.Ref,
+			Branch: r.Branch, PR: r.PR, Repo: r.Repo, Before: r.Before})
+		if err != nil {
+			log.Warn("a run was cut off and is not started again", "run", id, "err", err)
+			continue
+		}
+		log.Info("started a run over that was cut off", "run", id, "as", next)
 	}
 }
 

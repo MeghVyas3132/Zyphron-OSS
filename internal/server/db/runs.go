@@ -224,3 +224,19 @@ func (d *DB) InterruptRuns(ctx context.Context) ([]string, error) {
 	})
 	return ids, err
 }
+
+// ActiveRunCount is how many runs are queued or running, previews included.
+func (d *DB) ActiveRunCount(ctx context.Context) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `select count(*) from runs where status in (`+activeStatuses+`)`).Scan(&n)
+	return n, err
+}
+
+// CutOffBefore reports whether an earlier run of the same commit was cut off
+// too: perhaps it is what takes the server down.
+func (d *DB) CutOffBefore(ctx context.Context, r Run) (bool, error) {
+	var yes bool
+	err := d.pool.QueryRow(ctx, `select exists (select 1 from runs where project = $1 and service = $2 and ref = $3
+		and status = 'interrupted' and id <> $4 and created_at > now() - interval '1 day')`, r.Project, r.Service, r.Ref, r.ID).Scan(&yes)
+	return yes, err
+}

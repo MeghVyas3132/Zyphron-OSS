@@ -35,9 +35,10 @@ type Upgrader struct {
 	OS      string // default: this machine's
 	Arch    string
 	HTTP    *http.Client
+	API     string // GitHub's list of releases (tests)
 	// Verify checks the signature bundle of checksums.txt (cosign). Nil: not
 	// checked, unless RequireSignature, which then refuses.
-	Verify           func(ctx context.Context, checksums, bundle []byte) error
+	Verify           func(ctx context.Context, b Build, checksums, bundle []byte) error
 	RequireSignature bool
 	Restart          func(ctx context.Context) error
 	// Current is the running version ("" or "dev": unknown). An older release
@@ -49,51 +50,9 @@ type Upgrader struct {
 // Run installs version (with or without its leading v).
 func (u *Upgrader) Run(ctx context.Context, version string) error {
 	v := strings.TrimPrefix(version, "v")
-	if v == "" || strings.ContainsAny(v, "/ ") {
-		return fmt.Errorf("version %q", version)
-	}
-	if !u.AllowDowngrade && older(v, u.Current) {
-		return fmt.Errorf("v%s is older than the running %s: refusing to downgrade (--allow-downgrade to go back on purpose)", v, u.Current)
-	}
-	goos, arch := u.OS, u.Arch
-	if goos == "" {
-		goos = runtime.GOOS
-	}
-	if arch == "" {
-		arch = runtime.GOARCH
-	}
-	base := strings.TrimSuffix(u.BaseURL, "/") + "/v" + v + "/"
-	sums, err := u.get(ctx, base+"checksums.txt", 1<<20)
+	bin, err := u.Fetch(ctx, Build{Version: v, Dir: "v" + v})
 	if err != nil {
 		return err
-	}
-	switch {
-	case u.Verify != nil:
-		bundle, err := u.get(ctx, base+"checksums.txt.sigstore.json", 1<<20)
-		if err != nil {
-			return err
-		}
-		if err := u.Verify(ctx, sums, bundle); err != nil {
-			return fmt.Errorf("signature of checksums.txt: %w", err)
-		}
-	case u.RequireSignature:
-		return errors.New("this install requires signed releases, and cosign is not installed: install cosign, then upgrade again")
-	}
-	name := fmt.Sprintf("zyphron_%s_%s_%s.tar.gz", v, goos, arch)
-	want, err := checksumOf(sums, name)
-	if err != nil {
-		return err
-	}
-	arc, err := u.get(ctx, base+name, maxArchive)
-	if err != nil {
-		return err
-	}
-	if got := sha256.Sum256(arc); hex.EncodeToString(got[:]) != want {
-		return fmt.Errorf("%s does not match its checksum in checksums.txt: refusing it", name)
-	}
-	bin, err := binaryIn(arc)
-	if err != nil {
-		return fmt.Errorf("%s: %w", name, err)
 	}
 	if err := u.swap(bin); err != nil {
 		return err
@@ -105,6 +64,59 @@ func (u *Upgrader) Run(ctx context.Context, version string) error {
 		}
 	}
 	return nil
+}
+
+// Fetch downloads b's binary for this machine and checks everything about it.
+func (u *Upgrader) Fetch(ctx context.Context, b Build) ([]byte, error) {
+	v := b.Version
+	if v == "" || strings.ContainsAny(v+b.Dir, "/ ") {
+		return nil, fmt.Errorf("version %q", v)
+	}
+	if !u.AllowDowngrade && Older(v, u.Current) {
+		return nil, fmt.Errorf("v%s is older than the running %s: refusing to downgrade (--allow-downgrade to go back on purpose)", v, u.Current)
+	}
+	goos, arch := u.OS, u.Arch
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	base := strings.TrimSuffix(u.BaseURL, "/") + "/" + b.Dir + "/"
+	sums, err := u.get(ctx, base+"checksums.txt", 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case u.Verify != nil:
+		bundle, err := u.get(ctx, base+"checksums.txt.sigstore.json", 1<<20)
+		if err != nil {
+			return nil, err
+		}
+		if err := u.Verify(ctx, b, sums, bundle); err != nil {
+			return nil, fmt.Errorf("signature of checksums.txt: %w", err)
+		}
+	case u.RequireSignature:
+		return nil, errors.New("this install requires signed releases, and cosign is not installed: install cosign, then upgrade again")
+	}
+	// The name holds the version, so a signed older build cannot pass for b.
+	name := fmt.Sprintf("zyphron_%s_%s_%s.tar.gz", v, goos, arch)
+	want, err := checksumOf(sums, name)
+	if err != nil {
+		return nil, err
+	}
+	arc, err := u.get(ctx, base+name, maxArchive)
+	if err != nil {
+		return nil, err
+	}
+	if got := sha256.Sum256(arc); hex.EncodeToString(got[:]) != want {
+		return nil, fmt.Errorf("%s does not match its checksum in checksums.txt: refusing it", name)
+	}
+	bin, err := binaryIn(arc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return bin, nil
 }
 
 func (u *Upgrader) get(ctx context.Context, url string, limit int64) ([]byte, error) {
@@ -198,9 +210,9 @@ func (u *Upgrader) swap(bin []byte) error {
 	return nil
 }
 
-// older reports whether release v is older than current. An unknown current
+// Older reports whether release v is older than current. An unknown current
 // version ("", "dev", unparsable) is never newer.
-func older(v, current string) bool {
+func Older(v, current string) bool {
 	a, aPre, ok1 := semver(v)
 	b, bPre, ok2 := semver(current)
 	if !ok1 || !ok2 {
@@ -211,7 +223,37 @@ func older(v, current string) bool {
 			return a[i] < b[i]
 		}
 	}
-	return aPre && !bPre // v0.2.0-rc.1 is older than v0.2.0
+	if aPre != bPre {
+		return aPre // v0.2.0-rc.1 is older than v0.2.0
+	}
+	return aPre && preOlder(preOf(v), preOf(current))
+}
+
+func preOf(v string) string {
+	v, _, _ = strings.Cut(v, "+")
+	_, pre, _ := strings.Cut(v, "-")
+	return pre
+}
+
+// preOlder compares pre-releases as semantic versioning says: part by part,
+// numbers as numbers and before words, and the shorter first.
+func preOlder(a, b string) bool {
+	x, y := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range min(len(x), len(y)) {
+		if x[i] == y[i] {
+			continue
+		}
+		m, err1 := strconv.Atoi(x[i])
+		n, err2 := strconv.Atoi(y[i])
+		switch {
+		case err1 == nil && err2 == nil:
+			return m < n
+		case err1 == nil || err2 == nil:
+			return err1 == nil
+		}
+		return x[i] < y[i]
+	}
+	return len(x) < len(y)
 }
 
 func semver(s string) (n [3]int, pre, ok bool) {

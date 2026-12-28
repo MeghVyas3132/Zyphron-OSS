@@ -119,7 +119,8 @@ under it.
 - Kubernetes, Swarm or Nomad.
 - A large one-click app catalog (any Dockerfile/Compose app is the catalog).
 - Git providers other than GitHub in v1 (GitLab and Gitea/Forgejo later).
-- Telemetry or phoning home of any kind. (The optional summaries send what they
+- Telemetry of any kind. Looking for a newer Zyphron tells GitHub nothing about
+  the server, and can be turned off. (The optional summaries send what they
   explain to the provider the owner chose.)
 - Lock-in to any DNS or cloud provider.
 
