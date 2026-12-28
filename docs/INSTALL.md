@@ -1,6 +1,6 @@
 # Installing Zyphron
 
-> Status (2026-12-27): v0.1.0 is the first release. It has not run in production
+> Status (2026-12-28): v0.2.0 is the first public release. It has not run in production
 > yet, so try it on a server you can afford to rebuild.
 
 Servers: Linux amd64 or arm64 with Docker Engine and systemd; 2 GB RAM minimum
