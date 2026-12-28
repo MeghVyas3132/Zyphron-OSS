@@ -140,3 +140,30 @@ func scanMetric(r pgx.CollectableRow) (p plan.MetricPoint, err error) {
 		&p.DiskWrite, &p.Copies, &p.Restarts, &p.OOM, &p.Requests, &p.Errors, &p.Latency, &p.DiskUsed, &p.DiskTotal, &p.Pressure)
 	return p, err
 }
+
+// Flow is what a subject served in one step.
+type Flow struct {
+	At               time.Time
+	Requests, Errors int64
+}
+
+// Flows reads every subject's requests since from in steps, oldest first.
+// Steps nothing was measured in are missing.
+func (d *DB) Flows(ctx context.Context, from time.Time, step time.Duration) (map[string][]Flow, error) {
+	rows, err := d.pool.Query(ctx, `select subject, date_bin(make_interval(secs => $2), at, 'epoch') as step, sum(requests)::bigint, sum(errors)::bigint
+		from metrics_minute where at >= $1 group by 1, 2 order by 1, 2`, from, step.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]Flow{}
+	for rows.Next() {
+		var s string
+		var f Flow
+		if err := rows.Scan(&s, &f.At, &f.Requests, &f.Errors); err != nil {
+			return nil, err
+		}
+		out[s] = append(out[s], f)
+	}
+	return out, rows.Err()
+}

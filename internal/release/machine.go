@@ -870,9 +870,9 @@ func (p *pass) shift() error {
 		st.Weights = map[string]int{cand: 100}
 		p.setPhase(PhasePromoted)
 		st.Previous, st.WarmUntil = st.Stable, p.now
-		msg := "first deploy: promoted on readiness alone"
+		msg := "first release: live because it is ready, there is nothing to compare it with"
 		if st.Stable != "" {
-			msg = "recreated: promoted on readiness alone"
+			msg = "made again: live because it is ready"
 		}
 		p.emit(KindPromoted, msg, nil)
 		return nil
@@ -1109,19 +1109,19 @@ func (p *pass) watching() error {
 	since := p.m.dataSince(st.PhaseSince)
 	cand := p.m.Metrics.Stats(Upstreams(p.s, st.Release), since)
 	if v := Judge(p.pol, stable, cand, p.now.Sub(since)); v.Decision == Breach {
-		return p.rollback(PhaseRolledBack, "post-release watch: "+v.Reason, numbers(stable, cand, map[string]float64{"weight": 100}))
+		return p.rollback(PhaseRolledBack, "with all traffic: "+v.Reason, numbers(stable, cand, map[string]float64{"weight": 100}))
 	}
 	if why := p.testRequests(cand); why != "" {
-		return p.rollback(PhaseRolledBack, "post-release watch: "+why, numbers(stable, cand, map[string]float64{"weight": 100}))
+		return p.rollback(PhaseRolledBack, "with all traffic: "+why, numbers(stable, cand, map[string]float64{"weight": 100}))
 	}
 	if p.now.Sub(st.PhaseSince) < p.pol.Watch.D() {
 		return p.keepWatching()
 	}
 	if cand.Requests < p.pol.MinRequests {
-		p.emit(KindLowTraffic, fmt.Sprintf("watched %s at 100%% with %d requests, fewer than the %d wanted; promoting on health checks",
+		p.emit(KindLowTraffic, fmt.Sprintf("watched %s with all traffic and %d requests, fewer than the %d wanted; going on because its health checks pass",
 			p.pol.Watch.D(), cand.Requests, p.pol.MinRequests), numbers(stable, cand, nil))
 	}
-	return p.promote(fmt.Sprintf("watched %s at 100%%: candidate 5xx %.1f%%, p95 %s over %d requests",
+	return p.promote(fmt.Sprintf("watched %s with all traffic: %.1f%% server errors, 95%% answered within %s, %d requests",
 		p.pol.Watch.D(), cand.ErrorRate*100, cand.P95.Round(time.Millisecond), cand.Requests), numbers(stable, cand, nil))
 }
 

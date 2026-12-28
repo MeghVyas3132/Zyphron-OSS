@@ -1,6 +1,5 @@
 {{define "body"}}{{with .Data}}
-<nav class="crumbs" aria-label="Where you are"><a href="/app/">Overview</a></nav>
-<div class="page-head"><div><h1>Apps already here</h1><p>{{if .Silent}}They could not be read: {{.Silent}}.{{else if .Apps}}They run on this server without Zyphron. Bring one in and Zyphron deploys, watches and repairs it from then on.{{else}}Everything on this server runs through Zyphron.{{end}}</p></div></div>
+<div class="page-head"><div><nav class="crumbs" aria-label="Where you are"><a href="/app/">Apps</a></nav><h1>Apps already here</h1><p>{{if .Silent}}They could not be read: {{.Silent}}.{{else if .Apps}}They run on this server without Zyphron. Bring one in and Zyphron deploys, watches and repairs it from then on.{{else}}Everything on this server runs through Zyphron.{{end}}</p></div></div>
 {{if .Apps}}<div class="table-container"><table class="table"><thead><tr><th scope="col">Name</th><th scope="col">Containers</th><th scope="col">In Zyphron</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>
 {{range .Apps}}<tr><td><a href="{{.URL}}">{{.Name}}</a></td><td>{{if .Running}}{{template "lamp" "go"}}{{else}}{{template "lamp" "off"}}{{end}} {{.Running}} of {{len .Containers}} running</td><td>{{range $i, $p := .Projects}}{{if $i}}, {{end}}In <a href="/app/projects/{{$p}}">{{$p}}</a>{{else}}No{{end}}</td><td class="num"><a class="btn" data-variant="ghost" data-size="sm" href="{{.URL}}">See what moves</a></td></tr>{{end}}
 </tbody></table></div>{{end}}

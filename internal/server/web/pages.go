@@ -60,6 +60,7 @@ func (h *handler) parse() error {
 		},
 		"icon":      icon,
 		"ago":       ago,
+		"hour":      func(t time.Time) string { return t.UTC().Format("15:04") },
 		"stamp":     func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 		"clock":     func(t time.Time) string { return t.UTC().Format("Jan 2, 15:04:05 UTC") },
 		"day":       func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") },
@@ -87,7 +88,8 @@ func (h *handler) parse() error {
 		"tokenof": func(kind string) string {
 			return map[string]string{db.KindOwner: "An owner token without a name", db.KindAgent: "The agent", db.KindWatch: "The outside monitor"}[kind]
 		},
-		"add": func(a, b int) int { return a + b },
+		"add":   func(a, b int) int { return a + b },
+		"minus": func(a int) int { return -a },
 	}
 	h.pages = map[string]*template.Template{}
 	for name, layout := range map[string]string{"landing": "public", "login": "public", "passkey": "public", "status": "public",
@@ -267,7 +269,12 @@ type line struct {
 	Numbers   map[string]float64 // the release's latest measurements
 	Problem   string             // what is wrong with it now ("" for nothing)
 	Preview   int                // pull request number
+	Day       *day               // what it served in the last 24 hours
 }
+
+// Key names the line's own parts in the page.
+func (l line) Key() string        { return l.Project + "-" + l.Name }
+func (a adoptedLine) Key() string { return "c-" + a.Name }
 
 // Mode is the line's lamp.
 func (l line) Mode() string {
@@ -280,6 +287,33 @@ func (l line) Mode() string {
 		return "go"
 	}
 	return "off"
+}
+
+// NowLive and NowNew carry the ribbon on from the end of the day: to the live
+// version, and to the one being released by its share.
+func (l line) NowLive() string { a, _ := l.fork(); return a }
+func (l line) NowNew() string  { _, b := l.fork(); return b }
+
+func (l line) fork() (live, next string) {
+	from := 1.5
+	if l.Day != nil && l.Day.last > from {
+		from = l.Day.last
+	}
+	if l.Candidate == nil {
+		return bend(0, from, dayH/2, from), ""
+	}
+	const gap, least = 5, 1.5
+	most := min(from, 13)
+	a, b := max(least, most*float64(100-l.Weight)/100), max(least, most*float64(l.Weight)/100)
+	top := (dayH - 2*a - 2*b - gap) / 2
+	return bend(0, from, top+a, a), bend(from-b, b, top+2*a+gap+b, b)
+}
+
+// bend is a band that starts off the ribbon's middle by off, h to either
+// side, and ends around y, to to either side.
+func bend(off, h, y, to float64) string {
+	c := dayH/2 + off
+	return fmt.Sprintf("M0 %sC45 %s 45 %s 90 %sH120V%sH90C45 %s 45 %s 0 %sZ", num(c-h), num(c-h), num(y-to), num(y-to), num(y+to), num(y+to), num(c+h), num(c+h))
 }
 
 // State says the same in words.
@@ -317,6 +351,7 @@ type adoptedLine struct {
 	plan.Adopted
 	Hosts   []string
 	Problem string
+	Day     *day
 }
 
 // Mode is the container's lamp.
@@ -456,6 +491,15 @@ type overviewData struct {
 	Under       string // what follows an app's own label: .example.com
 	GitHubReady bool   // a repository can be picked
 	Setup       *setupGuide
+	Hours       []time.Time // under the day of each app
+}
+
+// Apps counts what runs, for the page's first line.
+func (d overviewData) Apps() (n int) {
+	for _, p := range d.Projects {
+		n += len(p.Lines) + len(p.Adopted)
+	}
+	return n
 }
 
 func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
@@ -477,6 +521,9 @@ func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
 	d.AgentLate = time.Since(d.AgentSeen) > 3*time.Minute
 	if st, err := h.DB.AgentStatus(ctx); err == nil {
 		d.Host, d.AgentErrors = st.Host, st.Errors
+		if d.Host != nil { // two folders on one disk are one disk
+			d.Host.Disks = slices.CompactFunc(d.Host.Disks, func(a, b plan.DiskReading) bool { return a.Total == b.Total && a.Free == b.Free })
+		}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		h.oops(w, "read the agent's status", err)
 		return
@@ -501,6 +548,11 @@ func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
 		}
 		b.markDown(d.Down)
 	}
+	if err := h.days(ctx, b); err != nil {
+		h.oops(w, "read the last day", err)
+		return
+	}
+	d.Hours = hours(time.Now())
 	for _, p := range snap.Projects {
 		for _, s := range p.Services {
 			versions := 0
@@ -512,7 +564,7 @@ func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
 			d.GivenMB += versions * s.Copies() * compile.Memory(s, h.Base)
 		}
 	}
-	if d.Recent, err = h.DB.RecentEvents(ctx, db.EventFilter{Limit: 8}); err != nil {
+	if d.Recent, err = h.DB.RecentEvents(ctx, db.EventFilter{Limit: 6}); err != nil {
 		h.oops(w, "read the activity", err)
 		return
 	}
@@ -536,6 +588,8 @@ type projectData struct {
 	HasPort      bool
 	Runs         []db.Run
 	Lite         bool
+	Tab          string
+	Hours        []time.Time
 }
 
 func (h *handler) project(w http.ResponseWriter, r *http.Request) {
@@ -549,7 +603,11 @@ func (h *handler) project(w http.ResponseWriter, r *http.Request) {
 		h.notFound(w, r, "There is no project called "+name+".")
 		return
 	}
-	d := projectData{boardProject: b.Projects[0], Lite: h.Lite}
+	if err := h.days(ctx, b); err != nil {
+		h.oops(w, "read the last day", err)
+		return
+	}
+	d := projectData{boardProject: b.Projects[0], Lite: h.Lite, Tab: tabOf(r, "addresses", "settings"), Hours: hours(time.Now())}
 	d.HasPort = slices.ContainsFunc(d.Lines, func(l line) bool { return !l.Worker })
 	for _, p := range snap.Projects {
 		if p.Name == name {
@@ -603,6 +661,8 @@ type serviceData struct {
 	GitHub      bool
 	Lite        bool
 	SelfProject bool
+	Tab         string
+	Hours       []time.Time
 }
 
 type step struct {
@@ -617,7 +677,8 @@ func (h *handler) service(w http.ResponseWriter, r *http.Request) {
 		h.oops(w, "read the service", err)
 		return
 	}
-	d := serviceData{Lite: h.Lite, GitHub: h.GitHub != nil, SelfProject: project == "zyphron" && name == "server"}
+	d := serviceData{Lite: h.Lite, GitHub: h.GitHub != nil, SelfProject: project == "zyphron" && name == "server",
+		Tab: tabOf(r, "usage", "drills", "settings"), Hours: hours(time.Now())}
 	found := false
 	for _, p := range b.Projects {
 		for _, l := range slices.Concat(p.Lines, p.Previews) {
@@ -636,6 +697,14 @@ func (h *handler) service(w http.ResponseWriter, r *http.Request) {
 				d.Service = s
 			}
 		}
+	}
+	if d.Tab == "" {
+		own := board{Projects: []boardProject{{Name: project, Lines: []line{d.line}}}}
+		if err := h.days(ctx, own); err != nil {
+			h.oops(w, "read the last day", err)
+			return
+		}
+		d.line = own.Projects[0].Lines[0]
 	}
 	d.MemoryMB = compile.Memory(d.Service, h.Base)
 	for k := range d.Service.Env {
@@ -676,9 +745,11 @@ func (h *handler) service(w http.ResponseWriter, r *http.Request) {
 		h.oops(w, "read the repository", err)
 		return
 	}
-	if d.History, err = h.history(r, plan.ServiceSubject(project+"-"+name), project+"/"+name); err != nil {
-		h.oops(w, "read the measurements", err)
-		return
+	if d.Tab == "usage" {
+		if d.History, err = h.history(r, plan.ServiceSubject(project+"-"+name), project+"/"+name); err != nil {
+			h.oops(w, "read the measurements", err)
+			return
+		}
 	}
 	learned, err := api.LearnAll(ctx, h.DB, time.Now())
 	if err != nil {
@@ -716,7 +787,7 @@ func (h *handler) runs(w http.ResponseWriter, r *http.Request) {
 		h.oops(w, "read the runs", err)
 		return
 	}
-	h.show(w, "runs", "Runs", "runs", map[string]any{"Runs": runs, "Project": r.URL.Query().Get("project"), "Lite": h.Lite})
+	h.show(w, "runs", "Builds", "activity", map[string]any{"Runs": runs, "Project": r.URL.Query().Get("project"), "Lite": h.Lite})
 }
 
 type runData struct {
@@ -736,7 +807,7 @@ func (h *handler) run(w http.ResponseWriter, r *http.Request) {
 		h.oops(w, "read the run", err)
 		return
 	}
-	h.show(w, "run", "Run "+run.ID, "runs", runData{Run: run, Active: active(run.Status)})
+	h.show(w, "run", "Build "+run.ID, "activity", runData{Run: run, Active: active(run.Status)})
 }
 
 const activityPage = 50
@@ -781,7 +852,7 @@ func (h *handler) incidents(w http.ResponseWriter, r *http.Request) {
 			d.Over = append(d.Over, i)
 		}
 	}
-	h.show(w, "incidents", "Incidents", "incidents", d)
+	h.show(w, "incidents", "Incidents", "activity", d)
 }
 
 type settingsData struct {

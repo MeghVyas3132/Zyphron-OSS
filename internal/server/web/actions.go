@@ -121,7 +121,7 @@ func (h *handler) mountActions(app *http.ServeMux) {
 	})
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/runs", h.startRun)
 	app.HandleFunc("POST /app/runs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
-		h.act(w, r, http.MethodPost, "/v1/runs/"+url.PathEscape(r.PathValue("id"))+"/cancel", nil, "Run cancelled", "")
+		h.act(w, r, http.MethodPost, "/v1/runs/"+url.PathEscape(r.PathValue("id"))+"/cancel", nil, "Build cancelled", "")
 	})
 	app.HandleFunc("POST /app/settings/passkeys/begin", func(w http.ResponseWriter, r *http.Request) { h.beginPasskey(w, r, "session") })
 	app.HandleFunc("POST /app/settings/passkeys/finish", func(w http.ResponseWriter, r *http.Request) {
@@ -500,7 +500,7 @@ func (h *handler) startRun(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, code, apiError(b))
 		return
 	}
-	h.done(w, "Run started", "/app/runs/"+url.PathEscape(out.ID))
+	h.done(w, "Build started", "/app/runs/"+url.PathEscape(out.ID))
 }
 
 func (h *handler) removePasskey(w http.ResponseWriter, r *http.Request) {

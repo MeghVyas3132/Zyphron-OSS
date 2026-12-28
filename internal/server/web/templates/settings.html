@@ -1,17 +1,14 @@
 {{define "body"}}{{with .Data}}
 <div class="page-head"><h1>Settings</h1></div>
-<section aria-labelledby="passkeys"><div class="section-head"><h2 id="passkeys">Passkeys</h2><button class="btn" data-variant="outline" data-size="sm" data-open="new-passkey">Add a passkey</button></div>
-  <p class="muted">Only these open the dashboard. If you lose them all, run <code>zyphron server passkey</code> on the server for a new link.</p>
-  <ul class="rows">{{range .Passkeys}}<li><b class="grow">{{.Name}}</b><span class="muted">Added {{template "when" .CreatedAt}}{{with .LastUsedAt}}, last used {{template "when" .}}{{end}}</span><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/passkeys/{{b64 .ID}}/remove" hx-swap="none" hx-confirm="It stops opening the dashboard, and whoever logged in with it is logged out." data-title="Remove {{.Name}}?" data-yes="Remove passkey">Remove</button></li>{{end}}</ul>
-  <button class="btn" data-variant="outline" data-size="sm" hx-post="/app/settings/sessions/close" hx-swap="none" hx-confirm="Every browser but this one has to log in again." data-title="Log out everywhere else?" data-yes="Log out the others">Log out everywhere else</button>
-</section>
-{{if .EmailOn}}<section aria-labelledby="email"><h2 id="email">Email</h2>
-  {{with .Email}}<p><b>{{join .To ", "}}</b> hears of problems, repairs and releases, and gets a report every Monday. Sent from {{.From}} through {{.Via}}.</p>
+<div class="sets">
+<section class="set" aria-labelledby="passkeys"><div><h2 id="passkeys">Passkeys</h2><p>Only these open the dashboard. If you lose them all, run <code>zyphron server passkey</code> on the server for a new link.</p></div><div><ul class="rows">{{range .Passkeys}}<li><b class="grow">{{.Name}}</b><span class="muted">Added {{template "when" .CreatedAt}}{{with .LastUsedAt}}, last used {{template "when" .}}{{end}}</span><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/passkeys/{{b64 .ID}}/remove" hx-swap="none" hx-confirm="It stops opening the dashboard, and whoever logged in with it is logged out." data-title="Remove {{.Name}}?" data-yes="Remove passkey">Remove</button></li>{{end}}</ul>
+  <div class="actions"><button class="btn" data-variant="outline" data-open="new-passkey">Add a passkey</button><button class="btn" data-variant="ghost" hx-post="/app/settings/sessions/close" hx-swap="none" hx-confirm="Every browser but this one has to log in again." data-title="Log out everywhere else?" data-yes="Log out the others">Log out everywhere else</button></div></div></section>
+{{if .EmailOn}}<section class="set" aria-labelledby="email"><div><h2 id="email">Email</h2><p>Problems, repairs and releases, and a report every Monday.</p></div><div>{{with .Email}}<p><b>{{join .To ", "}}</b> hears of problems, repairs and releases, and gets a report every Monday. Sent from {{.From}} through {{.Via}}.</p>
   {{if $.Data.EmailHost}}<p class="muted">Set in <code>/etc/zyphron/zyphron.env</code> on the server.</p>{{end}}
-  <div class="actions"><button class="btn" data-variant="outline" data-size="sm" hx-post="/app/settings/email/test" hx-swap="none">Send a test email</button>
-  {{if not $.Data.EmailHost}}<button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/email/remove" hx-swap="none" hx-confirm="You only hear of problems when you look here." data-title="Stop emailing?" data-yes="Stop emailing">Stop emailing</button>{{end}}</div>
+  <div class="actions"><button class="btn" data-variant="outline" hx-post="/app/settings/email/test" hx-swap="none">Send a test email</button>
+  {{if not $.Data.EmailHost}}<button class="btn" data-variant="ghost" hx-post="/app/settings/email/remove" hx-swap="none" hx-confirm="You only hear of problems when you look here." data-title="Stop emailing?" data-yes="Stop emailing">Stop emailing</button>{{end}}</div>
   {{else}}<p>Nobody is emailed. You only hear of a problem when you look here.</p>{{end}}
-  {{if not .EmailHost}}<details class="group"{{if not .Email}} open{{end}}><summary>{{if .Email}}Change it{{else}}Set it up{{end}}</summary>
+  {{if not .EmailHost}}<details{{if not .Email}} open{{end}}><summary>{{if .Email}}Change it{{else}}Set it up{{end}}</summary>
   <form hx-post="/app/settings/email" hx-swap="none" class="form-grid">
     <div class="field"><label for="e-to">Who gets them</label><input class="input" id="e-to" name="to" type="text" inputmode="email" required autocomplete="email" spellcheck="false" autocapitalize="none" placeholder="you@example.com…"></div>
     <div class="field"><label for="e-from">Sender</label><input class="input" id="e-from" name="from" type="text" inputmode="email" required autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="server@example.com…"></div>
@@ -20,39 +17,30 @@
     <div class="field"><label for="e-pass">Password</label><input class="input" id="e-pass" name="password" type="password" autocomplete="off"></div>
     <div class="field"><label for="e-key">Or a Resend API key</label><input class="input" id="e-key" name="resend_key" type="password" autocomplete="off" aria-describedby="e-key-help"><p id="e-key-help">Instead of a mail server.</p></div>
     {{template "error"}}<div class="form-end"><button type="submit" class="btn">Send a test and save</button></div>
-  </form></details>{{end}}
-</section>{{end}}
-{{if .ExplainOn}}<section aria-labelledby="explain"><h2 id="explain">Plain-language answers</h2>
-  {{with .Explain}}<p><a href="/app/ask">Ask</a> is answered by <b>{{.Model}}</b> at {{.Name}}.</p>
-  <div class="form-end"><button class="btn" data-variant="outline" data-size="sm" hx-post="/app/settings/explain/remove" hx-swap="none" hx-confirm="Nothing else changes: no part of Zyphron depends on it." data-title="Disconnect the language model?" data-yes="Disconnect">Disconnect</button></div>
-  {{else}}<p>Off, and nothing depends on it. A language model can explain incidents, logs and reports in plain words and answer questions. It only reads: it cannot change anything here.</p>
+  </form></details>{{end}}</div></section>{{end}}
+<section class="set" aria-labelledby="cloudflare"><div><h2 id="cloudflare">Cloudflare</h2><p>Every app gets an address and HTTPS by itself.</p></div><div>{{with .Cloudflare}}{{if .Connected}}<p>Connected for <b>{{.Domain}}</b>{{if .OnHost}} with the token of <code>zyphron dns set</code>{{end}}.
+    {{if .Problem}}Cloudflare cannot be asked right now: {{.Problem}}{{else if .WildcardOK}}<code>*.{{.Domain}}</code> points here, so every new app is online at its own address at once.{{else if .Wildcard}}<code>*.{{.Domain}}</code> points somewhere else: {{.Wildcard}}{{else}}<code>*.{{.Domain}}</code> has no DNS record yet. Connect again to make it.{{end}}</p>
+  {{if $.Data.DNSError}}<p class="form-error" role="alert">{{$.Data.DNSError}}</p>{{end}}
+  {{if not .OnHost}}<div class="form-end"><button class="btn" data-variant="outline" hx-post="/app/settings/cloudflare/disconnect" hx-swap="none" hx-confirm="Your sites stay online and the DNS records stay. New addresses need a certificate each, and custom domains a record you make." data-title="Disconnect Cloudflare?" data-yes="Disconnect">Disconnect</button></div>{{end}}
+  {{else}}<p>Connect it once. Zyphron makes one record, <code>*.{{or .Domain "your-domain"}}</code>, and never changes a record it did not make.</p>{{end}}
+  {{if or (not .Connected) .OnHost (not .WildcardOK)}}<form hx-post="/app/settings/cloudflare" hx-swap="none" class="form-grid"><div class="field field-wide"><label for="cf-token">API token</label><input class="input" id="cf-token" name="token" type="password" required autocomplete="off" spellcheck="false" aria-describedby="cf-help"><p id="cf-help">In Cloudflare: My Profile, API Tokens, Create Token, the template <b>Edit zone DNS</b>, and only the zone {{or .Domain "of your domain"}}. It is stored encrypted.</p></div>{{template "error"}}<div class="form-end"><button type="submit" class="btn">Connect Cloudflare</button></div></form>{{end}}{{end}}</div></section>
+{{if not .Lite}}<section class="set" aria-labelledby="github"><div><h2 id="github">GitHub</h2><p>Every push is tested, built and released.</p></div><div>{{if .GitHubApp}}<p>Connected through the app <b>{{.GitHubApp}}</b>. <a href="{{.GitHubURL}}" rel="noreferrer" target="_blank">Choose its repositories on GitHub</a></p>
+  {{else if .GitHubOn}}<p class="muted">Zyphron creates its own private GitHub App, so no one else’s service sees your code.</p>
+  <form hx-post="/app/settings/github" hx-swap="none" class="form-grid"><div class="field"><label for="org">Organization</label><input class="input" id="org" name="org" type="text" autocomplete="off" spellcheck="false" placeholder="Empty for your own account…"></div>{{template "error"}}<div class="form-end"><button type="submit" class="btn">Connect GitHub</button></div></form>
+  {{else}}<p class="muted">Off. GitHub has to reach this server over HTTPS: give the dashboard a public address, or set <code>ZYPHRON_PUBLIC_URL</code> in <code>/etc/zyphron/server.env</code></p>{{end}}</div></section>{{end}}
+<section class="set" aria-labelledby="tokens"><div><h2 id="tokens">Tokens</h2><p>For the command line and for other programs. An owner token may do everything this dashboard can.</p></div><div><ul class="rows">{{range .Tokens}}<li><b class="grow">{{or .Name (tokenof .Kind)}}</b><span class="muted">Made {{template "when" .CreatedAt}}, {{with .LastUsedAt}}last used {{template "when" .}}{{else}}not used yet{{end}}</span>{{if eq .Kind "owner"}}<button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/tokens/{{.ID}}/revoke" hx-swap="none" hx-confirm="Whatever uses it is refused from then on.{{if not .Name}} It may be the one the installer made, which the zyphron command on the server uses.{{end}}" data-title="Revoke {{or .Name "this token"}}?" data-yes="Revoke token">Revoke</button>{{end}}</li>{{end}}</ul>
+<button class="btn" data-variant="outline" data-open="new-token">Create a token</button></div></section>
+{{if .ExplainOn}}<section class="set" aria-labelledby="explain"><div><h2 id="explain">Plain-language answers</h2><p>A language model can explain incidents, logs and reports, and answer questions. It only reads: it cannot change anything here.</p></div><div>{{with .Explain}}<p><a href="/app/ask">Ask</a> is answered by <b>{{.Model}}</b> at {{.Name}}.</p>
+  <div class="form-end"><button class="btn" data-variant="outline" hx-post="/app/settings/explain/remove" hx-swap="none" hx-confirm="Nothing else changes: no part of Zyphron depends on it." data-title="Disconnect the language model?" data-yes="Disconnect">Disconnect</button></div>
+  {{else}}<p>Off, and nothing depends on it.</p>
   <p class="muted">What it explains is sent to the provider you choose, without passwords, keys, and email and network addresses.</p>
   <form hx-post="/app/settings/explain" hx-swap="none" class="form-grid">
     <div class="field"><label for="x-provider">Provider</label><select class="select" id="x-provider" name="provider">{{range .Models}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
     <div class="field"><label for="x-key">API key</label><input class="input" id="x-key" name="key" type="password" autocomplete="off" aria-describedby="x-key-help"><p id="x-key-help">Stored encrypted.</p></div>
     <div class="field"><label for="x-model">Model</label><input class="input" id="x-model" name="model" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Groq: {{(index .Models 0).Model}}…"></div>
     {{template "error"}}<div class="form-end"><button type="submit" class="btn">Try it and connect</button></div>
-  </form>{{end}}
-</section>{{end}}
-<section aria-labelledby="tokens"><div class="section-head"><h2 id="tokens">Tokens</h2><button class="btn" data-variant="outline" data-size="sm" data-open="new-token">Create a token</button></div>
-  <p class="muted">For the command line and for other programs. An owner token may do everything this dashboard can.</p>
-  <ul class="rows">{{range .Tokens}}<li><b class="grow">{{or .Name (tokenof .Kind)}}</b><span class="muted">Made {{template "when" .CreatedAt}}, {{with .LastUsedAt}}last used {{template "when" .}}{{else}}not used yet{{end}}</span>{{if eq .Kind "owner"}}<button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/tokens/{{.ID}}/revoke" hx-swap="none" hx-confirm="Whatever uses it is refused from then on.{{if not .Name}} It may be the one the installer made, which the zyphron command on the server uses.{{end}}" data-title="Revoke {{or .Name "this token"}}?" data-yes="Revoke token">Revoke</button>{{end}}</li>{{end}}</ul>
-</section>
-{{if not .Lite}}<section aria-labelledby="github"><h2 id="github">GitHub</h2>
-  {{if .GitHubApp}}<p>Connected through the app <b>{{.GitHubApp}}</b>. <a href="{{.GitHubURL}}" rel="noreferrer" target="_blank">Choose its repositories on GitHub</a></p>
-  {{else if .GitHubOn}}<p class="muted">Zyphron creates its own private GitHub App, so no one else’s service sees your code.</p>
-  <form hx-post="/app/settings/github" hx-swap="none" class="form-grid"><div class="field"><label for="org">Organization</label><input class="input" id="org" name="org" type="text" autocomplete="off" spellcheck="false" placeholder="Empty for your own account…"></div>{{template "error"}}<div class="form-end"><button type="submit" class="btn">Connect GitHub</button></div></form>
-  {{else}}<p class="muted">Off. GitHub has to reach this server over HTTPS: give the dashboard a public address, or set <code>ZYPHRON_PUBLIC_URL</code> in <code>/etc/zyphron/server.env</code></p>{{end}}
-</section>{{end}}
-<section aria-labelledby="cloudflare"><h2 id="cloudflare">Cloudflare</h2>
-  {{with .Cloudflare}}{{if .Connected}}<p>Connected for <b>{{.Domain}}</b>{{if .OnHost}} with the token of <code>zyphron dns set</code>{{end}}.
-    {{if .Problem}}Cloudflare cannot be asked right now: {{.Problem}}{{else if .WildcardOK}}<code>*.{{.Domain}}</code> points here, so every new app is online at its own address at once.{{else if .Wildcard}}<code>*.{{.Domain}}</code> points somewhere else: {{.Wildcard}}{{else}}<code>*.{{.Domain}}</code> has no DNS record yet. Connect again to make it.{{end}}</p>
-  {{if $.Data.DNSError}}<p class="form-error" role="alert">{{$.Data.DNSError}}</p>{{end}}
-  {{if not .OnHost}}<div class="form-end"><button class="btn" data-variant="outline" data-size="sm" hx-post="/app/settings/cloudflare/disconnect" hx-swap="none" hx-confirm="Your sites stay online and the DNS records stay. New addresses need a certificate each, and custom domains a record you make." data-title="Disconnect Cloudflare?" data-yes="Disconnect">Disconnect</button></div>{{end}}
-  {{else}}<p class="muted">Connect it once, and every app gets an address and HTTPS by itself. Zyphron makes one record, <code>*.{{or .Domain "your-domain"}}</code>, and never changes a record it did not make.</p>{{end}}
-  {{if or (not .Connected) .OnHost (not .WildcardOK)}}<form hx-post="/app/settings/cloudflare" hx-swap="none" class="form-grid"><div class="field field-wide"><label for="cf-token">API token</label><input class="input" id="cf-token" name="token" type="password" required autocomplete="off" spellcheck="false" aria-describedby="cf-help"><p id="cf-help">In Cloudflare: My Profile, API Tokens, Create Token, the template <b>Edit zone DNS</b>, and only the zone {{or .Domain "of your domain"}}. It is stored encrypted.</p></div>{{template "error"}}<div class="form-end"><button type="submit" class="btn">Connect Cloudflare</button></div></form>{{end}}{{end}}
-</section>
-<section aria-labelledby="install"><h2 id="install">This install</h2><dl class="facts">
+  </form>{{end}}</div></section>{{end}}
+<section class="set" aria-labelledby="install"><div><h2 id="install">This install</h2></div><div><dl class="facts">
   <div><dt>Version</dt><dd>{{version}}</dd></div>
   <div><dt>Profile</dt><dd>{{if .Lite}}Lite: deploys images{{else}}Full: builds and deploys{{end}}</dd></div>
   <div><dt>Dashboard</dt><dd>{{.URL}}</dd></div>
@@ -61,7 +49,8 @@
   <div><dt>Agent</dt><dd>{{if .AgentEver}}Reported {{template "when" .AgentSeen}}{{else}}Has not reported yet{{end}}</dd></div>
   <div><dt>Outside monitor</dt><dd>{{if .WatchEver}}Reported {{template "when" .WatchSeen}}{{else}}Not set up{{end}}</dd></div>
   <div><dt>Memory for apps</dt><dd>{{if .OfMB}}{{.OfMB}}&nbsp;MB in all, {{end}}{{.DefaultMB}}&nbsp;MB each unless set</dd></div>
-</dl></section>
+</dl></div></section>
+</div>
 <dialog id="new-passkey" class="dialog" aria-labelledby="pk-title"><form data-passkey-add="/app/settings/passkeys">
   <header><h2 id="pk-title">Add a passkey</h2><p>Your browser asks for a fingerprint, face, PIN or security key.</p></header>
   <section><div class="field"><label for="pk-name">Name it after the device</label><input class="input" id="pk-name" name="name" type="text" required maxlength="60" autocomplete="off" placeholder="Laptop…"></div>{{template "error"}}</section>

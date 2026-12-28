@@ -232,7 +232,7 @@ if (log) {
   source.addEventListener('end', () => {
     source.close()
     const empty = $('.log-empty', log)
-    if (empty) empty.textContent = 'This run ended without any output.'
+    if (empty) empty.textContent = 'This build ended without any output.'
   })
   addEventListener('pagehide', () => source.close())
 }
@@ -243,7 +243,13 @@ const short = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short',
 function localTimes() {
   for (const t of document.querySelectorAll('time[data-clock]')) t.textContent = short.format(new Date(t.dateTime))
 }
+const hour = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
+function localHours() {
+  for (const t of document.querySelectorAll('time[data-hour]')) t.textContent = hour.format(new Date(t.dateTime))
+}
 localTimes()
+localHours()
+document.addEventListener('htmx:afterSettle', localHours)
 // A time of day needs to say whose; saved forms get the reader's zone.
 function ownZone() {
   for (const i of document.querySelectorAll('input[data-zone]')) i.value = Intl.DateTimeFormat().resolvedOptions().timeZone || i.value || 'UTC'
@@ -285,8 +291,55 @@ document.addEventListener('keydown', (e) => {
   read(e.target, at === undefined ? (step < 0 ? Infinity : 0) : +at + step)
 })
 document.addEventListener('focusout', (e) => { if (e.target.matches?.('.chart[data-points]')) read(e.target, null) })
+// ---- the last 24 hours ----
+
+// One line across every app of a board: what each served at that time.
+const number = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 })
+function readDay(board, x) {
+  for (const line of board.querySelectorAll('.line[data-points]')) {
+    const [b, span] = $('.reading', line).children
+    if (!b) continue
+    b.dataset.rest ??= b.textContent
+    span.dataset.rest ??= span.textContent
+    if (x === null) {
+      b.textContent = b.dataset.rest
+      span.textContent = span.dataset.rest
+      delete b.dataset.rest
+      delete span.dataset.rest
+      continue
+    }
+    const points = line.points ??= JSON.parse(line.dataset.points)
+    const p = points[Math.min(points.length - 1, Math.floor(x * points.length))]
+    b.textContent = p ? number.format(p[1]) : '–'
+    span.textContent = !p ? 'not measured' : p[2] ? `${number.format(p[2])} failed` : 'none failed'
+  }
+}
+function overDay(e) {
+  const on = e.target.closest?.('[data-board]'), day = on?.querySelector('.day')
+  for (const board of document.querySelectorAll('[data-board][data-at]')) {
+    if (board === on) continue
+    readDay(board, null)
+    delete board.dataset.at
+  }
+  if (!day) return
+  const box = day.getBoundingClientRect(), x = (e.clientX - box.left) / box.width
+  if (x < 0 || x > 1) {
+    if ('at' in on.dataset) readDay(on, null)
+    delete on.dataset.at
+    return
+  }
+  const time = $('.hours-at', on) ?? $('.hours', on).appendChild(Object.assign(document.createElement('time'), { className: 'hours-at' }))
+  const start = +new Date($('.hours time', on).dateTime), step = 15 * 60000
+  time.textContent = hour.format(start + Math.floor(x * 96) * step)
+  on.style.setProperty('--at', `${e.clientX - on.getBoundingClientRect().left}px`)
+  on.dataset.at = ''
+  readDay(on, x)
+}
+document.addEventListener('pointermove', overDay)
+document.addEventListener('pointerout', (e) => { if (!e.relatedTarget) overDay({ target: document.body }) })
+
 // A new point comes every minute; nobody looking, nothing asked.
-setInterval(() => { if ($('.chart') && !document.hidden && !$('.chart-read[data-at]')) refresh() }, 60000)
+setInterval(() => { if ($('.chart, .day') && !$('[data-board][data-at]') && !document.hidden && !$('.chart-read[data-at]')) refresh() }, 60000)
 
 // ---- an app's output ----
 

@@ -34,7 +34,7 @@ await build({
   bundle: true, minify: true, format: 'iife', target: 'es2022', outdir: out, legalComments: 'none',
 })
 
-const fonts = { 'national-park': 'national-park', 'atkinson-hyperlegible-next': 'atkinson', 'atkinson-hyperlegible-mono': 'atkinson-mono' }
+const fonts = { 'atkinson-hyperlegible-next': 'atkinson', 'atkinson-hyperlegible-mono': 'atkinson-mono' }
 for (const [pkg, name] of Object.entries(fonts))
   copyFileSync(`node_modules/@fontsource-variable/${pkg}/files/${pkg}-latin-wght-normal.woff2`, `${out}/fonts/${name}.woff2`)
 copyFileSync('src/favicon.svg', `${out}/favicon.svg`)
@@ -51,6 +51,6 @@ writeFileSync(`${out}/icons.svg`, `<svg xmlns="http://www.w3.org/2000/svg">${sym
 
 // The licences of what is served.
 const parts = { 'htmx.org': 'LICENSE', idiomorph: 'LICENSE', 'basecoat-css': 'LICENSE.md', tailwindcss: 'LICENSE', 'lucide-static': 'LICENSE',
-  '@fontsource-variable/national-park': 'LICENSE', '@fontsource-variable/atkinson-hyperlegible-next': 'LICENSE', '@fontsource-variable/atkinson-hyperlegible-mono': 'LICENSE' }
+  '@fontsource-variable/atkinson-hyperlegible-next': 'LICENSE', '@fontsource-variable/atkinson-hyperlegible-mono': 'LICENSE' }
 writeFileSync(`${out}/LICENSES.txt`, Object.entries(parts).map(([p, f]) =>
   `${p} ${JSON.parse(readFileSync(`node_modules/${p}/package.json`)).version}\n\n${readFileSync(`node_modules/${p}/${f}`, 'utf8').trim()}\n`).join(`\n${'-'.repeat(72)}\n\n`))

@@ -60,7 +60,7 @@ func (h *handler) backups(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Shown = d.Snapshots[:min(len(d.Snapshots), 60)]
 	d.Older = len(d.Snapshots) - len(d.Shown)
-	h.show(w, "backups", "Backups", "backups", d)
+	h.show(w, "backups", "Backups", "machine", d)
 }
 
 // when says a schedule in words; an unusual one stays as it is.

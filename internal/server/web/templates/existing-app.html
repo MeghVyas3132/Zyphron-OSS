@@ -1,6 +1,5 @@
 {{define "body"}}{{with .Data}}{{$d := .}}
-<nav class="crumbs" aria-label="Where you are"><a href="/app/existing">Apps already here</a></nav>
-<div class="page-head"><div><h1 translate="no">{{.Name}}</h1><p>{{if or .Services .Adopt}}What bringing it in would do. Nothing has changed yet, and no running container is stopped.{{else}}Nothing of it runs, so there is nothing to bring in.{{end}}</p></div></div>
+<div class="page-head"><div><nav class="crumbs" aria-label="Where you are"><a href="/app/existing">Apps already here</a></nav><h1 translate="no">{{.Name}}</h1><p>{{if or .Services .Adopt}}What bringing it in would do. Nothing has changed yet, and no running container is stopped.{{else}}Nothing of it runs, so there is nothing to bring in.{{end}}</p></div></div>
 {{if .Services}}<section aria-labelledby="moves"><h2 id="moves">Started again as services</h2>
 <p>A copy with the same image, variables and volumes starts next to each of these. Visitors stay on the old container until you give the service its domain.</p>
 <ul class="rows">{{range .Services}}<li><div class="grow"><p><b translate="no">{{.Container}}</b> becomes the service <b translate="no">{{.Name}}</b>, {{if .Port}}answering on port {{.Port}}{{else}}a worker without a port{{end}}</p>
