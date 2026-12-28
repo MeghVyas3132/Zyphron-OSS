@@ -82,3 +82,22 @@ func TestUnitsKeepRunning(t *testing.T) {
 		}
 	}
 }
+
+// Apps that fail together (a database they share) are not restarted together:
+// all of them starting at once is what takes a small server down.
+func TestCareSpreadsRestartsOut(t *testing.T) {
+	w := newWard(t, svc("a", 1), svc("b", 1), svc("c", 1), svc("ok", 1))
+	w.pass(5 * time.Minute)
+	for _, n := range []string{"a", "b", "c"} {
+		w.codes["shop-"+n+"-r1-1"] = 500
+	}
+	most, before := 0, w.restarts()
+	for range 12 {
+		n := w.restarts()
+		w.pass(15 * time.Second)
+		most = max(most, w.restarts()-n)
+	}
+	if most != 1 || w.restarts()-before != 3 {
+		t.Fatalf("%d restarts, up to %d at a time; want each app once, one at a time", w.restarts()-before, most)
+	}
+}

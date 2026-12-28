@@ -61,6 +61,7 @@ type Caretaker struct {
 	since  map[string]time.Time // container name -> failing since
 	okFrom map[string]time.Time // service -> every copy ready since
 	seen   map[string]bool      // containers seen before: a new one gets Grace
+	acted  bool                 // this Tick restarted something
 }
 
 type careState struct {
@@ -148,6 +149,7 @@ func (c *Caretaker) Run(ctx context.Context, services func() []plan.Service, sys
 func (c *Caretaker) Tick(ctx context.Context, services []plan.Service, system []plan.Container) []release.Event {
 	c.defaults()
 	now := c.Now()
+	c.acted = false
 	var out []release.Event
 	defer func() {
 		if err := saveJSON(c.StatePath, c.st); err != nil {
@@ -389,6 +391,10 @@ func (c *Caretaker) service(ctx context.Context, now time.Time, s plan.Service, 
 			return
 		}
 	}
+	if c.acted {
+		return // one restart a Tick: apps that failed together must not all start at once
+	}
+	c.acted = true
 	if err := restarter.Restart(ctx, bad.id, 30*time.Second); err != nil {
 		c.Log.Error("restart", "container", bad.name, "err", err)
 		open(id, KindServiceDown, fmt.Sprintf("a copy of %s is broken (%s) and could not be restarted: %v", id, bad.why, err), nil)
