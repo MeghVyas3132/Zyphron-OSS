@@ -1,0 +1,5 @@
+apiVersion: 1
+datasources:
+  - {name: Metrics, uid: zyphron-metrics, type: prometheus, access: proxy, url: "http://zyphron-metrics:8428", isDefault: true, jsonData: {timeInterval: 60s, httpMethod: POST}}
+  - {name: Logs, uid: zyphron-logs, type: victoriametrics-logs-datasource, access: proxy, url: "http://zyphron-logs:9428"}
+  - {name: Traces, uid: zyphron-traces, type: jaeger, access: proxy, url: "http://zyphron-traces:16686"}

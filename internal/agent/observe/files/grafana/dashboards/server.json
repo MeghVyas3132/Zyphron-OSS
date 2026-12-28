@@ -1,0 +1,461 @@
+{
+ "uid": "zyphron-server",
+ "title": "Server",
+ "tags": [
+  "zyphron"
+ ],
+ "timezone": "browser",
+ "schemaVersion": 41,
+ "refresh": "1m",
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "templating": {
+  "list": []
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "timeseries",
+   "title": "Processor, cores in use",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "zyphron-metrics"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "custom": {
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": 180000
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_cpu_cores{kind=\"host\"}",
+     "legendFormat": "average",
+     "interval": "1m"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_cpu_cores_max{kind=\"host\"}",
+     "legendFormat": "highest 10 s",
+     "interval": "1m"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "timeseries",
+   "title": "Memory",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "zyphron-metrics"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "min": 0,
+     "custom": {
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": 180000
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_memory_bytes{kind=\"host\"}",
+     "legendFormat": "in use",
+     "interval": "1m"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_memory_limit_bytes{kind=\"host\"}",
+     "legendFormat": "installed",
+     "interval": "1m"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "timeseries",
+   "title": "Fullest disk",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "zyphron-metrics"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "min": 0,
+     "custom": {
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": 180000
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_disk_used_bytes",
+     "legendFormat": "in use",
+     "interval": "1m"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_disk_total_bytes",
+     "legendFormat": "size",
+     "interval": "1m"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "timeseries",
+   "title": "Tasks waiting for a processor",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "zyphron-metrics"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "min": 0,
+     "custom": {
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": 180000
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_cpu_pressure_ratio",
+     "legendFormat": "of the time",
+     "interval": "1m"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "timeseries",
+   "title": "Memory by service and container",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "zyphron-metrics"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 16,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "min": 0,
+     "custom": {
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": 180000
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "topk(12, zyphron_memory_bytes{kind!=\"host\"})",
+     "legendFormat": "{{name}}",
+     "interval": "1m"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Processor by service and container",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "zyphron-metrics"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 16,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "custom": {
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": 180000
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "topk(12, zyphron_cpu_cores{kind!=\"host\"})",
+     "legendFormat": "{{name}}",
+     "interval": "1m"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Network",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "zyphron-metrics"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 24,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps",
+     "min": 0,
+     "custom": {
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": 180000
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_network_receive_bytes{kind=\"host\"} / 60",
+     "legendFormat": "in",
+     "interval": "1m"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_network_transmit_bytes{kind=\"host\"} / 60",
+     "legendFormat": "out",
+     "interval": "1m"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Disk traffic",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "zyphron-metrics"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 24,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps",
+     "min": 0,
+     "custom": {
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": 180000
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_disk_read_bytes{kind=\"host\"} / 60",
+     "legendFormat": "read",
+     "interval": "1m"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "zyphron-metrics"
+     },
+     "expr": "zyphron_disk_write_bytes{kind=\"host\"} / 60",
+     "legendFormat": "written",
+     "interval": "1m"
+    }
+   ]
+  }
+ ]
+}

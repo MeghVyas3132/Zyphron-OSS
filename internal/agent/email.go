@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -52,4 +53,26 @@ func (c Client) fetchEmail(ctx context.Context) (s mailconf.Settings, known bool
 		return s, false, nil
 	}
 	return s, false, fmt.Errorf("server: %s", resp.Status)
+}
+
+// fetchMonitoring asks for the password Grafana starts with.
+func (c Client) fetchMonitoring(ctx context.Context) (string, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/v1/agent/monitoring", nil, 10*time.Second)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("server: %s", resp.Status)
+	}
+	var out struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil {
+		return "", err
+	}
+	if out.Password == "" {
+		return "", errors.New("the server sent none")
+	}
+	return out.Password, nil
 }

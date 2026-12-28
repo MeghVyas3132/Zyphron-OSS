@@ -181,3 +181,13 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
 - **Always:** the running version stays until the new one has proved itself, and comes
   back by itself if it does not. Apps keep serving either way: traffic never depends
   on the Zyphron server.
+
+## D23. Full monitoring is an extra that gives way (2026-12-28)
+- **Decided:** one switch runs VictoriaMetrics, VictoriaLogs, Jaeger, OpenTelemetry's
+  collector and Grafana. The agent sends its own metrics and the containers' logs, so
+  no exporter runs beside it. The switch is refused without room, and the agent pauses
+  the programs when apps need the memory or the disk.
+- **Why:** Grafana alone uses more memory than Zyphron. On a small server it is worth
+  having only when nothing else suffers.
+- **Limits:** no decision of Zyphron uses these programs. Apps reach only the
+  collector; the stores listen on the loopback, and only Grafana has a public address.

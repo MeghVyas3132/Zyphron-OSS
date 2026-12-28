@@ -41,11 +41,11 @@ The older TypeScript architecture is on the deprecated `legacy-typescript` branc
 | Builds | rootless BuildKit; Zyphron framework detector (Railpack fallback planned) | arm64 images |
 | Registry | zot | images, with retention that pins rollback images |
 | Dashboard | server-rendered HTML (`html/template`), htmx, Server-Sent Events, Basecoat on Tailwind CSS | `internal/server/web`; assets are built in `web/` and committed, so neither running nor building Zyphron needs Node |
-| Telemetry pipeline *(planned)* | OpenTelemetry Collector (contrib) | OTLP from apps, container logs |
+| Telemetry pipeline | OpenTelemetry Collector, optional | OTLP from apps; the agent itself sends its metrics and the container logs |
 | Metrics | agent (cgroup v2, `/proc`, Caddy's access log) + Postgres | what the host and every container used and served: minutes for a week, hours for a year |
-| Prometheus + Grafana *(planned)* | optional, one switch | for those who want them |
-| Logs *(planned)* | VictoriaLogs | log search |
-| Traces *(planned)* | Jaeger v2 | distributed tracing |
+| Metrics store + Grafana | VictoriaMetrics and Grafana, optional, one switch | for those who want them |
+| Logs | VictoriaLogs, optional | log search |
+| Traces | Jaeger v2, optional | distributed tracing |
 | Load tests *(planned)* | k6 | stress testing from the dashboard |
 | Backups | restic → any S3-compatible store, SFTP or local disk | encrypted, off-server, restore-tested |
 | Outside-in checks | `zyphron watch` on another machine (Gatus was the first idea) | probes public URLs, heartbeats to the server, emails directly when the server is unreachable |

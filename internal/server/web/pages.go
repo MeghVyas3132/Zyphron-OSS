@@ -177,6 +177,7 @@ var kindNames = map[string]string{
 	"service.deleted": "Service deleted", ops.KindReport: "Weekly report",
 	ops.KindScaleUp: "More copies", ops.KindScaleDown: "Fewer copies", ops.KindOverloaded: "Out of CPU",
 	ops.KindLeak: "Memory keeps growing", ops.KindTrafficLow: "Visitors stay away",
+	"monitoring.on": "Monitoring on", "monitoring.paused": "Monitoring paused",
 	"reboot.done": "Server restarted", "reboot.failed": "Restart failed",
 	"restore.done": "Copy restored", "restore.failed": "Restore failed",
 	ops.KindBurn: "Error budget going fast", ops.KindHeld: "Release waits", ops.KindOverridden: "Released without budget",

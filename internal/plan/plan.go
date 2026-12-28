@@ -20,7 +20,20 @@ type Plan struct {
 	// DNS is the DNS provider connected on the server; nil when none ever was
 	// (the host's own `zyphron dns set` then counts).
 	DNS *DNS `json:"dns,omitempty"`
+	// Monitoring turns the optional monitoring programs on; nil: off.
+	Monitoring *Monitoring `json:"monitoring,omitempty"`
 }
+
+// Monitoring is how the monitoring programs run. The agent asks for Grafana's
+// password itself (GET /v1/agent/monitoring): plans are stored and logged.
+type Monitoring struct {
+	Host     string `json:"host,omitempty"`      // Grafana's
+	Network  string `json:"network,omitempty"`   // Caddy's, which Grafana joins
+	KeepDays int    `json:"keep_days,omitempty"` // of metrics and logs
+}
+
+// MonitoringNeedsMB is the memory monitoring needs to spare before it starts.
+const MonitoringNeedsMB = 700
 
 // DNS names the revision of the server's DNS settings. The agent asks for the
 // secret itself (GET /v1/agent/dns): plans are stored and logged. An empty

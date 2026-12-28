@@ -73,7 +73,10 @@ func TestEmailSettings(t *testing.T) {
 	if got := e.call("GET", "/v1/email", "", http.StatusOK); got["set"] != false {
 		t.Fatal(got)
 	}
-	st.OnHost = &mailconf.Settings{From: "host@example.com", To: []string{"b@example.com"}, SMTPURL: "smtp://" + addr}
+	// The settings file on the server wins. Its own store: this is set before a server starts.
+	host := mailconf.NewStore(e.d, box)
+	host.OnHost = &mailconf.Settings{From: "host@example.com", To: []string{"b@example.com"}, SMTPURL: "smtp://" + addr}
+	e.h, _ = NewServer(Config{Store: e.d, Model: e.d, Email: host})
 	e.call("PUT", "/v1/email", `{}`, http.StatusConflict)
 	e.call("POST", "/v1/email/test", "", http.StatusNoContent)
 	next("host@example.com") // and nothing about event 2 before it

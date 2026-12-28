@@ -142,6 +142,16 @@ func (h *handler) mountActions(app *http.ServeMux) {
 		h.act(w, r, http.MethodDelete, "/v1/email", nil, "Nobody is emailed any more", "")
 	})
 	app.HandleFunc("POST /app/ask", h.ask)
+	app.HandleFunc("POST /app/server/monitoring", func(w http.ResponseWriter, r *http.Request) {
+		on, days := field(r, "on") == "true", 0
+		_, _ = fmt.Sscan(field(r, "keep_days"), &days)
+		said := "Monitoring is off. What it kept is still on the disk"
+		if on {
+			said = "Monitoring is starting. The programs are downloaded first, which takes a few minutes"
+		}
+		h.act(w, r, http.MethodPut, "/v1/monitoring", map[string]any{"on": on, "keep_days": days}, said, "")
+	})
+	app.HandleFunc("POST /app/server/monitoring/password", h.grafanaPassword)
 	app.HandleFunc("POST /app/settings/explain", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodPut, "/v1/explain", map[string]string{"provider": field(r, "provider"), "model": field(r, "model"), "key": field(r, "key")}, "Connected. Ask is in the bar above", "/app/ask")
 	})

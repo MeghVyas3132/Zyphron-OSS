@@ -1,0 +1,3 @@
+apiVersion: 1
+providers:
+  - {name: Zyphron, folder: Zyphron, type: file, allowUiUpdates: false, options: {path: /etc/grafana/provisioning/dashboards}}

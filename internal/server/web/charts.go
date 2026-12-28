@@ -322,6 +322,39 @@ type machineData struct {
 	Silent  string // why the list may be out of date
 	Reboot  *rebootView
 	Disk    *plan.DiskStatus
+	Monitor *monitorView
+}
+
+type monitorView struct {
+	On       bool   `json:"on"`
+	URL      string `json:"url"`
+	State    string `json:"state"`
+	Why      string `json:"why"`
+	KeepDays int    `json:"keep_days"`
+	NeedsMB  int    `json:"needs_mb"`
+}
+
+// monitoring is nil when it cannot be turned on here.
+func (h *handler) monitoring(r *http.Request) *monitorView {
+	v := new(monitorView)
+	if code, b := h.call(r, http.MethodGet, "/v1/monitoring", nil); code != http.StatusOK || json.Unmarshal(b, v) != nil {
+		return nil
+	}
+	return v
+}
+
+func (h *handler) grafanaPassword(w http.ResponseWriter, r *http.Request) {
+	code, b := h.call(r, http.MethodGet, "/v1/monitoring/password", nil)
+	var out struct{ Password string }
+	if code != http.StatusOK || json.Unmarshal(b, &out) != nil {
+		h.refuse(w, code, apiError(b))
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := h.pages["machine"].ExecuteTemplate(w, "grafana-password", out); err != nil {
+		h.Log.Error("render", "page", "grafana-password", "err", err)
+	}
 }
 
 type rebootView struct {
@@ -396,7 +429,10 @@ func (h *handler) machine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var upkeep sync.WaitGroup
-	upkeep.Go(func() { d.Reboot, d.Disk = h.upkeep(r) })
+	upkeep.Go(func() {
+		d.Reboot, d.Disk = h.upkeep(r)
+		d.Monitor = h.monitoring(r)
+	})
 	cs, err := h.containers(r)
 	upkeep.Wait()
 	if err != nil {

@@ -100,7 +100,7 @@ host upkeep checks, cleanup, the weekly report.
 - [x] **3.8 Plain-language summaries (optional).** A language model, such as Groq's,
   explains incidents, logs and reports and answers questions. It is off by default
   and can only read ([D20](DECISIONS.md)).
-- [ ] **3.9 Full monitoring, one switch.** OpenTelemetry, metrics storage,
+- [x] **3.9 Full monitoring, one switch.** OpenTelemetry, metrics storage,
   VictoriaLogs, Jaeger and Grafana, installed, connected and limited by Zyphron.
 - [ ] **3.10 Outside view.** Status page, stress and chaos testing.
 - [ ] **3.11 Zyphron's own delivery** ([D22](DECISIONS.md)). Built before go-live.

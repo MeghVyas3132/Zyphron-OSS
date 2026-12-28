@@ -41,6 +41,9 @@ func (s *server) free(ctx context.Context, snap compile.Snapshot, label, project
 	if owner := compile.HostOwner(snap, s.pub.base, host, project); owner != "" {
 		return fmt.Errorf("%s %w: %s answers there", host, errInUse, owner)
 	}
+	if host == s.monitoringHost(ctx) {
+		return fmt.Errorf("%s %w: Zyphron's monitoring answers there", host, errInUse)
+	}
 	p, err := s.model.LatestPlan(ctx)
 	if err != nil {
 		s.log.Debug("no plan yet", "err", err)

@@ -61,6 +61,8 @@ type PassOptions struct {
 	// pass starts on. They are not part of its spec: a new project's network
 	// must not recreate Caddy.
 	Join map[string][]string
+	// Keep are services left exactly as they are, in the plan or not.
+	Keep []string
 }
 
 type failure struct {
@@ -145,7 +147,7 @@ func (r *Reconciler) Pass(ctx context.Context, p plan.Plan, po PassOptions) Resu
 	var retire []retiree
 	wanted := map[string]bool{}
 	for _, c := range p.Containers {
-		if po.SystemOnly && !c.System {
+		if po.SystemOnly && !c.System || slices.Contains(po.Keep, c.Service) {
 			continue
 		}
 		wanted[c.Service] = true
@@ -173,7 +175,7 @@ func (r *Reconciler) Pass(ctx context.Context, p plan.Plan, po PassOptions) Resu
 	}
 	removedServices := map[string]bool{}
 	for svc, list := range byService {
-		if wanted[svc] {
+		if wanted[svc] || slices.Contains(po.Keep, svc) {
 			continue
 		}
 		removedServices[svc] = true
