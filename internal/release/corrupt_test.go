@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/metrics"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
@@ -65,5 +67,24 @@ func TestRollbackOnAFullDisk(t *testing.T) {
 	}
 	if st, err := loadState(h.dir, s.ID()); err != nil || st.Phase != PhaseRolledBack {
 		t.Fatalf("the state was not saved afterwards: %+v, %v", st, err)
+	}
+}
+
+// One failed request is noise, not a verdict: with 50 requests it is 2 %,
+// over the 1 % limit, and used to roll a good release back.
+func TestOneErrorDoesNotRollBack(t *testing.T) {
+	p := plan.DefaultReleasePolicy()
+	stable := metrics.Stats{Requests: 1000, P95: 50 * time.Millisecond}
+	for _, n := range []int{1, 49, 50, 60, 99, 100, 150} {
+		c := metrics.Stats{Requests: n, Errors5xx: 1, ErrorRate: 1 / float64(n), P95: 50 * time.Millisecond}
+		if v := Judge(p, stable, c, time.Minute); v.Decision == Breach {
+			t.Errorf("1 error in %d requests: %s", n, v.Reason)
+		}
+	}
+	for _, n := range []int{50, 99, 100, 150} {
+		c := metrics.Stats{Requests: n, Errors5xx: 3, ErrorRate: 3 / float64(n), P95: 50 * time.Millisecond}
+		if v := Judge(p, stable, c, time.Minute); v.Decision != Breach {
+			t.Errorf("3 errors in %d requests: %s", n, v.Decision)
+		}
 	}
 }

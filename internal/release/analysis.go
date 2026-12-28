@@ -27,7 +27,7 @@ type Verdict struct {
 // Judge compares the candidate's step window with stable's. A candidate breaches
 // when its 5xx share exceeds max(MaxErrorRate, ErrorRateFactor × stable's) or its
 // p95 exceeds P95Factor × stable's p95 + P95SlackMS. With stable idle, only the
-// absolute 5xx limit applies. With fewer than MinSamples requests it waits up to
+// absolute 5xx limit applies; a single error never does. With fewer than MinSamples requests it waits up to
 // LowTrafficWait, then promotes on health checks alone, unless the errors already
 // seen make a breach certain.
 func Judge(p plan.ReleasePolicy, stable, candidate metrics.Stats, waited time.Duration) Verdict {
@@ -60,7 +60,7 @@ func Judge(p plan.ReleasePolicy, stable, candidate metrics.Stats, waited time.Du
 			candidate.Requests, waited.Round(time.Second), p.MinSamples)}
 	}
 
-	if candidate.ErrorRate > limit {
+	if candidate.Errors5xx > 1 && candidate.ErrorRate > limit { // one error is noise
 		return Verdict{Breach, fmt.Sprintf("candidate 5xx %s > %s over %d requests",
 			pct(candidate.ErrorRate), limitText, candidate.Requests)}
 	}
