@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -70,6 +71,10 @@ type handler struct {
 	secure bool              // cookies need HTTPS
 	assets map[string]string // name to hash
 	zipped map[string][]byte // CSS and JavaScript, compressed once
+
+	backupMu    sync.Mutex // for the setup guide
+	backupSet   bool
+	backupAsked time.Time
 }
 
 // DefaultURL is where an install's dashboard answers unless told otherwise:

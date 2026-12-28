@@ -16,6 +16,46 @@ type Ask struct {
 	Existing *ExistingAsk `json:"existing,omitempty"`
 	// Power stops one of those, or starts it again.
 	Power *PowerAsk `json:"power,omitempty"`
+	// Reboot asks about a restart of the machine, and may plan or cancel one.
+	Reboot *RebootAsk `json:"reboot,omitempty"`
+	// Disk asks what the images take, and may remove unused ones.
+	Disk *DiskAsk `json:"disk,omitempty"`
+}
+
+// RebootAsk plans a restart of the server, or cancels it.
+type RebootAsk struct {
+	At     time.Time `json:"at,omitzero"`
+	Cancel bool      `json:"cancel,omitempty"`
+}
+
+// RebootStatus is whether a restart is needed and planned.
+type RebootStatus struct {
+	Needed     bool      `json:"needed"` // an installed update waits for it
+	At         time.Time `json:"at"`     // when one is planned; zero: not
+	Restarting bool      `json:"restarting,omitempty"`
+	Busy       string    `json:"busy,omitempty"` // what it would wait for now
+	// Alone are containers Docker would leave stopped. Zyphron starts them
+	// again after a restart planned here.
+	Alone []string `json:"alone"`
+}
+
+// DiskAsk asks about local images. Keep are images releases may need again;
+// only with Clean anything is removed.
+type DiskAsk struct {
+	Keep  []string `json:"keep,omitempty"`
+	Clean bool     `json:"clean,omitempty"`
+	All   bool     `json:"all,omitempty"` // also those Zyphron did not pull
+}
+
+// DiskStatus is what Docker's images take on the disk.
+type DiskStatus struct {
+	Images      int   `json:"images"`
+	Bytes       int64 `json:"bytes"`
+	Unused      int   `json:"unused"` // nothing needs them; they can be pulled again or have no name left
+	UnusedBytes int64 `json:"unused_bytes"`
+	Others      int   `json:"others"` // nothing needs these either, but Zyphron did not pull them
+	OthersBytes int64 `json:"others_bytes"`
+	Cleaning    bool  `json:"cleaning,omitempty"` // unused ones are being removed
 }
 
 // ExistingAsk names an app that runs here without Zyphron: a Compose project,
@@ -44,6 +84,8 @@ type Answer struct {
 	Logs       *LogAnswer      `json:"logs,omitempty"`
 	Backup     *BackupStatus   `json:"backup,omitempty"`
 	Existing   []ExistingApp   `json:"existing,omitempty"`
+	Reboot     *RebootStatus   `json:"reboot,omitempty"`
+	Disk       *DiskStatus     `json:"disk,omitempty"`
 	// Found is the asked app in full, a list of compose.Found.
 	Found json.RawMessage `json:"found,omitempty"`
 }

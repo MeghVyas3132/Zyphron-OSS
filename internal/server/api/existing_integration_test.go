@@ -4,13 +4,17 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/compose"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
 )
 
 // answers plays the agent.
@@ -78,5 +82,68 @@ func TestImportAnApp(t *testing.T) {
 	e.call("POST", "/v1/containers/shop-web-1/stop", "", http.StatusNoContent)
 	if got := <-stopped; got != "shop-web-1" || len(stopped) != 0 {
 		t.Fatalf("stopped %s", got)
+	}
+}
+
+func TestTokens(t *testing.T) {
+	e := newEnv(t, 4096)
+	e.call("POST", "/v1/tokens", `{"name":" "}`, http.StatusUnprocessableEntity)
+	tok, _ := e.call("POST", "/v1/tokens", `{"name":"laptop"}`, http.StatusCreated)["token"].(string)
+	if rec := do(t, e.h, "GET", "/v1/events", tok, ""); rec.Code != http.StatusOK {
+		t.Fatalf("%d", rec.Code)
+	}
+	rec := do(t, e.h, "GET", "/v1/tokens", e.owner, "")
+	var list []db.Token
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list) != 3 || strings.Contains(rec.Body.String(), tok) {
+		t.Fatalf("%v %s", err, rec.Body)
+	}
+	for _, x := range list {
+		path := fmt.Sprintf("/v1/tokens/%d", x.ID)
+		switch {
+		case x.Kind == db.KindAgent:
+			e.call("DELETE", path, "", http.StatusNotFound)
+		case x.Name == "laptop":
+			if x.LastUsedAt == nil {
+				t.Error("use not noted")
+			}
+			e.call("DELETE", path, "", http.StatusNoContent)
+			e.call("DELETE", path, "", http.StatusNotFound)
+		}
+	}
+	if rec := do(t, e.h, "GET", "/v1/events", tok, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("a revoked token still works: %d", rec.Code)
+	}
+	e.call("GET", "/v1/events", "", http.StatusOK)
+}
+
+func TestRebootAndDisk(t *testing.T) {
+	e := newEnv(t, 4096)
+	asked := make(chan plan.Ask, 8)
+	e.answers(func(q plan.Ask) plan.Answer {
+		asked <- q
+		return plan.Answer{Reboot: &plan.RebootStatus{Needed: true}, Disk: &plan.DiskStatus{Images: 3}}
+	})
+	e.call("POST", "/v1/projects", `{"name":"demo"}`, http.StatusCreated)
+	e.call("PUT", "/v1/projects/demo/services/web", `{"port":80}`, http.StatusOK)
+	image := "sha256:" + strings.Repeat("a", 64)
+	e.call("POST", "/v1/projects/demo/services/web/deploy", `{"image":"`+image+`"}`, http.StatusCreated)
+	if got := e.call("GET", "/v1/server/reboot", "", http.StatusOK); got["needed"] != true || (<-asked).Reboot.At.IsZero() != true {
+		t.Fatal(got)
+	}
+	e.call("POST", "/v1/server/reboot", "", http.StatusOK)
+	if q := <-asked; time.Since(q.Reboot.At) > time.Minute || q.Reboot.Cancel {
+		t.Fatalf("%+v", q.Reboot)
+	}
+	e.call("DELETE", "/v1/server/reboot", "", http.StatusOK)
+	if q := <-asked; !q.Reboot.Cancel || !q.Reboot.At.IsZero() {
+		t.Fatalf("%+v", q.Reboot)
+	}
+	e.call("GET", "/v1/server/disk", "", http.StatusOK)
+	if q := <-asked; q.Disk.Clean || !slices.Contains(q.Disk.Keep, image) {
+		t.Fatalf("%+v", q.Disk)
+	}
+	e.call("POST", "/v1/server/disk/clean?all=true", "", http.StatusOK)
+	if q := <-asked; !q.Disk.Clean || !q.Disk.All || !slices.Contains(q.Disk.Keep, image) {
+		t.Fatalf("%+v", q.Disk)
 	}
 }

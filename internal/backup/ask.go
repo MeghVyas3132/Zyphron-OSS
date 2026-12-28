@@ -26,6 +26,13 @@ const (
 	listWait  = 6 * time.Second // an answer waits for it; a slow repository's list comes with the next
 )
 
+// Busy says a backup, test or restore is running or about to.
+func (s *Scheduler) Busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running != "" || s.asked != nil
+}
+
 // Ask starts what the owner asks for, in turn with the scheduled runs, and
 // tells how the backups are.
 func (s *Scheduler) Ask(ctx context.Context, q plan.BackupAsk) (plan.BackupStatus, error) {

@@ -83,6 +83,11 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			mux.Handle("POST /v1/agent/asks/{id}", s.auth("agent", s.putAnswer))
 			mux.Handle("GET /v1/containers", s.auth("owner", s.containers))
 			mux.Handle("GET /v1/logs", s.auth("owner", s.logs))
+			mux.Handle("GET /v1/server/reboot", s.auth("owner", s.reboot))
+			mux.Handle("POST /v1/server/reboot", s.auth("owner", s.reboot))
+			mux.Handle("DELETE /v1/server/reboot", s.auth("owner", s.reboot))
+			mux.Handle("GET /v1/server/disk", s.auth("owner", s.disk))
+			mux.Handle("POST /v1/server/disk/clean", s.auth("owner", s.disk))
 			mux.Handle("GET /v1/backups", s.auth("owner", s.backups))
 			mux.Handle("POST /v1/backups", s.auth("owner", s.startBackup))
 			mux.Handle("GET /v1/status", s.auth("owner", s.status))
@@ -129,6 +134,9 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 	}
 	if cfg.GitHub != nil {
 		s.mountGitHub(mux, cfg.GitHub)
+	}
+	if ts, ok := cfg.Store.(TokenStore); ok {
+		s.mountTokens(mux, ts)
 	}
 	if ws, ok := cfg.Store.(WatchStore); ok {
 		s.mountWatch(mux, ws)

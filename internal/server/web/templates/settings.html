@@ -5,6 +5,10 @@
   <ul class="rows">{{range .Passkeys}}<li><b class="grow">{{.Name}}</b><span class="muted">Added {{template "when" .CreatedAt}}{{with .LastUsedAt}}, last used {{template "when" .}}{{end}}</span><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/passkeys/{{b64 .ID}}/remove" hx-swap="none" hx-confirm="It stops opening the dashboard, and whoever logged in with it is logged out." data-title="Remove {{.Name}}?" data-yes="Remove passkey">Remove</button></li>{{end}}</ul>
   <button class="btn" data-variant="outline" data-size="sm" hx-post="/app/settings/sessions/close" hx-swap="none" hx-confirm="Every browser but this one has to log in again." data-title="Log out everywhere else?" data-yes="Log out the others">Log out everywhere else</button>
 </section>
+<section aria-labelledby="tokens"><div class="section-head"><h2 id="tokens">Tokens</h2><button class="btn" data-variant="outline" data-size="sm" data-open="new-token">Create a token</button></div>
+  <p class="muted">For the command line and for other programs. An owner token may do everything this dashboard can.</p>
+  <ul class="rows">{{range .Tokens}}<li><b class="grow">{{or .Name (tokenof .Kind)}}</b><span class="muted">Made {{template "when" .CreatedAt}}, {{with .LastUsedAt}}last used {{template "when" .}}{{else}}not used yet{{end}}</span>{{if eq .Kind "owner"}}<button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/tokens/{{.ID}}/revoke" hx-swap="none" hx-confirm="Whatever uses it is refused from then on.{{if not .Name}} It may be the one the installer made, which the zyphron command on the server uses.{{end}}" data-title="Revoke {{or .Name "this token"}}?" data-yes="Revoke token">Revoke</button>{{end}}</li>{{end}}</ul>
+</section>
 {{if not .Lite}}<section aria-labelledby="github"><h2 id="github">GitHub</h2>
   {{if .GitHubApp}}<p>Connected through the app <b>{{.GitHubApp}}</b>. <a href="{{.GitHubURL}}" rel="noreferrer" target="_blank">Choose its repositories on GitHub</a></p>
   {{else if .GitHubOn}}<p class="muted">Zyphron creates its own private GitHub App, so no one else’s service sees your code.</p>
@@ -35,4 +39,10 @@
   <section><div class="field"><label for="pk-name">Name it after the device</label><input class="input" id="pk-name" name="name" type="text" required maxlength="60" autocomplete="off" placeholder="Laptop…"></div>{{template "error"}}</section>
   <footer>{{template "cancel"}}<button type="submit" class="btn">Add passkey</button></footer>
 </form></dialog>
+<dialog id="new-token" class="dialog" aria-labelledby="token-title"><form hx-post="/app/settings/tokens" hx-target="#token-made" hx-swap="innerHTML">
+  <header><h2 id="token-title">Create a token</h2><p>Treat it like a password.</p></header>
+  <section><div class="field"><label for="token-name">What it is for</label><input class="input" id="token-name" name="name" type="text" required maxlength="60" autocomplete="off" placeholder="My laptop…"></div><div id="token-made" role="status"></div>{{template "error"}}</section>
+  <footer><button type="button" class="btn" data-variant="outline" data-close>Close</button><button type="submit" class="btn">Create token</button></footer>
+</form></dialog>
 {{end}}{{end}}
+{{define "token-made"}}<p>Copy the token for <b>{{.Name}}</b> now. It is not shown again.</p><p class="copy-line"><code translate="no">{{.Token}}</code><button type="button" class="btn" data-variant="outline" data-size="sm" data-copy="{{.Token}}">Copy</button></p>{{end}}

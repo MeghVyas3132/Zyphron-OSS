@@ -274,6 +274,17 @@ ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
 Resend only sends from a domain you have verified with them (DNS records).
 An email that cannot be sent after several tries is recorded in the feed.
 
+## Tokens
+
+The installer makes one owner token for the `zyphron` command. Make another for each
+machine or program, so that one can be revoked alone: under *Settings*, or
+
+```sh
+zyphron tokens create "my laptop"   # printed once
+zyphron tokens                      # which there are, and when each was last used
+zyphron tokens revoke 4
+```
+
 ## Deploying on every push (GitHub)
 
 Zyphron builds from GitHub through its own GitHub App (no personal tokens).
@@ -379,6 +390,18 @@ zyphron services set shop/web --heal=false   # report this one, never restart it
 The dashboard has the same under Incidents. On the host it watches disks, inodes,
 memory, CPU, failed systemd units, the clock, pending reboots and security updates,
 and leaves acting on those to you; Ubuntu's `unattended-upgrades` installs the last.
+
+```sh
+zyphron reboot                 # does the server need a restart?
+zyphron reboot --quiet         # at the quietest hour of the next day; or --at, --now, --cancel
+zyphron disk                   # what images take; --clean removes what old releases left
+```
+
+A planned restart waits up to two hours for releases, jobs and backups to end. Then it
+notes what runs, restarts the server, and starts whatever does not come back, also
+containers Docker leaves stopped. Activity, and your email, say how it went. The same
+is on the Server page. Zyphron never restarts the server by itself.
+
 Agent flags: `--care=false` turns restarts and live checks off, `--clean-images=false`
 the removal of old images.
 

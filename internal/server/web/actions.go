@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
@@ -130,6 +131,25 @@ func (h *handler) mountActions(app *http.ServeMux) {
 		h.done(w, "Logged out "+plural(int(n), "other session"), "")
 	})
 	app.HandleFunc("POST /app/settings/github", h.connectGitHub)
+	app.HandleFunc("POST /app/settings/tokens", h.createToken)
+	app.HandleFunc("POST /app/settings/tokens/{id}/revoke", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, "/v1/tokens/"+url.PathEscape(r.PathValue("id")), nil, "Token revoked", "")
+	})
+	app.HandleFunc("POST /app/setup/hide", func(w http.ResponseWriter, _ *http.Request) {
+		h.setCookie(w, setupCookie, "hidden", 400*24*time.Hour)
+		h.done(w, "Put away. Settings has all of it", "")
+	})
+	app.HandleFunc("POST /app/server/reboot", h.planReboot)
+	app.HandleFunc("POST /app/server/reboot/cancel", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, "/v1/server/reboot", nil, "Restart cancelled", "")
+	})
+	app.HandleFunc("POST /app/server/clean", func(w http.ResponseWriter, r *http.Request) {
+		path := "/v1/server/disk/clean"
+		if field(r, "all") == "true" {
+			path += "?all=true"
+		}
+		h.act(w, r, http.MethodPost, path, nil, "Removing unused images", "")
+	})
 }
 
 // ---- calling the API ----
@@ -159,6 +179,21 @@ func (h *handler) act(w http.ResponseWriter, r *http.Request, method, path strin
 		return
 	}
 	h.done(w, said, goTo)
+}
+
+// createToken hands the page a token, once: the server keeps only its hash.
+func (h *handler) createToken(w http.ResponseWriter, r *http.Request) {
+	code, b := h.call(r, http.MethodPost, "/v1/tokens", map[string]string{"name": field(r, "name")})
+	var out struct{ Name, Token string }
+	if code/100 != 2 || json.Unmarshal(b, &out) != nil {
+		h.refuse(w, code, apiError(b))
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := h.pages["settings"].ExecuteTemplate(w, "token-made", out); err != nil {
+		h.Log.Error("render", "page", "token-made", "err", err)
+	}
 }
 
 // done closes the form's dialog, says what happened and refreshes the page or

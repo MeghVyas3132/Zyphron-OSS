@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
@@ -319,6 +320,55 @@ type machineData struct {
 	Apps    []machineRow
 	Others  []machineRow
 	Silent  string // why the list may be out of date
+	Reboot  *rebootView
+	Disk    *plan.DiskStatus
+}
+
+type rebootView struct {
+	plan.RebootStatus
+	Quiet *time.Time `json:"quiet"`
+}
+
+// upkeep asks for both at once; what the agent does not answer is left out.
+func (h *handler) upkeep(r *http.Request) (reboot *rebootView, disk *plan.DiskStatus) {
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+	defer cancel()
+	get := func(path string, out any) bool {
+		code, body := h.call(r.WithContext(ctx), http.MethodGet, path, nil)
+		return code == http.StatusOK && json.Unmarshal(body, out) == nil
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if v := new(rebootView); get("/v1/server/reboot", v) {
+			reboot = v
+		}
+	})
+	wg.Go(func() {
+		if v := new(plan.DiskStatus); get("/v1/server/disk", v) {
+			disk = v
+		}
+	})
+	wg.Wait()
+	return reboot, disk
+}
+
+// planReboot takes the time as the browser sends it, or none for now.
+func (h *handler) planReboot(w http.ResponseWriter, r *http.Request) {
+	at := time.Now()
+	said := "The server restarts within a minute. This page comes back by itself"
+	if v := field(r, "at"); v != "" {
+		var err error
+		if at, err = time.Parse(time.RFC3339, v); err != nil {
+			h.refuse(w, http.StatusUnprocessableEntity, "choose a day and a time")
+			return
+		}
+		if at.Before(time.Now()) {
+			h.refuse(w, http.StatusUnprocessableEntity, "that is in the past")
+			return
+		}
+		said = "Restart planned"
+	}
+	h.act(w, r, http.MethodPost, "/v1/server/reboot", map[string]any{"at": at.UTC()}, said, "")
 }
 
 func (h *handler) machine(w http.ResponseWriter, r *http.Request) {
@@ -345,7 +395,10 @@ func (h *handler) machine(w http.ResponseWriter, r *http.Request) {
 		h.oops(w, "read the projects", err)
 		return
 	}
+	var upkeep sync.WaitGroup
+	upkeep.Go(func() { d.Reboot, d.Disk = h.upkeep(r) })
 	cs, err := h.containers(r)
+	upkeep.Wait()
 	if err != nil {
 		d.Silent = err.Error()
 	}

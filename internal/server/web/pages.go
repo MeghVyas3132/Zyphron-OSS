@@ -76,7 +76,10 @@ func (h *handler) parse() error {
 		"version":   func() string { return version.Version },
 		"bytes":     func(b int64) string { return bytesOf(float64(b)) },
 		"cores":     coresOf,
-		"add":       func(a, b int) int { return a + b },
+		"tokenof": func(kind string) string {
+			return map[string]string{db.KindOwner: "An owner token without a name", db.KindAgent: "The agent", db.KindWatch: "The outside monitor"}[kind]
+		},
+		"add": func(a, b int) int { return a + b },
 	}
 	h.pages = map[string]*template.Template{}
 	for name, layout := range map[string]string{"landing": "public", "login": "public", "passkey": "public",
@@ -166,6 +169,7 @@ var kindNames = map[string]string{
 	"service.deleted": "Service deleted", ops.KindReport: "Weekly report",
 	ops.KindScaleUp: "More copies", ops.KindScaleDown: "Fewer copies", ops.KindOverloaded: "Out of CPU",
 	ops.KindLeak: "Memory keeps growing", ops.KindTrafficLow: "Visitors stay away",
+	"reboot.done": "Server restarted", "reboot.failed": "Restart failed",
 	"restore.done": "Copy restored", "restore.failed": "Restore failed",
 	ops.KindBurn: "Error budget going fast", ops.KindHeld: "Release waits", ops.KindOverridden: "Released without budget",
 	"notify.email_failed": "Email not sent", "github.report_failed": "GitHub not updated",
@@ -186,7 +190,7 @@ func kindName(kind string) string {
 // eventMode is the lamp beside an event: go, stop, wait or "" for none.
 func eventMode(kind string) string {
 	switch {
-	case strings.HasSuffix(kind, ".resolved"), kind == release.KindPromoted, kind == release.KindStableRecovered, kind == domains.KindVerified:
+	case strings.HasSuffix(kind, ".resolved"), kind == release.KindPromoted, kind == release.KindStableRecovered, kind == "reboot.done", kind == domains.KindVerified:
 		return "go"
 	case kind == release.KindRolledBack, kind == release.KindFailed, kind == "cert.expired", kind == domains.KindUnrouted,
 		strings.HasSuffix(kind, "failed"), kind == "care.gave_up", strings.HasPrefix(kind, "incident."):
@@ -440,6 +444,7 @@ type overviewData struct {
 	OfMB        int
 	Under       string // what follows an app's own label: .example.com
 	GitHubReady bool   // a repository can be picked
+	Setup       *setupGuide
 }
 
 func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
@@ -500,6 +505,7 @@ func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
 		h.oops(w, "read the activity", err)
 		return
 	}
+	d.Setup = h.guide(r, snap, d.GitHubReady, !d.WatchSeen.IsZero())
 	h.show(w, "overview", "Overview", "overview", d)
 }
 
@@ -764,6 +770,7 @@ func (h *handler) incidents(w http.ResponseWriter, r *http.Request) {
 
 type settingsData struct {
 	Passkeys   []db.Passkey
+	Tokens     []db.Token
 	URL        string
 	Domain     string
 	PublicIPs  []string
@@ -792,6 +799,10 @@ func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if d.Passkeys, err = h.DB.Passkeys(ctx); err != nil {
 		h.oops(w, "read the passkeys", err)
+		return
+	}
+	if d.Tokens, err = h.DB.Tokens(ctx); err != nil {
+		h.oops(w, "read the tokens", err)
 		return
 	}
 	if h.GitHub != nil {

@@ -105,6 +105,7 @@ func newAgentCmd() *cobra.Command {
 			if heal {
 				cfg.Care = &agent.Caretaker{}
 			}
+			cfg.Reboot = &agent.Rebooter{RT: rt, StatePath: filepath.Join(filepath.Dir(state), "reboot.json"), Needed: resources.ProcHost{}.RebootNeeded, Log: log}
 			if clean {
 				cfg.Clean = &agent.Cleaner{RT: rt, StatePath: filepath.Join(filepath.Dir(state), "images.json"), Log: log}
 				rt.OnPull = cfg.Clean.Pulled

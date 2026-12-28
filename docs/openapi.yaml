@@ -592,6 +592,136 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
         '504': {$ref: '#/components/responses/Error'}
+  /v1/tokens:
+    get:
+      operationId: listTokens
+      summary: 'The live tokens, without their secrets'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: {type: integer}
+                    kind: {type: string, enum: [owner, agent, watch]}
+                    name: {type: string}
+                    created_at: {type: string, format: date-time}
+                    last_used_at: {type: [string, 'null'], format: date-time, description: To about ten minutes}
+        '401': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createToken
+      summary: 'Create an owner token; the answer is the only time it is shown'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, maxLength: 60, description: What it is for}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: {type: string}
+                  token: {type: string}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /v1/tokens/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    delete:
+      operationId: revokeToken
+      summary: 'Revoke an owner token; those of the agent and the outside monitor stay'
+      x-token: owner
+      responses:
+        '204': {description: Revoked}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/server/reboot:
+    get:
+      operationId: rebootStatus
+      summary: 'Whether the server needs a restart, and whether one is planned'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reboot'}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: planReboot
+      summary: 'Restart the server, now or later; it waits for releases and backups, and checks afterwards that everything runs again'
+      x-token: owner
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                at: {type: string, format: date-time, description: Within a week; now if left out}
+      responses:
+        '200':
+          description: Planned
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reboot'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: cancelReboot
+      summary: 'Cancel a planned restart'
+      x-token: owner
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reboot'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/server/disk:
+    get:
+      operationId: diskStatus
+      summary: 'What the images take on the disk, and how much of it nothing needs'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Disk'}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/server/disk/clean:
+    post:
+      operationId: cleanDisk
+      summary: 'Remove images nothing uses; those the last five releases of a service need stay'
+      x-token: owner
+      parameters:
+        - {name: all, in: query, schema: {type: boolean}, description: 'Also those Zyphron did not pull, which may not be pullable again'}
+      responses:
+        '200':
+          description: Done, or still going on (cleaning)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Disk'}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
   /v1/existing:
     get:
       operationId: existingApps
@@ -1109,6 +1239,25 @@ components:
         application/json:
           schema: {type: object, properties: {error: {type: string}}}
   schemas:
+    Reboot:
+      type: object
+      properties:
+        needed: {type: boolean, description: An installed update waits for a restart}
+        at: {type: string, format: date-time, description: When it is planned; the year 1 if not}
+        restarting: {type: boolean}
+        busy: {type: string, description: What it would wait for now}
+        alone: {type: array, items: {type: string}, description: 'Containers Docker leaves stopped; Zyphron starts them again'}
+        quiet: {type: string, format: date-time, description: 'The quietest hour of the next day, once learned'}
+    Disk:
+      type: object
+      properties:
+        images: {type: integer}
+        bytes: {type: integer}
+        unused: {type: integer, description: Left from old releases}
+        unused_bytes: {type: integer}
+        others: {type: integer, description: 'Nothing uses these either, but Zyphron did not pull them'}
+        others_bytes: {type: integer}
+        cleaning: {type: boolean}
     Backups:
       type: object
       properties:

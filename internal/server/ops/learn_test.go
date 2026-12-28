@@ -150,3 +150,23 @@ func b2i(b bool) int {
 	}
 	return 0
 }
+
+func TestQuietHour(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 30, 0, 0, time.UTC)
+	a, b := Learned{Usual: make([]float64, 7*24)}, Learned{Usual: make([]float64, 7*24)}
+	for i := range a.Usual {
+		a.Usual[i], b.Usual[i] = 10, 10
+	}
+	a.Usual[hourOfWeek(now.Add(15*time.Hour))], b.Usual[hourOfWeek(now.Add(15*time.Hour))] = 1, 8 // 01:00
+	b.Usual[hourOfWeek(now.Add(4*time.Hour))] = 0                                                 // 14:00, quiet for b only
+	if at, ok := QuietHour([]Learned{a, b}, now); !ok || !at.Equal(time.Date(2026, 12, 29, 1, 0, 0, 0, time.UTC)) {
+		t.Fatal(at, ok)
+	}
+	b.Usual[hourOfWeek(now.Add(9*time.Hour))] = -1
+	if at, ok := QuietHour([]Learned{a, b}, now); ok {
+		t.Fatal("guessed", at)
+	}
+	if _, ok := QuietHour(nil, now); ok {
+		t.Fatal("no services, no answer")
+	}
+}

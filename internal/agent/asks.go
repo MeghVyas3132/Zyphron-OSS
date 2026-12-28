@@ -71,6 +71,8 @@ func answerLoop(ctx context.Context, client func() (Client, bool), from answerer
 type answerer struct {
 	rt      runtime.Runtime
 	backups *backup.Scheduler // nil: this agent makes none
+	reboot  *Rebooter
+	clean   *Cleaner
 }
 
 func (a answerer) answer(ctx context.Context, q plan.Ask) plan.Answer {
@@ -83,6 +85,23 @@ func (a answerer) answer(ctx context.Context, q plan.Ask) plan.Answer {
 			return plan.Answer{Error: err.Error()}
 		}
 		return plan.Answer{Backup: &st}
+	}
+	if q.Reboot != nil && a.reboot != nil {
+		st, err := a.reboot.Ask(ctx, *q.Reboot)
+		if err != nil {
+			return plan.Answer{Error: err.Error()}
+		}
+		return plan.Answer{Reboot: &st}
+	}
+	if q.Disk != nil && a.clean != nil {
+		st, err := a.clean.Disk(ctx, *q.Disk, 6*time.Second)
+		if err != nil {
+			return plan.Answer{Error: err.Error()}
+		}
+		return plan.Answer{Disk: &st}
+	}
+	if q.Reboot != nil || q.Disk != nil {
+		return plan.Answer{Error: "this agent does not do that"}
 	}
 	if q.Power != nil {
 		if err := power(ctx, a.rt, *q.Power); err != nil {

@@ -16,6 +16,10 @@
   </ul>
 </section>{{end}}
 
+{{with .Setup}}<section aria-labelledby="setup"><div class="section-head"><h2 id="setup">Finish setting up</h2><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/setup/hide" hx-swap="none">Put this away</button></div>
+<p class="muted">{{.Done}} of {{len .Steps}} done.</p>
+<ul class="rows">{{range .Steps}}<li>{{if .Done}}{{template "lamp" "go"}}<span class="grow muted">{{.Name}}</span><span class="muted">Done</span>{{else}}{{template "lamp" "off"}}<div class="grow"><a href="{{.URL}}">{{.Name}}</a><p class="muted">{{.Why}}</p></div>{{end}}</li>{{end}}</ul></section>{{end}}
+
 {{if .Projects}}
 <div class="panel">
   {{range .Projects}}<section class="panel-project">
