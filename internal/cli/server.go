@@ -479,10 +479,24 @@ func openKinds(d *db.DB) func(context.Context) ([]string, error) {
 func upkeep(ctx context.Context, d *db.DB, feed func(context.Context, []release.Event), log *slog.Logger) {
 	var pruned time.Time
 	reported := ""
+	rolled := time.Time{} // up to when the hours of the metrics are added up
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
 	for {
 		now := time.Now()
+		// Two days back at first and once a day, as an agent sends what it kept
+		// while the server was away; the last hours otherwise.
+		since := now.Add(-2 * time.Hour)
+		if rolled.IsZero() || now.Sub(pruned) >= 24*time.Hour {
+			since = now.Add(-50 * time.Hour)
+		}
+		if err := d.RollMetrics(ctx, since, now); err != nil {
+			if ctx.Err() == nil {
+				log.Error("metrics", "err", err)
+			}
+		} else {
+			rolled = now
+		}
 		if now.Sub(pruned) >= 24*time.Hour {
 			if n, err := d.Prune(ctx, now); err != nil {
 				if ctx.Err() == nil {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/metrics"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/usage"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
@@ -72,6 +73,9 @@ type Config struct {
 	Pressure *resources.Pressure
 	Ballast  *resources.Ballast
 	HostTick time.Duration
+	// Usage records what the host and every container use, a point a minute; its
+	// List is set by Run. Nil: no history.
+	Usage *usage.Recorder
 	// Backups, when set, runs the scheduled backups (its Put is set by Run).
 	Backups *backup.Scheduler
 	// Care restarts live copies that stop answering and reports what it cannot
@@ -172,12 +176,23 @@ func Run(ctx context.Context, cfg Config) error {
 	go fetchLoop(ctx, cfg, client, &lastRev, polled, incoming)
 
 	rec := NewReconciler(cfg.Runtime, cfg.Reconcile)
+	if cfg.Usage != nil {
+		cfg.Usage.List = cfg.Runtime.List
+		q := &usage.Queue{Dir: filepath.Join(filepath.Dir(cfg.StatePath), "metrics")}
+		go cfg.Usage.Run(ctx, q.Put, log)
+		go deliverMetrics(ctx, client, q, log)
+	}
 	stats := cfg.Metrics
 	if stats == nil {
 		w := metrics.NewWindow(time.Hour)
 		stats = w
 		if cfg.AccessLog != "" {
-			go tailInto(ctx, cfg.AccessLog, w, log)
+			go tailInto(ctx, cfg.AccessLog, func(s metrics.Sample) {
+				w.Add(s)
+				if cfg.Usage != nil {
+					cfg.Usage.Request(s)
+				}
+			}, log)
 		}
 	}
 	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Probe: cfg.Probe, Now: time.Now, StateDir: cfg.ReleaseDir,
@@ -741,7 +756,7 @@ func removeOrphanVersions(ctx context.Context, rt runtime.Runtime, inPlan map[st
 	return errors.Join(errs...)
 }
 
-func tailInto(ctx context.Context, path string, w *metrics.Window, log *slog.Logger) {
+func tailInto(ctx context.Context, path string, add func(metrics.Sample), log *slog.Logger) {
 	samples := make(chan metrics.Sample, 1024)
 	go func() {
 		for {
@@ -759,8 +774,20 @@ func tailInto(ctx context.Context, path string, w *metrics.Window, log *slog.Log
 		case <-ctx.Done():
 			return
 		case s := <-samples:
-			w.Add(s)
+			add(s)
 		}
+	}
+}
+
+// deliverMetrics sends the kept minutes, twice a minute.
+func deliverMetrics(ctx context.Context, client func() (Client, bool), q *usage.Queue, log *slog.Logger) {
+	for ctx.Err() == nil {
+		if c, ok := client(); ok {
+			if err := q.Deliver(ctx, c.PostMetrics); err != nil && ctx.Err() == nil {
+				log.Debug("metrics not delivered yet", "err", err)
+			}
+		}
+		sleep(ctx, 30*time.Second)
 	}
 }
 

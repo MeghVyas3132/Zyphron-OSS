@@ -722,3 +722,33 @@ func TestHostClashesRefused(t *testing.T) {
 		t.Fatalf("project pr-3-x: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestMetricsAPI(t *testing.T) {
+	e := newEnv(t, 0)
+	at := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute).Format(time.RFC3339)
+	post := func(body string) int {
+		return do(t, e.h, "POST", "/v1/agent/metrics", e.agent, body).Code
+	}
+	if c := post(`[{"at":"` + at + `","subject":"s/shop-web","cpu":0.5,"requests":2,"errors":1,"latency":[0,0,0,0,0,0,0,2]}]`); c != http.StatusNoContent {
+		t.Fatalf("store: %d", c)
+	}
+	for _, bad := range []string{`[{"at":"` + at + `","subject":"x"}]`, `[{"at":"2099-01-01T00:00:00Z","subject":"host"}]`, `{}`} {
+		if c := post(bad); c != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, c)
+		}
+	}
+	got := e.call("GET", "/v1/metrics?of=shop/web&last=1h", "", http.StatusOK)
+	ps, _ := got["points"].([]any)
+	if len(ps) != 1 || got["step_s"] != 60.0 {
+		t.Fatalf("%v", got)
+	}
+	if p := ps[0].(map[string]any); p["cpu"] != 0.5 || p["p95_ms"].(float64) < 8 || p["p95_ms"].(float64) > 11.4 || p["latency"] != nil {
+		t.Fatalf("%v", p)
+	}
+	for _, q := range []string{"of=nonsense", "last=5s", "last=400d", "last=x"} {
+		e.call("GET", "/v1/metrics?"+q, "", http.StatusBadRequest)
+	}
+	if rec := do(t, e.h, "GET", "/v1/usage", e.owner, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "s/shop-web") {
+		t.Fatalf("usage: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -364,6 +364,8 @@ needs: that is what Zyphron judges by.
 
 ```sh
 zyphron status                 # what runs, what is wrong, how the server is doing
+zyphron top                    # what the server and every app use now
+zyphron metrics shop/web --last 7d   # CPU, memory, requests, errors and P95 over time
 zyphron incidents --timeline   # each problem and what was done about it
 zyphron report --days 30       # the report that is emailed on Mondays
 zyphron services set shop/web --heal=false   # report this one, never restart it
