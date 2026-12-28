@@ -22,6 +22,10 @@
   </div>{{end}}
 </section></div>
 
+{{with .SLO}}<section aria-labelledby="slo"><h2 id="slo">Reliability</h2>
+<p>{{template "lamp" $.Data.SLOMode}} {{.String}}{{if not .Own}}, the default{{end}}.</p>
+<p class="muted">{{if $.Data.Held}}Releases wait until some of the budget is back, unless you give a reason. Rolling back always works.{{else if .Own}}With less than a quarter left, releases go in steps. With none left they wait, unless you give a reason or an incident is open.{{else}}Set your own target under How it runs, and releases slow down or wait when the budget is low.{{end}}</p></section>{{end}}
+
 {{template "history" .History}}
 
 <div class="columns">
@@ -49,6 +53,7 @@
   <div class="field"><label for="mem">Memory limit, MB</label><input class="input" id="mem" name="memory_mb" type="number" inputmode="numeric" min="0" value="{{if .Service.MemoryMB}}{{.Service.MemoryMB}}{{end}}" placeholder="{{.MemoryMB}} by default…"></div>
   <div class="field"><label for="maxmem">Raise it after a crash up to, MB</label><input class="input" id="maxmem" name="max_memory_mb" type="number" inputmode="numeric" min="0" value="{{if .Service.MaxMemoryMB}}{{.Service.MaxMemoryMB}}{{end}}" placeholder="Default…"></div>
   <div class="field"><label for="cpus">CPUs</label><input class="input" id="cpus" name="cpus" type="number" inputmode="decimal" min="0" step="0.05" value="{{if .Service.CPUs}}{{.Service.CPUs}}{{end}}" placeholder="Default…"></div>
+  {{if not .Worker}}<div class="field"><label for="slo-target">Requests to answer without an error, %</label><input class="input" id="slo-target" name="slo" type="number" inputmode="decimal" min="90" max="99.99" step="any" value="{{if .Service.SLO}}{{.Service.SLO}}{{end}}" placeholder="99.9…" aria-describedby="slo-help"><p id="slo-help">Holds releases back when too many fail in 30 days. Leave it empty to only measure.</p></div>{{end}}
   <label class="check"><input type="checkbox" class="input" name="require_tests"{{if .Service.RequireTests}} checked{{end}}> Only deploy commits whose tests pass</label>
   <label class="check"><input type="checkbox" class="input" name="heal"{{if not .Service.NoHeal}} checked{{end}}> Restart a copy that stops answering</label>
   {{template "error"}}
@@ -105,6 +110,7 @@
     <div class="field"><label for="image">Image</label><input class="input" id="image" name="image" type="text" required autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ghcr.io/you/web:2…"></div>
     <div class="field"><label for="how">How</label><select class="select" id="how" name="strategy"><option value="">As the service is set</option><option value="canary">Canary: a share at a time</option><option value="blue-green">Blue-green: switch at once</option><option value="rolling">Rolling: copy by copy</option></select></div>
     {{if .Candidate}}<label class="check"><input type="checkbox" class="input" name="replace"> Replace {{.Candidate.ID}}, which is being released now</label>{{end}}
+    {{if .Held}}<div class="field"><label for="override">Why release with no error budget left</label><input class="input" id="override" name="override" type="text" required autocomplete="off" placeholder="Fixes the checkout…"></div>{{end}}
     {{template "error"}}</section>
   <footer>{{template "cancel"}}<button type="submit" class="btn">Deploy image</button></footer>
 </form></dialog>

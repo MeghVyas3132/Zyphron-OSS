@@ -75,7 +75,7 @@ func (r Releaser) Preview(ctx context.Context, req pipeline.Request, image strin
 		s.previewGone(ctx, req.Project, old, KindPreviewEvicted,
 			fmt.Sprintf("preview %s removed: a project keeps %d previews and a newer pull request needed room", old, compile.PreviewLimit))
 	}
-	rel, rev, err := s.startRelease(ctx, req.Project, name, image, "", true)
+	rel, rev, err := s.startRelease(ctx, releaseReq{project: req.Project, service: name, image: image, replace: true, auto: true})
 	if err != nil {
 		return "", "", err
 	}

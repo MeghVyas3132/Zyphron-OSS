@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -261,7 +262,7 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	fields := map[string]any{"port": &cfg.Port, "replicas": &cfg.Replicas, "strategy": &cfg.Strategy, "policy": &cfg.Policy,
 		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "max_memory_mb": &cfg.MaxMemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath,
 		"release_command": &cfg.ReleaseCommand, "require_tests": &cfg.RequireTests, "volumes": &cfg.Volumes, "command": &cfg.Command,
-		"networks": &cfg.Networks, "cron": &cfg.Cron, "http": &cfg.HTTP, "no_heal": &cfg.NoHeal}
+		"networks": &cfg.Networks, "cron": &cfg.Cron, "http": &cfg.HTTP, "no_heal": &cfg.NoHeal, "slo": &cfg.SLO}
 	if _, ok := raw["hosts"]; ok {
 		writeError(w, http.StatusBadRequest, "custom domains are verified before they are routed: use `zyphron domains add "+project+" <host>`")
 		return
@@ -369,9 +370,20 @@ type errNoRoom struct{ err error }
 
 func (e errNoRoom) Error() string { return e.err.Error() }
 
+// releaseReq asks for a release.
+type releaseReq struct {
+	project, service, image, strategy string
+
+	replace  bool   // end a release in progress instead of refusing
+	back     bool   // a rollback: nothing holds it back
+	auto     bool   // by a pipeline
+	override string // why it goes out although the error budget is spent
+}
+
 // startRelease makes image the service's candidate and publishes the plan.
 // The caller holds s.pub.mu.
-func (s *server) startRelease(ctx context.Context, project, name, image, strategy string, replace bool) (string, int64, error) {
+func (s *server) startRelease(ctx context.Context, req releaseReq) (string, int64, error) {
+	project, name, image := req.project, req.service, req.image
 	snap, err := s.model.Snapshot(ctx)
 	if err != nil {
 		return "", 0, err
@@ -380,13 +392,17 @@ func (s *server) startRelease(ctx context.Context, project, name, image, strateg
 	if !ok {
 		return "", 0, fmt.Errorf("service %s/%s: %w", project, name, compile.ErrNotFound)
 	}
-	if svc.Candidate != nil && !replace {
+	if svc.Candidate != nil && !req.replace {
 		return "", 0, errInProgress{svc.Candidate.ID}
 	}
 	if s.allocMB > 0 {
 		if err := compile.Admit(snap, project, *svc, s.allocMB, s.pub.base); err != nil {
 			return "", 0, errNoRoom{err}
 		}
+	}
+	strategy, err := s.pace(ctx, project, *svc, req)
+	if err != nil {
+		return "", 0, err
 	}
 	if err := s.pub.check(ctx, func(snap *compile.Snapshot) {
 		if cur, ok := findService(*snap, project, name); ok {
@@ -406,13 +422,17 @@ func (s *server) startRelease(ctx context.Context, project, name, image, strateg
 	return id, rev, nil
 }
 
-func (s *server) release(w http.ResponseWriter, r *http.Request, project, name, image, strategy string, replace bool, action string) {
-	id, rev, err := s.startRelease(r.Context(), project, name, image, strategy, replace)
+func (s *server) release(w http.ResponseWriter, r *http.Request, req releaseReq, action string) {
+	project, name, image := req.project, req.service, req.image
+	id, rev, err := s.startRelease(r.Context(), req)
 	var busy errInProgress
 	var full errNoRoom
 	switch {
 	case errors.As(err, &busy):
 		writeJSON(w, http.StatusConflict, map[string]string{"release": busy.id, "error": busy.Error()})
+		return
+	case isHeld(err):
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	case errors.As(err, &full):
 		writeError(w, http.StatusUnprocessableEntity, full.Error())
@@ -436,7 +456,7 @@ type Releaser struct{ s *server }
 func (r Releaser) CreateRelease(ctx context.Context, project, service, image, strategy string) (string, error) {
 	r.s.pub.mu.Lock()
 	defer r.s.pub.mu.Unlock()
-	id, rev, err := r.s.startRelease(ctx, project, service, image, strategy, true)
+	id, rev, err := r.s.startRelease(ctx, releaseReq{project: project, service: service, image: image, strategy: strategy, replace: true, auto: true})
 	if err != nil {
 		return "", err
 	}
@@ -452,6 +472,7 @@ func (s *server) deploy(w http.ResponseWriter, r *http.Request) {
 		Image    string `json:"image"`
 		Strategy string `json:"strategy"`
 		Replace  bool   `json:"replace"`
+		Override string `json:"override"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -462,7 +483,8 @@ func (s *server) deploy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.pub.mu.Lock()
 	defer s.pub.mu.Unlock()
-	s.release(w, r, r.PathValue("p"), r.PathValue("s"), b.Image, b.Strategy, b.Replace, "release.deploy")
+	s.release(w, r, releaseReq{project: r.PathValue("p"), service: r.PathValue("s"), image: b.Image, strategy: b.Strategy, replace: b.Replace,
+		override: strings.TrimSpace(b.Override)}, "release.deploy")
 }
 
 // rollback redeploys a release that served before; a release in progress is replaced.
@@ -486,7 +508,7 @@ func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("release %s never served %s/%s", b.Release, project, name))
 		return
 	}
-	s.release(w, r, project, name, recs[i].Image, "", true, "release.rollback")
+	s.release(w, r, releaseReq{project: project, service: name, image: recs[i].Image, replace: true, back: true}, "release.rollback")
 }
 
 var actions = map[string]bool{plan.ActionPromote: true, plan.ActionPause: true, plan.ActionResume: true, plan.ActionAbort: true}

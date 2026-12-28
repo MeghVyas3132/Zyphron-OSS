@@ -20,14 +20,13 @@ import (
 // OpsStore reads what the status, incidents and report are made of (db.DB
 // satisfies it).
 type OpsStore interface {
-	OpenProblems(ctx context.Context) ([]compile.StoredEvent, error)
-	IncidentEvents(ctx context.Context, since time.Time) ([]compile.StoredEvent, error)
 	AgentStatus(ctx context.Context) (plan.Status, error)
 	AgentLastSeen(ctx context.Context) (at time.Time, ever bool, err error)
 	WatchHeartbeat(ctx context.Context) ([]byte, time.Time, error)
 	PutMetrics(ctx context.Context, ps []plan.MetricPoint) error
 	Metrics(ctx context.Context, subject string, from, to time.Time, step time.Duration) ([]plan.MetricPoint, error)
 	LatestMetrics(ctx context.Context, now time.Time, age time.Duration) ([]plan.MetricPoint, error)
+	SLOStore
 }
 
 // AgentLateAfter is how long an agent may be quiet before it counts as gone.
@@ -161,7 +160,11 @@ func Report(ctx context.Context, st OpsStore, from, to time.Time) (ops.Report, e
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return ops.Report{}, err
 	}
-	return ops.Build(evs, status.Host, from, to), nil
+	rep := ops.Build(evs, status.Host, from, to)
+	if rep.SLO, err = SLOs(ctx, st, ops.SLOWindow, to); err != nil {
+		return ops.Report{}, err
+	}
+	return rep, nil
 }
 
 func (s *server) report(w http.ResponseWriter, r *http.Request) {

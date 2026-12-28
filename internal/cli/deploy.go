@@ -122,7 +122,7 @@ server's memory), and so do header rules and redirects; the other settings apply
 	c := ownerFlags(set)
 	var (
 		port, replicas, memory, maxMemory int
-		cpus                              float64
+		cpus, slo                         float64
 		strategy, health, cmdl, command   string
 		env, volumes, networks, crons     []string
 		clear                             []string
@@ -139,6 +139,7 @@ server's memory), and so do header rules and redirects; the other settings apply
 	f.IntVar(&memory, "memory", 0, "memory limit in MB (default: the stack's: Node and Python 512, Go and static 256; else the server's)")
 	f.IntVar(&maxMemory, "max-memory", 0, "how far the OOM rule may raise memory, in MB (default: 4x the limit, capped at the server's memory budget)")
 	f.Float64Var(&cpus, "cpus", 0, "CPU limit (default: the stack's)")
+	f.Float64Var(&slo, "slo", 0, "percent of requests to answer without a server error, 90 to 99.99: when too many fail in 30 days, releases go in steps, then wait (0: only measure)")
 	f.StringVar(&health, "health-path", "", "HTTP path that answers 2xx when healthy")
 	f.StringArrayVar(&env, "env", nil, "KEY=VALUE (repeatable)")
 	f.StringVar(&cmdl, "release-command", "", "command run once before each release takes traffic, e.g. migrations")
@@ -166,7 +167,7 @@ server's memory), and so do header rules and redirects; the other settings apply
 			value     any
 		}{
 			{"port", "port", port}, {"replicas", "replicas", replicas}, {"strategy", "strategy", strategy},
-			{"memory", "memory_mb", memory}, {"max-memory", "max_memory_mb", maxMemory}, {"cpus", "cpus", cpus}, {"health-path", "health_path", health},
+			{"memory", "memory_mb", memory}, {"max-memory", "max_memory_mb", maxMemory}, {"cpus", "cpus", cpus}, {"slo", "slo", slo}, {"health-path", "health_path", health},
 		} {
 			if cmd.Flags().Changed(f.flag) {
 				body[f.key] = f.value
@@ -273,11 +274,12 @@ func newDeployCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 	}
 	c := ownerFlags(cmd)
-	var image, strategy string
+	var image, strategy, override string
 	var replace bool
 	cmd.Flags().StringVar(&image, "image", "", "image to release")
 	cmd.Flags().StringVar(&strategy, "strategy", "", "strategy for this release only")
 	cmd.Flags().BoolVar(&replace, "replace", false, "replace a release still in progress")
+	cmd.Flags().StringVar(&override, "override", "", "why to release although the error budget is spent (written in the feed)")
 	_ = cmd.MarkFlagRequired("image")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		project, service, err := target(args[0])
@@ -290,6 +292,9 @@ func newDeployCmd() *cobra.Command {
 		}
 		if replace {
 			body["replace"] = true
+		}
+		if override != "" {
+			body["override"] = override
 		}
 		var out struct {
 			Release  string

@@ -124,6 +124,7 @@ type Service struct {
 	Networks       []string        // joined besides the project's network (never by previews); "project:<name>" links to another project's
 	Cron           []plan.CronJob  // run by the agent in the stable version (never by previews)
 	HTTP           *plan.HTTPRules // header rules and redirects of its hosts (never of previews'); live, not per release
+	SLO            float64         // percent of requests it promises to answer; 0: not set
 	NoHeal         bool            // the agent does not restart a copy that stops answering
 	RequireTests   bool            // pipelines deploy only with passing tests
 	PreviewPR      int             // a pull request's preview: its number (0: not a preview)
@@ -513,6 +514,9 @@ const (
 func CheckService(project string, s Service) error {
 	if err := s.HTTP.Validate(); err != nil { // also of a worker, whose route the plan check never sees
 		return fmt.Errorf("%w: http: %v", ErrInvalid, err)
+	}
+	if s.SLO != 0 && (s.SLO < 90 || s.SLO > 99.99) {
+		return fmt.Errorf("%w: the share of requests to answer (slo) is 90 to 99.99 percent, or 0 for none", ErrInvalid)
 	}
 	if project != SelfProject || s.Name != SelfService {
 		for _, n := range s.Networks {

@@ -37,6 +37,7 @@ type Recorder struct {
 	last    time.Time // of the readings
 	minute  time.Time
 	covered float64 // seconds of the minute the readings cover
+	partial bool    // it began before this recorder did
 	acc     map[string]*sum
 }
 
@@ -124,8 +125,9 @@ func (r *Recorder) Read(ctx context.Context, now time.Time) []plan.MetricPoint {
 	m := now.Truncate(time.Minute)
 	if !r.minute.Equal(m) {
 		if !r.minute.IsZero() {
-			out = r.close()
+			out = r.close(false)
 		}
+		r.partial = r.minute.IsZero() && now.After(m)
 		r.minute = m
 	}
 	if err == nil {
@@ -230,12 +232,19 @@ func (s *sum) level(cpu float64, mem int64) {
 	s.p.MemMax = max(s.p.MemMax, mem)
 }
 
-// close ends the minute.
-func (r *Recorder) close() []plan.MetricPoint {
+// close ends the minute. What a restart of the agent cuts in two is told by the
+// one that stops (stopping); the one that starts adds its counts to its first
+// whole minute, as a minute is stored once. No request goes uncounted.
+func (r *Recorder) close(stopping bool) []plan.MetricPoint {
 	acc, covered := r.acc, r.covered
 	r.acc, r.covered = nil, 0
-	if covered < 20 {
-		return nil // just started: too little to say what a minute was like
+	if !stopping && (r.partial || covered < 20) || covered <= 0 {
+		for subject, s := range acc {
+			if p := s.p; p.Requests+p.Restarts+p.OOM > 0 {
+				r.of(subject).p = plan.MetricPoint{Subject: subject, Requests: p.Requests, Errors: p.Errors, Latency: p.Latency, Restarts: p.Restarts, OOM: p.OOM}
+			}
+		}
+		return nil
 	}
 	var out []plan.MetricPoint
 	for _, s := range acc {
@@ -255,14 +264,21 @@ func (r *Recorder) close() []plan.MetricPoint {
 func (r *Recorder) Run(ctx context.Context, put func([]plan.MetricPoint) error, log *slog.Logger) {
 	t := time.NewTicker(Every)
 	defer t.Stop()
-	for {
-		if ps := r.Read(ctx, time.Now()); len(ps) > 0 {
+	keep := func(ps []plan.MetricPoint) {
+		if len(ps) > 0 {
 			if err := put(ps); err != nil {
 				log.Error("keep metrics", "err", err)
 			}
 		}
+	}
+	for {
+		keep(r.Read(ctx, time.Now()))
 		select {
 		case <-ctx.Done():
+			r.mu.Lock()
+			ps := r.close(true)
+			r.mu.Unlock()
+			keep(ps)
 			return
 		case <-t.C:
 		}

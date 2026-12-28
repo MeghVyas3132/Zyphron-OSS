@@ -84,6 +84,7 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			mux.Handle("GET /v1/status", s.auth("owner", s.status))
 			mux.Handle("GET /v1/incidents", s.auth("owner", s.incidents))
 			mux.Handle("GET /v1/report", s.auth("owner", s.report))
+			mux.Handle("GET /v1/slo", s.auth("owner", s.slo))
 		}
 		if cfg.Adopted != nil {
 			s.adopted = cfg.Adopted

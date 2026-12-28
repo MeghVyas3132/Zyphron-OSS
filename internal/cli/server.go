@@ -209,6 +209,7 @@ func newServerCmd() *cobra.Command {
 			runner.Releaser, runner.Preview, runner.SetDetected = releaser, releaser.Preview, d.SetDetected
 			go domainPoller(base, d, listeners, releaser, log).Run(ctx)
 			go (&watchdog.Watchdog{Store: d, Feed: recordAndNotify(d, listeners, log), Log: log, Open: openKinds(d)}).Run(ctx)
+			go api.RunBurn(ctx, d, recordAndNotify(d, listeners, log), log)
 			go upkeep(ctx, d, recordAndNotify(d, listeners, log), log)
 			if hook != nil {
 				hook.PRs = releaser // a closed pull request's preview is removed
