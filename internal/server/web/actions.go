@@ -141,6 +141,13 @@ func (h *handler) mountActions(app *http.ServeMux) {
 	app.HandleFunc("POST /app/settings/email/remove", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodDelete, "/v1/email", nil, "Nobody is emailed any more", "")
 	})
+	app.HandleFunc("POST /app/ask", h.ask)
+	app.HandleFunc("POST /app/settings/explain", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPut, "/v1/explain", map[string]string{"provider": field(r, "provider"), "model": field(r, "model"), "key": field(r, "key")}, "Connected. Ask is in the bar above", "/app/ask")
+	})
+	app.HandleFunc("POST /app/settings/explain/remove", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, "/v1/explain", nil, "Disconnected", "")
+	})
 	app.HandleFunc("POST /app/settings/tokens", h.createToken)
 	app.HandleFunc("POST /app/settings/tokens/{id}/revoke", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodDelete, "/v1/tokens/"+url.PathEscape(r.PathValue("id")), nil, "Token revoked", "")

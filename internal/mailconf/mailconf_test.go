@@ -54,7 +54,7 @@ func TestStoreAndKeeper(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, m := t.Context(), memory{}
-	st := &Store{Secrets: m, Box: box}
+	st := NewStore(m, box)
 	if s, err := st.Get(ctx); s != nil || err != nil {
 		t.Fatal(s, err)
 	}
@@ -62,10 +62,10 @@ func TestStoreAndKeeper(t *testing.T) {
 	if err := st.Put(ctx, &want); err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(m[slot], []byte("topsecret")) {
+	if bytes.Contains(m["email"], []byte("topsecret")) {
 		t.Fatal("stored in the clear")
 	}
-	s, err := (&Store{Secrets: m, Box: box}).Get(ctx) // after a restart
+	s, err := NewStore(m, box).Get(ctx) // after a restart
 	if err != nil || s == nil || s.ResendKey != "topsecret" || s.Rev == "" {
 		t.Fatalf("%+v %v", s, err)
 	}
@@ -83,7 +83,7 @@ func TestStoreAndKeeper(t *testing.T) {
 	if err := st.Put(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := (&Store{Secrets: m, Box: box}).Get(ctx); s != nil || err != nil {
+	if s, err := NewStore(m, box).Get(ctx); s != nil || err != nil {
 		t.Fatal(s, err)
 	}
 	if err := k.Sync(Settings{}); err != nil || k.now.From != "" {

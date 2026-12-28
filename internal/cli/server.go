@@ -28,12 +28,14 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/explain"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/mailconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/registry"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/sealed"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/secret"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
@@ -162,7 +164,12 @@ func newServerCmd() *cobra.Command {
 				return err
 			}
 			defer d.Close()
-			emails, kinds, err := emailStore(mail, keyFile, d)
+			var box sealed.Box // nil without a master key: settings with secrets are off
+			if b, err := secret.Load(keyFile); err == nil {
+				box = b
+			}
+			models := explain.NewStore(d, box)
+			emails, kinds, err := emailStore(mail, box, d)
 			if err != nil {
 				return err
 			}
@@ -202,7 +209,7 @@ func newServerCmd() *cobra.Command {
 				runs = nil
 			}
 			handler, releaser := api.NewServer(api.Config{Done: ctx.Done(), Store: d, Model: d, Jobs: d, Runs: runs, RunStore: d, GitHub: ghCfg, Log: log,
-				Base: base, Domains: d, Adopted: d, Ops: d, DNS: dns, Email: emails,
+				Base: base, Domains: d, Adopted: d, Ops: d, DNS: dns, Email: emails, Explain: models,
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
 			runner.Releaser, runner.Preview, runner.SetDetected = releaser, releaser.Preview, d.SetDetected
@@ -216,7 +223,7 @@ func newServerCmd() *cobra.Command {
 				hook.PRs = releaser // a closed pull request's preview is removed
 			}
 			cfg := web.Config{DB: d, API: handler, Base: base, URL: dashboardURL, NoLanding: noLanding, Lite: lite, GitHub: gh, DNS: dns,
-				Email: emails, AllocatableMB: allocatable(allocMB), Done: ctx.Done(), Log: log}
+				Email: emails, Explain: models, AllocatableMB: allocatable(allocMB), Done: ctx.Done(), Log: log}
 			if cfg.URL == "" {
 				cfg.URL = web.DefaultURL(base, listen)
 				if base.Domain != "" && base.Domain != "localhost" {
@@ -604,11 +611,8 @@ func notifierFrom(m mailSettings) (*notify.Notifier, error) {
 
 // emailStore holds the email settings: the settings file's when it has a
 // mailer, or the ones made in the dashboard.
-func emailStore(m mailSettings, keyFile string, d *db.DB) (*mailconf.Store, []string, error) {
-	st := &mailconf.Store{Secrets: d}
-	if box, err := secret.Load(keyFile); err == nil {
-		st.Box = box
-	}
+func emailStore(m mailSettings, box sealed.Box, d *db.DB) (*mailconf.Store, []string, error) {
+	st := mailconf.NewStore(d, box)
 	var kinds []string
 	for _, k := range strings.Split(m.events, ",") {
 		if k = strings.TrimSpace(k); k != "" {

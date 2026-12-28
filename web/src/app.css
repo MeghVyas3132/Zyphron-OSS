@@ -204,6 +204,12 @@
   .rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--rule); }
   .rows + .btn { margin-top: 1rem; }
   .rows { margin-top: 0.75rem; }
+  .htmx-indicator { visibility: hidden; }
+  .htmx-request.htmx-indicator { visibility: visible; }
+  .answers { display: grid; gap: 1.5rem; max-width: 44rem; }
+  .answer h2 { margin-top: 0; } .answer p { margin-top: 0.5rem; }
+  .answers:not(:empty) + *, .answers:not(:empty) ~ .ask { margin-top: 2rem; }
+  .ask { display: grid; gap: 0.75rem; max-width: 44rem; } .suggestions { margin: 1rem 0; }
   .copy-line { display: flex; align-items: start; gap: 0.75rem; margin-top: 0.5rem; }
   .copy-line code { overflow-wrap: anywhere; user-select: all; }
   .notes { margin-top: 0.75rem; padding-left: 1.25rem; list-style: disc; display: grid; gap: 0.5rem; max-width: 52rem; }

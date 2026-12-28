@@ -27,7 +27,7 @@ func TestEmailSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := &mailconf.Store{Secrets: e.d, Box: box}
+	st := mailconf.NewStore(e.d, box)
 	e.h, _ = NewServer(Config{Store: e.d, Model: e.d, Email: st})
 	n := &notify.Notifier{Dest: st.Dest}
 	go n.Run(t.Context())

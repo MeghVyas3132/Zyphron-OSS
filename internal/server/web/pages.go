@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/explain"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/mailconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
@@ -35,11 +36,17 @@ type page struct {
 	Title string
 	Nav   string // the current section of the top bar
 	Lite  bool
+	Ask   bool // a language model is connected
 	Data  any
 }
 
 func (h *handler) show(w http.ResponseWriter, name, title, nav string, data any) {
-	h.render(w, http.StatusOK, name, page{Title: title, Nav: nav, Lite: h.Lite, Data: data})
+	p := page{Title: title, Nav: nav, Lite: h.Lite, Data: data}
+	if h.Explain != nil {
+		c, err := h.Explain.Get(context.Background()) // from memory, but for the first time
+		p.Ask = err == nil && c != nil
+	}
+	h.render(w, http.StatusOK, name, p)
 }
 
 func (h *handler) parse() error {
@@ -85,7 +92,7 @@ func (h *handler) parse() error {
 	h.pages = map[string]*template.Template{}
 	for name, layout := range map[string]string{"landing": "public", "login": "public", "passkey": "public",
 		"notfound": "app", "overview": "app", "project": "app", "service": "app", "runs": "app", "run": "app",
-		"activity": "app", "incidents": "app", "settings": "app", "machine": "app", "container": "app", "logs": "app", "backups": "app", "existing": "app", "existing-app": "app"} {
+		"activity": "app", "incidents": "app", "settings": "app", "machine": "app", "container": "app", "logs": "app", "backups": "app", "existing": "app", "existing-app": "app", "ask": "app"} {
 		t, err := template.New(name).Funcs(funcs).ParseFS(templateFiles, "templates/"+layout+".html", "templates/parts.html", "templates/"+name+".html")
 		if err != nil {
 			return err
@@ -778,6 +785,9 @@ type settingsData struct {
 	Email      *mailconf.Settings // nil: nobody is emailed
 	EmailHost  bool               // set in the settings file
 	EmailOn    bool               // can be set up here
+	Explain    *explain.Settings  // nil: no language model
+	ExplainOn  bool
+	Models     []explain.Provider
 	Lite       bool
 	GitHubOn   bool
 	GitHubApp  string // slug, once set up
@@ -808,6 +818,12 @@ func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
 		d.EmailOn, d.EmailHost = true, h.Email.OnHost != nil
 		if d.Email, err = h.Email.Get(ctx); err != nil {
 			h.Log.Error("read the email settings", "err", err)
+		}
+	}
+	if h.Explain != nil {
+		d.ExplainOn, d.Models = true, explain.Providers()
+		if d.Explain, err = h.Explain.Get(ctx); err != nil {
+			h.Log.Error("read the language model's settings", "err", err)
 		}
 	}
 	if d.Tokens, err = h.DB.Tokens(ctx); err != nil {
