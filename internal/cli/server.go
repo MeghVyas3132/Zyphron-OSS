@@ -312,6 +312,14 @@ install's settings in --env-file, which the agent and server units read:
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			fl := cmd.Flags()
 			if fl.Changed("profile") || fl.Changed("base-domain") || fl.Changed("quick-start") || fl.Changed("public-ip") {
+				// The installer has written the profile chosen there: only --profile changes it.
+				now, err := readEnvFile(envFile)
+				if err != nil {
+					return fmt.Errorf("read %s: %w", envFile, err)
+				}
+				if p := now["ZYPHRON_PROFILE"]; p != "" && !fl.Changed("profile") {
+					initProfile = p
+				}
 				kv, err := installSettings(initProfile, baseDomain, quickStart, initIP)
 				if err != nil {
 					return err
@@ -359,7 +367,7 @@ install's settings in --env-file, which the agent and server units read:
 		},
 	}
 	initCmd.Flags().StringVar(&agentTokenFile, "agent-token-file", "", "write the agent token to this file (mode 0600) instead of printing it")
-	initCmd.Flags().StringVar(&initProfile, "profile", envOr("ZYPHRON_PROFILE", agent.ProfileFull), "install profile: lite (deploys images only) or full (builds too)")
+	initCmd.Flags().StringVar(&initProfile, "profile", envOr("ZYPHRON_PROFILE", agent.ProfileFull), "install profile: lite (deploys images only) or full (builds too); without it the installer's choice stays")
 	initCmd.Flags().StringVar(&baseDomain, "base-domain", "", "projects answer at <project>.<base-domain> (point <base> and *.<base> at this server)")
 	initCmd.Flags().BoolVar(&quickStart, "quick-start", false, "no DNS yet: projects answer at <project>.<ip>.sslip.io (needs --public-ip)")
 	initCmd.Flags().StringVar(&initIP, "public-ip", "", "this server's public IP address")
