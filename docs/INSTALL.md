@@ -365,6 +365,7 @@ needs: that is what Zyphron judges by.
 ```sh
 zyphron status                 # what runs, what is wrong, how the server is doing
 zyphron top                    # what the server and every app use now
+zyphron services set shop/web --max-replicas 4   # add copies while their CPU is busy
 zyphron slo                    # requests answered in 30 days, and the error budget left
 zyphron ps                     # every container on the server, yours too
 zyphron logs shop/web -f --search error   # what an app writes; container:<name> for any other

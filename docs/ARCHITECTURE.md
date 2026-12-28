@@ -83,6 +83,17 @@ over 1 hour and 5 minutes, or 6 times over 6 hours and 30 minutes, with at least
 10 failures. The server decides when it starts a release: free, in steps, or not
 now. Without a target of the owner's nothing is held back.
 
+**Autoscaling.** For a service with `max_replicas` the server looks every minute
+at the CPU each copy uses. Two minutes at 70% of the limit, or held back by it, add
+the copies that bring it to 50%, at most twice as many; ten minutes in which one
+copy fewer would have stayed under 50% take one away. The two rules leave a gap, so
+it does not swing. Copies are only added while the server has CPU and free memory
+left, and while the largest service can still be released. When another service
+needs that room, the added copies go first. Nothing moves during a release or while
+the caretaker is at work. A new copy gets visitors once it has answered its health
+check. Workers and services with volumes are never scaled. An app that uses up its
+CPU for ten minutes and cannot grow is an incident, with the reason.
+
 **Questions.** The server cannot reach the agent, so the agent waits with a long
 poll for questions: which containers there are, or the latest lines one wrote.
 It answers within 12 seconds. Following a log repeats the question with the time

@@ -94,6 +94,11 @@ Updated at the end of every work session.
   makes releases wait: `--override 'why'` lets one out and is written in the feed; rollbacks, and releases during an open
   incident, always go. `zyphron slo`, `GET /v1/slo`, and a part of the weekly report. Not counted: time the whole server
   was unreachable (only the outside monitor sees that).
+- 2026-12-28, branch `autoscale` (3.5): `max_replicas` adds copies while their CPU is busy and takes them away when
+  quiet, within what the server has left. Load tests on the replica: 53,259 requests while it grew and 28,747 while
+  it shrank, none lost. They also found that one overloaded app took every site down: requests waiting for it used
+  up Caddy's memory. An app may now have 1000 requests open and is refused more at once (a patch in our Caddy). Two
+  apps with 300 requests a second each, for three minutes: the site next to them answered 1000 of 1000.
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   a real server's apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner

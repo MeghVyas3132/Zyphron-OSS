@@ -79,5 +79,5 @@ func (r *OOMRule) Decide(service string, now time.Time, curMB, maxMB, headroomMB
 		r.raised = map[string]time.Time{}
 	}
 	r.raised[service] = now
-	return Decision{Raise: next, Seen: seen, Why: fmt.Sprintf("%s: raised to %d MB (max %d MB)", seen, next, maxMB)}
+	return Decision{Raise: next, Seen: seen, Why: seen}
 }

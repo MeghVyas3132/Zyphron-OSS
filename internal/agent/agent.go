@@ -267,6 +267,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if w, ok := cfg.Proxy.(wildcarder); ok {
 		dns.proxy = w
 	}
+	warm := &warming{rt: cfg.Runtime, probe: cfg.Probe}
 	applyProxy := func(ctx context.Context) error {
 		if cfg.Proxy == nil || !have { // no server plan yet: leave Caddy's config alone
 			return nil
@@ -277,7 +278,7 @@ func Run(ctx context.Context, cfg Config) error {
 		if err := connectEdge(ctx, cfg.Runtime, cfg.Edge, current.ProjectNetworks); err != nil {
 			log.Error("connect Caddy to project networks", "err", err)
 		}
-		routes, err := effectiveRoutes(ctx, cfg.Runtime, current, weights)
+		routes, err := effectiveRoutes(ctx, cfg.Runtime, current, weights, warm)
 		if err != nil {
 			return err
 		}
@@ -713,7 +714,7 @@ func routesHash(r []plan.Route) [32]byte {
 // version containers with the release machine's weights. A route left with no
 // upstream (a first deploy still starting) is left out rather than failing the
 // whole proxy config.
-func effectiveRoutes(ctx context.Context, rt runtime.Runtime, p plan.Plan, weights map[string]map[string]int) ([]plan.Route, error) {
+func effectiveRoutes(ctx context.Context, rt runtime.Runtime, p plan.Plan, weights map[string]map[string]int, warm *warming) ([]plan.Route, error) {
 	if len(p.Services) == 0 {
 		return p.Routes, nil
 	}
@@ -730,6 +731,9 @@ func effectiveRoutes(ctx context.Context, rt runtime.Runtime, p plan.Plan, weigh
 	services := map[string]plan.Service{}
 	for _, s := range p.Services {
 		services[s.ID()] = s
+	}
+	if warm != nil {
+		warm.leaveOut(ctx, services, obs, running)
 	}
 	out := make([]plan.Route, 0, len(p.Routes))
 	for _, r := range p.Routes {

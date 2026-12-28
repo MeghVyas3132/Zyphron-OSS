@@ -107,8 +107,11 @@ func (p Project) Label() string {
 // Service is a deployable app with its releases.
 type Service struct {
 	Name           string
-	Port           int // 0: a worker, no route
-	Replicas       int
+	Port           int       // 0: a worker, no route
+	Replicas       int       // the least there are
+	MaxReplicas    int       // the most the load may ask for; 0: it does not scale
+	Scaled         int       // what the load asks for now
+	ScaledAt       time.Time // since when
 	Strategy       string
 	Policy         *plan.ReleasePolicy // nil: the spec defaults
 	Env            map[string]string
@@ -133,6 +136,11 @@ type Service struct {
 	Candidate      *Release        // release in progress
 	Action         string
 	ActionRevision int64
+}
+
+// Copies is how many copies of each version run now.
+func (s Service) Copies() int {
+	return max(s.Replicas, min(s.Scaled, s.MaxReplicas), 1)
 }
 
 // Release is one built image of a service.
@@ -230,8 +238,11 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 			if !self {
 				use(network)
 			}
-			ps := plan.Service{Project: proj.Name, Name: s.Name, Port: s.Port, Replicas: s.Replicas, HealthPath: s.HealthPath,
+			ps := plan.Service{Project: proj.Name, Name: s.Name, Port: s.Port, Replicas: s.Copies(), HealthPath: s.HealthPath,
 				Strategy: s.Strategy, Action: s.Action, ActionRevision: s.ActionRevision, NoHeal: s.NoHeal}
+			if s.Copies() != s.Replicas && ps.Strategy == "" { // growing is no reason to release in another way
+				ps.Strategy = plan.Service{Replicas: s.Replicas}.EffectiveStrategy()
+			}
 			if s.PreviewPR == 0 {
 				ps.Cron = slices.Clone(s.Cron)
 			}
@@ -386,6 +397,9 @@ func cpus(s Service) float64 {
 	return 1
 }
 
+// CPUs is the CPU limit a service's containers get.
+func CPUs(s Service) float64 { return cpus(s) }
+
 // Memory is the memory limit a service's containers get.
 func Memory(s Service, base Base) int { return memory(s, base) }
 
@@ -411,7 +425,7 @@ func footprint(s Service, base Base) int {
 	if s.Candidate != nil {
 		versions++
 	}
-	return versions * max(s.Replicas, 1) * memory(s, base)
+	return versions * s.Copies() * memory(s, base)
 }
 
 // Admit refuses a deploy of next (a new or changed service in project) when the
@@ -419,7 +433,7 @@ func footprint(s Service, base Base) int {
 // allocatableMB (spec §7.12). The service's running version counts too: during a
 // release both run.
 func Admit(snap Snapshot, project string, next Service, allocatableMB int, base Base) error {
-	need := max(next.Replicas, 1) * memory(next, base)
+	need := next.Copies() * memory(next, base)
 	for _, proj := range snap.Projects {
 		for _, s := range proj.Services {
 			if proj.Name == project && s.Name == next.Name {
@@ -446,6 +460,24 @@ func Fits(snap Snapshot, allocatableMB int, base Base) error {
 	}
 	if need > allocatableMB {
 		return fmt.Errorf("not enough memory: running services would need %d MB of limits, the server can allocate %d MB; lower replicas or a memory limit, or free memory", need, allocatableMB)
+	}
+	return nil
+}
+
+// Room refuses copies the load asks for when, with them, no room would be left to
+// release the largest service there is: a release runs the old and new version.
+func Room(snap Snapshot, allocatableMB int, base Base) error {
+	need, largest := 0, 0
+	for _, proj := range snap.Projects {
+		for _, s := range proj.Services {
+			need += footprint(s, base)
+			if s.PreviewPR == 0 && s.Candidate == nil && s.Stable != nil {
+				largest = max(largest, s.Copies()*memory(s, base))
+			}
+		}
+	}
+	if need+largest > allocatableMB {
+		return fmt.Errorf("the memory left is kept for releases (%d MB of limits in use, %d MB for the largest release, %d MB to hand out)", need, largest, allocatableMB)
 	}
 	return nil
 }
@@ -517,6 +549,18 @@ func CheckService(project string, s Service) error {
 	}
 	if s.SLO != 0 && (s.SLO < 90 || s.SLO > 99.99) {
 		return fmt.Errorf("%w: the share of requests to answer (slo) is 90 to 99.99 percent, or 0 for none", ErrInvalid)
+	}
+	if s.MaxReplicas != 0 {
+		switch {
+		case s.MaxReplicas < max(s.Replicas, 1) || s.MaxReplicas > 20:
+			return fmt.Errorf("%w: the most copies (max_replicas) are 20 and not fewer than the %d it always has, or 0 not to scale", ErrInvalid, max(s.Replicas, 1))
+		case s.Port == 0:
+			return fmt.Errorf("%w: a worker is not scaled by load: two of them may do the same work twice", ErrInvalid)
+		case len(s.Volumes) > 0:
+			return fmt.Errorf("%w: a service with volumes is not scaled by load: its copies would write to the same files", ErrInvalid)
+		case project == SelfProject && s.Name == SelfService:
+			return fmt.Errorf("%w: zyphron/server runs one replica", ErrInvalid)
+		}
 	}
 	if project != SelfProject || s.Name != SelfService {
 		for _, n := range s.Networks {

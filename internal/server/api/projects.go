@@ -34,6 +34,7 @@ type Model interface {
 	Releases(ctx context.Context, project, service string) ([]compile.ReleaseRecord, error)
 	EventsAfter(ctx context.Context, after int64, limit int) ([]compile.StoredEvent, error)
 	LatestPlan(ctx context.Context) (plan.Plan, error)
+	SetScaled(ctx context.Context, project, service string, copies int, at time.Time) error
 	SetMemory(ctx context.Context, project, service string, mb, ceilingMB int) error
 	// LastEventAt is when service last had an event of kind (ok false: never).
 	LastEventAt(ctx context.Context, service, kind string) (at time.Time, ok bool, err error)
@@ -262,7 +263,7 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 	fields := map[string]any{"port": &cfg.Port, "replicas": &cfg.Replicas, "strategy": &cfg.Strategy, "policy": &cfg.Policy,
 		"env": &cfg.Env, "memory_mb": &cfg.MemoryMB, "max_memory_mb": &cfg.MaxMemoryMB, "cpus": &cfg.CPUs, "health_path": &cfg.HealthPath,
 		"release_command": &cfg.ReleaseCommand, "require_tests": &cfg.RequireTests, "volumes": &cfg.Volumes, "command": &cfg.Command,
-		"networks": &cfg.Networks, "cron": &cfg.Cron, "http": &cfg.HTTP, "no_heal": &cfg.NoHeal, "slo": &cfg.SLO}
+		"networks": &cfg.Networks, "cron": &cfg.Cron, "http": &cfg.HTTP, "no_heal": &cfg.NoHeal, "slo": &cfg.SLO, "max_replicas": &cfg.MaxReplicas}
 	if _, ok := raw["hosts"]; ok {
 		writeError(w, http.StatusBadRequest, "custom domains are verified before they are routed: use `zyphron domains add "+project+" <host>`")
 		return
@@ -304,7 +305,7 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if exists && s.allocMB > 0 && (cur.Stable != nil || cur.Candidate != nil) &&
-		(cfg.Replicas != cur.Replicas || cfg.MemoryMB != cur.MemoryMB) {
+		(cfg.Copies() != cur.Copies() || cfg.MemoryMB != cur.MemoryMB) {
 		next := cfg
 		next.Stable, next.Candidate = cur.Stable, cur.Candidate
 		trial := snap

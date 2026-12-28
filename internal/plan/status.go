@@ -22,6 +22,7 @@ type HostReading struct {
 	MemoryTotal     uint64        `json:"memory_total"`
 	MemoryAvailable uint64        `json:"memory_available"`
 	Disks           []DiskReading `json:"disks,omitempty"`
+	CPUs            int           `json:"cpus,omitempty"`
 	CPUPressure     float64       `json:"cpu_pressure"` // percent of the last minute tasks waited for a CPU
 }
 

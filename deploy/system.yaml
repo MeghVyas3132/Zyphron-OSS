@@ -61,6 +61,8 @@ containers:
     # 5.14 and later moves the connections waiting on the old ones over.
     sysctls: {net.ipv4.tcp_migrate_req: "1"}
     memory_mb: 256
+    # Go gives memory back before the limit above would kill Caddy, and with it every site.
+    env: {GOMEMLIMIT: 200MiB}
     restart: unless-stopped
 
   # Image registry for builds. Reachable on the host's loopback (the agent's
