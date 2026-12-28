@@ -1,0 +1,18 @@
+diff --git a/modules/caddyhttp/reverseproxy/reverseproxy.go b/modules/caddyhttp/reverseproxy/reverseproxy.go
+index 10053ca..bb855b1 100644
+--- a/modules/caddyhttp/reverseproxy/reverseproxy.go
++++ b/modules/caddyhttp/reverseproxy/reverseproxy.go
+@@ -665,6 +665,13 @@ func (h *Handler) proxyLoopIteration(r *http.Request, origReq *http.Request, w h
+ 		if proxyErr == nil {
+ 			proxyErr = caddyhttp.Error(http.StatusServiceUnavailable, errNoUpstream)
+ 		}
++		// An overloaded upstream is not one that restarts: requests that wait for
++		// it only pile up in memory, so they are refused at once.
++		for _, u := range upstreams {
++			if u.Healthy() && u.Full() {
++				return true, proxyErr
++			}
++		}
+ 		if !h.LoadBalancing.tryAgain(h.ctx, start, retries, proxyErr, r, h.logger) {
+ 			return true, proxyErr
+ 		}

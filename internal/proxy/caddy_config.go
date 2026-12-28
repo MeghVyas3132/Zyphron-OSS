@@ -168,12 +168,18 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 	return json.Marshal(cfg)
 }
 
+// maxInFlight is how many requests one app may have open at once, over all of its
+// copies; websockets count too. Past it, visitors of that app get a 503.
+// Without it the requests an overloaded app does not answer pile up
+// in Caddy until it runs out of memory, and every other site goes down with it.
+const maxInFlight = 1000
+
 // proxyHandler passes requests to one of ups.
 func proxyHandler(upstreams []plan.Upstream, healthPath string, rules *plan.HTTPRules, upstreamAddr func(service string, port int) string) map[string]any {
 	ups := make([]any, 0, len(upstreams))
 	weights := make([]int, 0, len(upstreams))
 	for _, u := range upstreams {
-		ups = append(ups, map[string]any{"dial": upstreamAddr(u.Service, u.Port)})
+		ups = append(ups, map[string]any{"dial": upstreamAddr(u.Service, u.Port), "max_requests": maxInFlight / len(upstreams)})
 		weights = append(weights, u.Weight)
 	}
 	proxy := map[string]any{
