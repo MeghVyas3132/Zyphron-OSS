@@ -1,7 +1,7 @@
 # Zyphron — Architecture
 
 Status (2026-12-27): phases 0–2 are built, the dashboard included, and released as
-v0.1.0; the components of phases 3–5 (marked *planned* below) are not. This is the
+v0.2.0; the components of phases 3–5 (marked *planned* below) are not. This is the
 overview; the full reasoning is in [design/2026-12-04-zyphron-design.md](design/2026-12-04-zyphron-design.md).
 The older TypeScript architecture is on the deprecated `legacy-typescript` branch.
 

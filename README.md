@@ -14,7 +14,7 @@ guesswork: canary releases that promote or roll themselves back based on real
 error rates and latency, zero-downtime deploys, incidents with timelines, and
 off-server backups that are actually restore-tested.
 
-> **Status (2026-12-27): v0.1.0 is the first release of the Go version.**
+> **Status (2026-12-28): v0.2.0 is the first public release of the Go version.**
 > Deploys, CI/CD, self-judging releases, domains and HTTPS, backups, the dashboard, self-deploy and
 > the tools to move a running server in (phases 0–2) are built and tested on amd64
 > and arm64 against real Docker, Postgres and Caddy. It has not run in
