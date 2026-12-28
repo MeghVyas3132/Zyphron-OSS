@@ -110,6 +110,21 @@ document.addEventListener('htmx:confirm', (e) => {
   dialog.showModal()
 })
 
+// Asking: a suggestion is asked at once, and a question leaves the box when it
+// was answered.
+document.addEventListener('click', (e) => {
+  const s = e.target.closest('[data-suggest]')
+  if (!s) return
+  $('#question').value = s.dataset.suggest
+  $('form[data-ask]').requestSubmit()
+})
+document.addEventListener('htmx:afterRequest', (e) => {
+  if (!e.target.matches('form[data-ask]') || !e.detail.successful) return
+  e.target.elements.question.value = ''
+  $('.form-error', e.target).hidden = true
+  delete e.target.dataset.dirty
+})
+
 // The server reads times in UTC; the owner types them in their own time zone.
 document.addEventListener('htmx:configRequest', (e) => {
   const form = e.target.closest('form')

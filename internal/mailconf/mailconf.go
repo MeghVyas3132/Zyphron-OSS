@@ -22,11 +22,9 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/sealed"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/secret"
-	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 )
-
-const slot = "email"
 
 // Settings say how email is sent, and from and to whom.
 type Settings struct {
@@ -128,28 +126,16 @@ func (s Settings) Send(ctx context.Context, e release.Event) error {
 	return (&notify.Notifier{Mailer: s.Mailer(), From: s.From, To: s.To}).Send(ctx, e)
 }
 
-// Secrets keeps sealed secrets (the database).
-type Secrets interface {
-	PutSecret(ctx context.Context, name string, sealed []byte) error
-	Secret(ctx context.Context, name string) ([]byte, error)
-}
-
-// Sealer seals secrets at rest (secret.Box).
-type Sealer interface {
-	Seal(plain []byte) ([]byte, error)
-	Open(sealed []byte) ([]byte, error)
-}
-
 // Store is the server's copy.
 type Store struct {
-	Secrets Secrets
-	Box     Sealer // nil: nothing can be stored
+	sealed.Value[Settings]
 	// OnHost is set when the settings file on the server has a mailer: it wins.
 	OnHost *Settings
+}
 
-	mu   sync.Mutex
-	read bool
-	now  *Settings
+// NewStore keeps the settings in secrets; without a box none can be made.
+func NewStore(secrets sealed.Secrets, box sealed.Box) *Store {
+	return &Store{Value: sealed.Value[Settings]{Name: "email", Secrets: secrets, Box: box}}
 }
 
 // Get returns the settings in use; nil: none.
@@ -157,65 +143,16 @@ func (s *Store) Get(ctx context.Context) (*Settings, error) {
 	if s.OnHost != nil {
 		return s.OnHost, nil
 	}
-	return s.stored(ctx)
-}
-
-func (s *Store) stored(ctx context.Context) (*Settings, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.read || s.Box == nil {
-		return s.now, nil
-	}
-	sealed, err := s.Secrets.Secret(ctx, slot)
-	if errors.Is(err, compile.ErrNotFound) {
-		s.read = true
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	b, err := s.Box.Open(sealed)
-	if err != nil {
-		return nil, fmt.Errorf("the email settings: %w", err)
-	}
-	var out Settings
-	if err := json.Unmarshal(b, &out); err != nil {
-		return nil, fmt.Errorf("the email settings: %w", err)
-	}
-	if out.From != "" {
-		s.now = &out
-	}
-	s.read = true
-	return s.now, nil
+	return s.Value.Get(ctx)
 }
 
 // Put stores new settings; nil forgets them.
 func (s *Store) Put(ctx context.Context, next *Settings) error {
-	if s.Box == nil {
-		return errors.New("the server has no master key to seal the password with")
-	}
-	v := Settings{}
 	if next != nil {
-		v = *next
-		v.Rev = rand.Text()
+		v := *next
+		v.Rev, next = rand.Text(), &v
 	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	sealed, err := s.Box.Seal(b)
-	if err != nil {
-		return err
-	}
-	if err := s.Secrets.PutSecret(ctx, slot, sealed); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.now, s.read = nil, true; next != nil {
-		s.now = &v
-	}
-	return nil
+	return s.Value.Put(ctx, next)
 }
 
 // Dest is for notify.Notifier.

@@ -21,6 +21,7 @@
     <a href="/app/backups"{{if eq .Nav "backups"}} aria-current="page"{{end}}>Backups</a>
     <a href="/app/incidents"{{if eq .Nav "incidents"}} aria-current="page"{{end}}>Incidents</a>
     <a href="/app/activity"{{if eq .Nav "activity"}} aria-current="page"{{end}}>Activity</a>
+    {{if .Ask}}<a href="/app/ask"{{if eq .Nav "ask"}} aria-current="page"{{end}}>Ask</a>{{end}}
     <a href="/app/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>
   </nav>
   <form method="post" action="/app/logout"><button class="btn" data-variant="ghost" data-size="sm">Log out</button></form>

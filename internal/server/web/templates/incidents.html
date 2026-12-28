@@ -1,9 +1,9 @@
 {{define "body"}}{{with .Data}}
 <div class="page-head"><div><h1>{{if .Open}}{{len .Open}} open incident{{if ne (len .Open) 1}}s{{end}}{{else}}No open incidents{{end}}</h1>
 <p>{{with .Report}}In the last 7 days: {{.Incidents}} incident{{if ne .Incidents 1}}s{{end}}, {{.Restarts}} restart{{if ne .Restarts 1}}s{{end}} of copies that stopped answering, {{.Raises}} memory limit{{if ne .Raises 1}}s{{end}} raised, {{.Images}} old image{{if ne .Images 1}}s{{end}} removed.{{end}}</p></div></div>
-{{if .Open}}<section aria-labelledby="open"><h2 id="open" class="sr-only">Open</h2><ul class="events events-full incidents">{{range .Open}}{{template "incident" .}}{{end}}</ul></section>{{end}}
+{{if .Open}}<section aria-labelledby="open"><h2 id="open" class="sr-only">Open</h2><ul class="events events-full incidents">{{range .Open}}{{template "incident" .}}{{template "explain-it" (and $.Ask .ID)}}{{end}}</ul></section>{{end}}
 <section aria-labelledby="over"><h2 id="over">Over, last 30 days</h2>
-{{if .Over}}<ul class="events events-full incidents">{{range .Over}}{{template "incident" .}}{{end}}</ul>{{else}}<p class="muted">Zyphron checks every copy of every service around the clock. A problem it finds is written here with what it did about it.</p>{{end}}
+{{if .Over}}<ul class="events events-full incidents">{{range .Over}}{{template "incident" .}}{{template "explain-it" (and $.Ask .ID)}}{{end}}</ul>{{else}}<p class="muted">Zyphron checks every copy of every service around the clock. A problem it finds is written here with what it did about it.</p>{{end}}
 </section>
 {{end}}{{end}}
 
@@ -12,4 +12,5 @@
   <div><p><b>{{kindof .Kind}}</b> {{if eq .Service "host"}}this server{{else}}{{.Name}}{{end}} {{template "when" .StartedAt}}{{if momentary .Kind}}{{else if .EndedAt}}, over after {{span .Lasted}}{{else}}, open for {{span .Lasted}}{{end}}</p>
   <p class="event-text">{{sentence .Message}}</p>
   {{if gt (len .Events) 1}}<details id="incident-{{.ID}}"><summary>What happened</summary><ol class="timeline">{{range .Events}}<li><time datetime="{{stamp .At}}">{{clock .At}}</time> <b>{{kindof .Kind}}</b> {{sentence .Message}}</li>{{end}}</ol></details>{{end}}</div>
-</li>{{end}}
+{{end}}
+{{define "explain-it"}}{{if .}}<a class="explain-it" href="/app/ask?incident={{.}}">Explain it</a>{{end}}</li>{{end}}

@@ -277,6 +277,28 @@ ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
 Resend only sends from a domain you have verified with them (DNS records).
 An email that cannot be sent after several tries is recorded in the feed.
 
+## Answers in plain words (optional)
+
+Zyphron works without a language model, and no decision of it is ever made by one. If
+you connect one, it can explain an incident, the logs or the week in plain words, and
+answer questions about the server:
+
+- Dashboard: *Settings*, *Plain-language answers*. Then use *Ask*, or *Explain it* beside
+  an incident.
+- Terminal: `zyphron explain "why did shop/web restart last night?"`
+
+Choose Groq (suggested), OpenAI, OpenRouter, or Ollama on the server itself, which keeps
+everything there. For another service that speaks OpenAI's chat API, put its address in
+the server's settings file as `ZYPHRON_MODEL_URL` and choose it in the list. The key is
+stored encrypted after a test question that holds nothing about your server.
+
+With a question go the state of the server, recent incidents, the week's report and, when
+you name a service, its releases and latest log lines. Values that look like passwords,
+keys and tokens, and email and network addresses, are taken out first. That is done by
+pattern, so a secret an app logs in an unusual form can get through: if your logs hold
+such things, use a model on your own server. The model gets no tools and cannot change
+anything. What it writes can be wrong and is marked as its own.
+
 ## Tokens
 
 The installer makes one owner token for the `zyphron` command. Make another for each

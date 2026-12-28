@@ -26,6 +26,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/explain"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/mailconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
@@ -57,6 +58,7 @@ type Config struct {
 	GitHub    *github.Settings // nil: GitHub is off
 	DNS       *dnsconn.Conn    // nil: Cloudflare cannot be connected
 	Email     *mailconf.Store  // nil: email cannot be set up here
+	Explain   *explain.Store   // nil: no language model can be connected
 	// AllocatableMB is the memory apps may be given in all (0: unknown).
 	AllocatableMB int
 	// Done ends open streams, so a stopping server does not wait for them.
@@ -155,6 +157,7 @@ func New(cfg Config) (http.Handler, error) {
 	app.HandleFunc("GET /app/settings", h.settings)
 	app.HandleFunc("GET /app/stream", h.stream)
 	app.HandleFunc("GET /app/server", h.machine)
+	app.HandleFunc("GET /app/ask", h.askPage)
 	app.HandleFunc("GET /app/existing", h.existing)
 	app.HandleFunc("GET /app/existing/{app}", h.existingApp)
 	app.HandleFunc("GET /app/backups", h.backups)

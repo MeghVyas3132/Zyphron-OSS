@@ -1,0 +1,14 @@
+{{define "body"}}{{with .Data}}
+<div class="page-head"><div><h1>Ask about this server</h1><p>{{.Model}} at {{.Provider}} answers from what Zyphron recorded. It can only read: it cannot change anything, and Zyphron never acts on what it says.</p></div></div>
+<div id="answers" class="answers" data-keep aria-live="polite"></div>
+{{if .Incident}}<div hx-post="/app/ask" hx-vals='{"incident":"{{.Incident}}"}' hx-trigger="load" hx-target="#answers" hx-swap="beforeend" hx-indicator="#thinking" data-keep></div>{{end}}
+<form hx-post="/app/ask" hx-target="#answers" hx-swap="beforeend" hx-indicator="#thinking" data-ask class="ask" data-keep>
+  <input type="hidden" name="earlier" id="earlier">
+  <div class="field"><label for="question">Your question</label><textarea class="textarea" id="question" name="question" rows="2" required maxlength="1000" placeholder="Why was my shop slow last night?…"></textarea></div>
+  {{template "error"}}<div class="form-end"><button type="submit" class="btn">Ask</button><span id="thinking" class="htmx-indicator muted" role="status">Reading what is known…</span></div>
+</form>
+<div class="actions suggestions">{{range .Suggestions}}<button class="btn" data-variant="outline" data-size="sm" data-suggest="{{.}}">{{.}}</button>{{end}}</div>
+<p class="muted">Your question and what Zyphron knows about it, log lines too, are sent to {{.Provider}}. Passwords, keys, and email and network addresses are taken out first.</p>
+{{end}}{{end}}
+{{define "answer"}}<article class="answer"><h2>{{.Question}}</h2>{{range .Lines}}<p>{{.}}</p>{{end}}<p class="muted">Written by {{.Model}}, which can be wrong. Incidents and Activity hold the facts.</p></article>
+<input type="hidden" name="earlier" id="earlier" value="{{.Earlier}}" hx-swap-oob="true">{{end}}

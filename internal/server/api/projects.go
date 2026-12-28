@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/explain"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/mailconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
@@ -58,6 +59,7 @@ type Config struct {
 	Adopted       AdoptStore      // nil: no adopted containers (needs Model)
 	DNS           *dnsconn.Conn   // the connection to Cloudflare; nil: none can be made
 	Email         *mailconf.Store // nil: email cannot be set up here
+	Explain       *explain.Store  // nil: no language model can be connected
 	Ops           OpsStore        // nil: no status, incidents and report (needs Model)
 	// PreviewGone runs (in the background) after a preview or service is removed:
 	// deleting its images.

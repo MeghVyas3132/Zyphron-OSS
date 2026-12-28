@@ -661,6 +661,76 @@ paths:
             application/json:
               schema: {type: object}
         '401': {$ref: '#/components/responses/Error'}
+  /v1/explain:
+    get:
+      operationId: explainStatus
+      summary: 'The language model that answers questions, if one is connected'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Explain'}
+        '401': {$ref: '#/components/responses/Error'}
+    put:
+      operationId: connectExplain
+      summary: 'Connect a language model; it is tried first, with nothing of this server'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                provider: {type: string, description: 'groq (default), openai, openrouter, ollama, or custom for the address in ZYPHRON_MODEL_URL on the server'}
+                model: {type: string}
+                key: {type: string}
+      responses:
+        '200':
+          description: Connected
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Explain'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: disconnectExplain
+      summary: 'Disconnect the language model'
+      x-token: owner
+      responses:
+        '204': {description: Disconnected}
+        '401': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: explain
+      summary: 'Ask a question; the answer comes from recorded facts, and nothing acts on it'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                question: {type: string, maxLength: 1000}
+                incident: {type: integer, description: Explain this incident}
+                earlier: {type: string, description: The exchange before this one}
+      responses:
+        '200':
+          description: Answered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  answer: {type: string}
+                  model: {type: string}
+                  provider: {type: string}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
   /v1/tokens:
     get:
       operationId: listTokens
@@ -1308,6 +1378,12 @@ components:
         application/json:
           schema: {type: object, properties: {error: {type: string}}}
   schemas:
+    Explain:
+      type: object
+      properties:
+        set: {type: boolean}
+        provider: {type: string}
+        model: {type: string}
     Email:
       type: object
       properties:

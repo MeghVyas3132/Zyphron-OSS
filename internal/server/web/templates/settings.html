@@ -22,6 +22,18 @@
     {{template "error"}}<div class="form-end"><button type="submit" class="btn">Send a test and save</button></div>
   </form></details>{{end}}
 </section>{{end}}
+{{if .ExplainOn}}<section aria-labelledby="explain"><h2 id="explain">Plain-language answers</h2>
+  {{with .Explain}}<p><a href="/app/ask">Ask</a> is answered by <b>{{.Model}}</b> at {{.Name}}.</p>
+  <div class="form-end"><button class="btn" data-variant="outline" data-size="sm" hx-post="/app/settings/explain/remove" hx-swap="none" hx-confirm="Nothing else changes: no part of Zyphron depends on it." data-title="Disconnect the language model?" data-yes="Disconnect">Disconnect</button></div>
+  {{else}}<p>Off, and nothing depends on it. A language model can explain incidents, logs and reports in plain words and answer questions. It only reads: it cannot change anything here.</p>
+  <p class="muted">What it explains is sent to the provider you choose, without passwords, keys, and email and network addresses.</p>
+  <form hx-post="/app/settings/explain" hx-swap="none" class="form-grid">
+    <div class="field"><label for="x-provider">Provider</label><select class="select" id="x-provider" name="provider">{{range .Models}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
+    <div class="field"><label for="x-key">API key</label><input class="input" id="x-key" name="key" type="password" autocomplete="off" aria-describedby="x-key-help"><p id="x-key-help">Stored encrypted.</p></div>
+    <div class="field"><label for="x-model">Model</label><input class="input" id="x-model" name="model" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Groq: {{(index .Models 0).Model}}…"></div>
+    {{template "error"}}<div class="form-end"><button type="submit" class="btn">Try it and connect</button></div>
+  </form>{{end}}
+</section>{{end}}
 <section aria-labelledby="tokens"><div class="section-head"><h2 id="tokens">Tokens</h2><button class="btn" data-variant="outline" data-size="sm" data-open="new-token">Create a token</button></div>
   <p class="muted">For the command line and for other programs. An owner token may do everything this dashboard can.</p>
   <ul class="rows">{{range .Tokens}}<li><b class="grow">{{or .Name (tokenof .Kind)}}</b><span class="muted">Made {{template "when" .CreatedAt}}, {{with .LastUsedAt}}last used {{template "when" .}}{{else}}not used yet{{end}}</span>{{if eq .Kind "owner"}}<button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/tokens/{{.ID}}/revoke" hx-swap="none" hx-confirm="Whatever uses it is refused from then on.{{if not .Name}} It may be the one the installer made, which the zyphron command on the server uses.{{end}}" data-title="Revoke {{or .Name "this token"}}?" data-yes="Revoke token">Revoke</button>{{end}}</li>{{end}}</ul>
