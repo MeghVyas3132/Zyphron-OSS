@@ -221,3 +221,4 @@ say "       --base-domain <your-domain>                  (point <your-domain> an
 say "     or --quick-start --public-ip <this-server's-ip> (no DNS yet: <project>.<ip>.sslip.io)"
 say "     (prints the owner token once; the agent picks its token up by itself)"
 say "  3. sudo systemctl enable --now zyphron-server"
+say "  4. sudo zyphron server passkey                    (a link that lets you into the dashboard)"

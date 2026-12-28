@@ -102,6 +102,9 @@ type Config struct {
 	// Certs checks the certificates Caddy serves for the plan's hosts, a
 	// minute after start and then daily. Nil: no check.
 	Certs *CertChecker
+	// Door lets Caddy reach the server, for the dashboard's address. Nil: that
+	// address is not served.
+	Door *Door
 
 	// Server jobs (pipeline tests).
 	JobDir        string        // scratch copies of checkouts (default: <state dir>/jobs)
@@ -325,6 +328,13 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		if m := current.Monitoring; m != nil && m.Host != "" && cfg.Monitor != nil && cfg.Monitor.Running() {
 			routes = append(slices.Clone(routes), plan.Route{Hosts: []string{m.Host}, Upstreams: []plan.Upstream{{Service: observe.Grafana, Port: observe.GrafanaPort, Weight: 1}}})
+		}
+		if d := current.Dashboard; d != nil && cfg.Door != nil {
+			if err := cfg.Door.Open(ctx, cfg.ServerURL); err != nil {
+				log.Error("the dashboard is not reachable at its address", "host", d.Host, "err", err)
+			} else {
+				routes = append(slices.Clone(routes), dashboardRoute(*d))
+			}
 		}
 		h := routesHash(routes)
 		if dns.sync(ctx, current.DNS) {
@@ -684,6 +694,9 @@ func Run(ctx context.Context, cfg Config) error {
 				var hosts []string
 				for _, r := range current.Routes {
 					hosts = append(hosts, r.Hosts...)
+				}
+				if d := current.Dashboard; d != nil && cfg.Door != nil && !slices.Contains(hosts, d.Host) {
+					hosts = append(hosts, d.Host)
 				}
 				// Off the loop: a handshake per host can take a while.
 				go func(hosts []string) {

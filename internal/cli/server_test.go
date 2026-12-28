@@ -237,3 +237,14 @@ func TestDashboardAddressFromInstallSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicHost(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://Zyphron.example": "zyphron.example", "https://ops.example.com/": "ops.example.com",
+		"http://localhost:7800": "", "https://ops.example.com:8443": "", "": "",
+	} {
+		if got := publicHost(in); got != want {
+			t.Errorf("publicHost(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

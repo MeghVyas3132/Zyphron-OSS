@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -154,6 +155,10 @@ func (pb *publisher) build(ctx context.Context, owner *plan.Plan, edit func(*com
 	}
 	if out.Monitoring != nil {
 		tellApps(out.Services)
+	}
+	if h := pb.base.Dashboard; h != "" {
+		// www needs a certificate too: only where one covers every name.
+		out.Dashboard = &plan.Dashboard{Host: h, WWW: h == pb.base.Domain && out.DNS != nil && out.DNS.Domain == h}
 	}
 	return out, nil
 }
@@ -599,6 +604,44 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 		evs = []compile.StoredEvent{}
 	}
 	writeJSON(w, http.StatusOK, evs)
+}
+
+// DomainAdded says when a custom domain waits for its first check.
+func (r Releaser) DomainAdded() <-chan struct{} { return r.s.domainAdded }
+
+// Refresh publishes the plan again if this server compiles another one than the
+// latest: after an update, or a change of the install's settings.
+func (r Releaser) Refresh(ctx context.Context) error {
+	r.s.pub.mu.Lock()
+	defer r.s.pub.mu.Unlock()
+	p, err := r.s.pub.build(ctx, nil, nil)
+	if err != nil {
+		return err
+	}
+	rev, err := r.s.store.LatestRevision(ctx)
+	if err != nil {
+		return err
+	}
+	if rev > 0 {
+		latest, err := r.s.model.LatestPlan(ctx)
+		if err != nil {
+			return err
+		}
+		latest.Revision = 0
+		was, err := json.Marshal(latest)
+		if err != nil {
+			return err
+		}
+		is, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(was, is) {
+			return nil
+		}
+	}
+	_, err = r.s.pub.publish(ctx, nil)
+	return err
 }
 
 // Republish recompiles the plan from the model, for changes made outside the

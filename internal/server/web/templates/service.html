@@ -94,7 +94,7 @@
     <div class="field"><label for="repo">GitHub repository</label><input class="input" id="repo" name="repo" type="text" autocomplete="off" spellcheck="false" value="{{.Repo}}" placeholder="owner/name…"></div>
     <div class="field"><label for="branch">Deploy pushes to</label><input class="input" id="branch" name="branch" type="text" autocomplete="off" spellcheck="false" value="{{or .Branch "main"}}"></div>
     {{template "error"}}<div class="form-end"><button type="submit" class="btn">Save repository</button><p class="muted">Empty the repository to unlink it.</p></div>
-  </form>{{else}}<p class="muted">GitHub is off on this server. Start it with <code>--public-url</code>, then connect GitHub in <a href="/app/settings">Settings</a>.</p>{{end}}
+  </form>{{else}}<p class="muted">GitHub is off on this server. Give the dashboard a public address, then connect GitHub in <a href="/app/settings">Settings</a>.</p>{{end}}
 </details>{{end}}
 
 <details class="group"><summary>Cron jobs <span class="muted">{{len .Service.Cron}}</span></summary>

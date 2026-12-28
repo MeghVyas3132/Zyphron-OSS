@@ -45,7 +45,7 @@ func newAgentCmd() *cobra.Command {
 	var dnsSettingsPath, dnsSecretPath, masterKeyPath, dnsDir string
 	var mail mailSettings
 	var ballastFloor int
-	var internalListen, backupConfig string
+	var internalListen, backupConfig, serverSocket string
 	var diskPaths []string
 	var heal, clean bool
 	cmd := &cobra.Command{
@@ -76,10 +76,18 @@ func newAgentCmd() *cobra.Command {
 			if caddyAdmin != "" {
 				cfg.DNS = &dnsconf.Keeper{Paths: dnsconf.Paths{Settings: dnsSettingsPath, Secret: dnsSecretPath, Key: masterKeyPath}, Dir: dnsDir, Refused: caddyLacks(system, dnsDir)}
 				cfg.Proxy = &proxy.Applier{
-					Client:       proxy.Client{Admin: caddyAdmin},
-					UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
+					Client: proxy.Client{Admin: caddyAdmin},
+					UpstreamAddr: func(s string, p int) string {
+						if s == agent.DashboardUpstream {
+							return "unix/" + serverSocket
+						}
+						return fmt.Sprintf("%s:%d", s, p)
+					},
 					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
 						AutoHTTPS: autoHTTPS, ACME: acme, CloudflareRanges: cloudflareRanges(), InternalListen: internalListen, AskListen: askListen, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
+				}
+				if serverSocket != "" {
+					cfg.Door = &agent.Door{Path: serverSocket, Log: log}
 				}
 				cfg.AccessLog = accessLog
 				if caddyProbe != "" && caddyProbeListen != "" {
@@ -144,6 +152,7 @@ func newAgentCmd() *cobra.Command {
 	f.StringVar(&caddyListen, "caddy-admin-listen", defaultCaddyAdminListen, "Caddy admin listen address as Caddy sees it")
 	f.StringVar(&caddyProbe, "caddy-probe", defaultCaddyProbe, `Caddy's readiness-probe endpoint as the agent reaches it ("" = container health only)`)
 	f.StringVar(&caddyProbeListen, "caddy-probe-listen", defaultCaddyProbeListen, "Caddy's readiness-probe listen address as Caddy sees it (never a public address)")
+	f.StringVar(&serverSocket, "caddy-server-socket", "/run/zyphron/caddy/server/http.sock", `where Caddy reaches the server for the dashboard's address: a socket the agent makes, at the same path on the host and in the Caddy container ("" = that address is not served)`)
 	f.IntVar(&httpPort, "caddy-http-port", 80, "port Caddy serves HTTP on")
 	f.IntVar(&httpsPort, "caddy-https-port", 443, "port Caddy serves HTTPS on")
 	f.StringVar(&accessLog, "caddy-access-log", "/var/log/zyphron/caddy/access.log",

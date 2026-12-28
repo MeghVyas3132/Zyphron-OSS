@@ -41,6 +41,9 @@ func (s *server) free(ctx context.Context, snap compile.Snapshot, label, project
 	if owner := compile.HostOwner(snap, s.pub.base, host, project); owner != "" {
 		return fmt.Errorf("%s %w: %s answers there", host, errInUse, owner)
 	}
+	if host == s.pub.base.Dashboard && project != compile.SelfProject {
+		return fmt.Errorf("%s %w: this dashboard answers there", host, errInUse)
+	}
 	if host == s.monitoringHost(ctx) {
 		return fmt.Errorf("%s %w: Zyphron's monitoring answers there", host, errInUse)
 	}
@@ -273,7 +276,7 @@ func (s *server) createApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.github == nil {
-		writeError(w, http.StatusConflict, "GitHub is off on this server: start it with --public-url")
+		writeError(w, http.StatusConflict, "GitHub is off: it cannot reach this server. Give the dashboard a public address, or set ZYPHRON_PUBLIC_URL")
 		return
 	}
 	if !github.ValidRepo(b.Repo) {

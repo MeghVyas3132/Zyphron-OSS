@@ -22,6 +22,15 @@ type Plan struct {
 	DNS *DNS `json:"dns,omitempty"`
 	// Monitoring turns the optional monitoring programs on; nil: off.
 	Monitoring *Monitoring `json:"monitoring,omitempty"`
+	// Dashboard is where Caddy serves Zyphron's server; nil: nowhere (it is
+	// kept private, or runs as a service with a route of its own).
+	Dashboard *Dashboard `json:"dashboard,omitempty"`
+}
+
+// Dashboard is the public address of Zyphron's server.
+type Dashboard struct {
+	Host string `json:"host"`
+	WWW  bool   `json:"www,omitempty"` // www.<Host> leads there too
 }
 
 // Monitoring is how the monitoring programs run. The agent asks for Grafana's

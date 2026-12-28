@@ -184,6 +184,16 @@ func newServerCmd() *cobra.Command {
 			if err := sealEnv(ctx, d, keyFile, log); err != nil {
 				return err
 			}
+			// Known before the first plan: the agent makes Caddy serve it.
+			if dashboardURL == "" {
+				dashboardURL = web.DefaultURL(base, listen)
+			}
+			base.Dashboard = publicHost(dashboardURL)
+			if publicURL == "" && base.Dashboard != "" && !lite && !cmd.Flags().Changed("public-url") {
+				if _, err := os.Stat(keyFile); err == nil {
+					publicURL = "https://" + base.Dashboard
+				}
+			}
 			gh, err := gitHubSettings(publicURL, keyFile, d, log)
 			if err != nil {
 				return err
@@ -214,6 +224,9 @@ func newServerCmd() *cobra.Command {
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
 			runner.Releaser, runner.Preview, runner.SetDetected = releaser, releaser.Preview, d.SetDetected
+			if err := releaser.Refresh(ctx); err != nil {
+				log.Error("publish the plan at start", "err", err)
+			}
 			go domainPoller(base, d, listeners, releaser, log).Run(ctx)
 			go (&watchdog.Watchdog{Store: d, Feed: recordAndNotify(d, listeners, log), Log: log, Open: openKinds(d)}).Run(ctx)
 			go api.RunBurn(ctx, d, recordAndNotify(d, listeners, log), log)
@@ -228,11 +241,10 @@ func newServerCmd() *cobra.Command {
 			}
 			cfg := web.Config{DB: d, API: handler, Base: base, URL: dashboardURL, NoLanding: noLanding, Lite: lite, GitHub: gh, DNS: dns,
 				Email: emails, Explain: models, AllocatableMB: allocatable(allocMB), Done: ctx.Done(), Log: log}
-			if cfg.URL == "" {
-				cfg.URL = web.DefaultURL(base, listen)
-				if base.Domain != "" && base.Domain != "localhost" {
-					cfg.AlsoURLs = []string{"https://" + base.Host("zyphron")} // Zyphron's own project
-				}
+			// Zyphron as a service of its own answers at its project's address too.
+			// Otherwise that is any app's, and must not ask for the owner's passkey.
+			if os.Getenv("ZYPHRON_SELF_RELEASE") != "" && dashboardURL == "https://"+base.Domain {
+				cfg.AlsoURLs = []string{"https://" + base.Host("zyphron")}
 			}
 			pages, err := web.New(cfg)
 			if err != nil {
@@ -276,7 +288,7 @@ func newServerCmd() *cobra.Command {
 	addMailFlags(cmd.Flags(), &mail)
 	cmd.Flags().StringVar(&mail.events, "mail-events", os.Getenv("ZYPHRON_MAIL_EVENTS"), "comma-separated event kinds that email; x.* matches a prefix (default: promoted, rolled back, failed, incidents, domain.unrouted, resource.raised, host pressure, certificates)")
 	cmd.Flags().StringVar(&registryURL, "registry", "http://127.0.0.1:5000", "the image registry builds push to; old images are deleted after each promotion (empty: no retention)")
-	cmd.Flags().StringVar(&publicURL, "public-url", "", "https URL GitHub reaches this server at (turns on the GitHub App and webhooks)")
+	cmd.Flags().StringVar(&publicURL, "public-url", os.Getenv("ZYPHRON_PUBLIC_URL"), "https URL GitHub reaches this server at, for the GitHub App and webhooks (default the dashboard's; \"\" turns GitHub off) (or ZYPHRON_PUBLIC_URL)")
 	cmd.Flags().StringVar(&keyFile, "master-key-file", defaultMasterKey, "key that encrypts stored credentials (written by server init)")
 	cmd.Flags().StringVar(&pipe.buildkit, "buildkit", "unix:///run/zyphron/buildkit/buildkitd.sock", "BuildKit daemon that builds images")
 	cmd.Flags().StringVar(&pipe.sources, "sources", "/var/lib/zyphron/sources", "where checkouts live during a run (the agent's --job-sources)")
@@ -666,7 +678,7 @@ func (p pipelineSettings) runner(ctx context.Context, d *db.DB, gh *github.Setti
 // master key to seal the app's credentials with.
 func gitHubSettings(publicURL, masterKeyFile string, d *db.DB, log *slog.Logger) (*github.Settings, error) {
 	if publicURL == "" {
-		log.Info("no --public-url: GitHub is off")
+		log.Info("no public address: GitHub is off")
 		return nil, nil
 	}
 	u, err := url.Parse(publicURL)
@@ -678,6 +690,16 @@ func gitHubSettings(publicURL, masterKeyFile string, d *db.DB, log *slog.Logger)
 		return nil, fmt.Errorf("GitHub needs the master key (zyphron server init writes it): %w", err)
 	}
 	return &github.Settings{Secrets: d, Box: box}, nil
+}
+
+// publicHost is the host of a dashboard URL that Caddy serves: https, on the
+// standard port.
+func publicHost(dashboard string) string {
+	u, err := url.Parse(dashboard)
+	if err != nil || u.Scheme != "https" || u.Port() != "" {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 // hookStore is the webhook's view of the database and the app.
@@ -861,7 +883,7 @@ func domainPoller(base compile.Base, d *db.DB, n api.Notifier, rel api.Releaser,
 	} else {
 		log.Warn("no --public-ip: custom domains verify only by CNAME to <project>.<domain>")
 	}
-	return &domains.Poller{Store: d, Verifier: v, Log: log, Publish: rel.Republish, Feed: recordAndNotify(d, n, log)}
+	return &domains.Poller{Store: d, Verifier: v, Log: log, Publish: rel.Republish, Added: rel.DomainAdded(), Feed: recordAndNotify(d, n, log)}
 }
 
 // recordAndNotify puts events the server raises itself in the feed, then

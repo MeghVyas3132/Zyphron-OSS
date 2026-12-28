@@ -73,6 +73,12 @@ func (s *server) addDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	label := s.label(r.Context(), project)
+	defer func() {
+		select {
+		case s.domainAdded <- struct{}{}:
+		default: // one check is due already
+		}
+	}()
 	made, note := s.makeRecord(r.Context(), project, label, host)
 	s.audit(r, "domain.add", map[string]any{"project": project, "service": b.Service, "host": host, "record_made": made})
 	why := "waiting for DNS: create the record below; Zyphron checks every minute"

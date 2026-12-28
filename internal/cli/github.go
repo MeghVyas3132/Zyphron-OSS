@@ -16,7 +16,7 @@ func newGitHubCmd() *cobra.Command {
 browser signed in to GitHub: it creates a private app with read access to code
 and write access to checks, deployments and pull request comments, then hands
 its credentials back to the server, which stores them encrypted.
-The server must be reachable from GitHub at its --public-url.`,
+The server must be reachable from GitHub at the dashboard's address.`,
 		Args: cobra.NoArgs,
 	}
 	c := ownerFlags(setup)
