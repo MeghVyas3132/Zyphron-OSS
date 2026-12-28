@@ -74,6 +74,9 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		mux.Handle("POST /v1/agent/resources", s.auth("agent", s.raiseMemory))
 		if cfg.Ops != nil {
 			s.ops = cfg.Ops
+			mux.Handle("POST /v1/agent/metrics", s.auth("agent", s.putMetrics))
+			mux.Handle("GET /v1/metrics", s.auth("owner", s.metrics))
+			mux.Handle("GET /v1/usage", s.auth("owner", s.usage))
 			mux.Handle("GET /v1/status", s.auth("owner", s.status))
 			mux.Handle("GET /v1/incidents", s.auth("owner", s.incidents))
 			mux.Handle("GET /v1/report", s.auth("owner", s.report))

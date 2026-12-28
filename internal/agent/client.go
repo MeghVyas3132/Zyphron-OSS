@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/usage"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
@@ -169,4 +170,20 @@ func (c Client) JobResult(ctx context.Context, id string, res plan.JobResult) er
 		return fmt.Errorf("job result: %s", resp.Status)
 	}
 	return nil
+}
+
+// PostMetrics sends minutes of metric points to the server.
+func (c Client) PostMetrics(ctx context.Context, ps []plan.MetricPoint) error {
+	resp, err := c.do(ctx, http.MethodPost, "/v1/agent/metrics", ps, 20*time.Second)
+	if err != nil {
+		return fmt.Errorf("post metrics: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusNoContent:
+		return nil
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		return fmt.Errorf("post metrics: %w: %s", usage.ErrRefused, resp.Status)
+	}
+	return fmt.Errorf("post metrics: %s", resp.Status)
 }

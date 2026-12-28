@@ -25,6 +25,9 @@ type OpsStore interface {
 	AgentStatus(ctx context.Context) (plan.Status, error)
 	AgentLastSeen(ctx context.Context) (at time.Time, ever bool, err error)
 	WatchHeartbeat(ctx context.Context) ([]byte, time.Time, error)
+	PutMetrics(ctx context.Context, ps []plan.MetricPoint) error
+	Metrics(ctx context.Context, subject string, from, to time.Time, step time.Duration) ([]plan.MetricPoint, error)
+	LatestMetrics(ctx context.Context, now time.Time, age time.Duration) ([]plan.MetricPoint, error)
 }
 
 // AgentLateAfter is how long an agent may be quiet before it counts as gone.

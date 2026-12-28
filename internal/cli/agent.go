@@ -14,6 +14,7 @@ import (
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/usage"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
@@ -100,6 +101,7 @@ func newAgentCmd() *cobra.Command {
 				cfg.Certs = &agent.CertChecker{Addr: fmt.Sprintf("127.0.0.1:%d", httpsPort)}
 			}
 			cfg.Pressure = &resources.Pressure{Host: resources.ProcHost{}, Paths: diskPaths, StatePath: filepath.Join(filepath.Dir(state), "host.json")}
+			cfg.Usage = &usage.Recorder{Paths: diskPaths}
 			if heal {
 				cfg.Care = &agent.Caretaker{}
 			}

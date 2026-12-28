@@ -500,6 +500,49 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Status"}
         '401': {$ref: '#/components/responses/Error'}
+  /v1/usage:
+    get:
+      operationId: usage
+      summary: 'What the server and every container use: the last minute measured'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/MetricPoint'}}
+        '401': {$ref: '#/components/responses/Error'}
+  /v1/metrics:
+    get:
+      operationId: metrics
+      summary: 'What one thing used and served over time; steps without a reading are missing'
+      x-token: owner
+      parameters:
+        - {name: of, in: query, description: 'host (the default), <project>/<service> or container:<name>', schema: {type: string}}
+        - {name: last, in: query, description: 'how far back: 90m, 24h (the default), 7d, up to 366d', schema: {type: string}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {of: {type: string}, from: {type: string, format: date-time}, to: {type: string, format: date-time}, step_s: {type: integer}, points: {type: array, items: {$ref: '#/components/schemas/MetricPoint'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+  /v1/agent/metrics:
+    post:
+      operationId: putMetrics
+      summary: 'Store minutes the agent measured; ones already stored stay'
+      x-token: agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: array, items: {$ref: '#/components/schemas/MetricPoint'}}
+      responses:
+        '204':
+          description: Done
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
   /v1/incidents:
     get:
       operationId: listIncidents
@@ -829,6 +872,33 @@ components:
         application/json:
           schema: {type: object, properties: {error: {type: string}}}
   schemas:
+    MetricPoint:
+      type: object
+      description: One subject in one step. Amounts are totals of the step, levels are averages.
+      properties:
+        at: {type: string, format: date-time}
+        subject: {type: string, description: 'host, s/<service id> or c/<container>'}
+        cpu: {type: number, description: cores}
+        cpu_max: {type: number}
+        throttled: {type: number, description: seconds held back by the CPU limit}
+        mem: {type: integer, description: bytes}
+        mem_max: {type: integer}
+        mem_limit: {type: integer}
+        net_rx: {type: integer}
+        net_tx: {type: integer}
+        disk_read: {type: integer}
+        disk_write: {type: integer}
+        copies: {type: integer}
+        restarts: {type: integer}
+        oom: {type: integer}
+        requests: {type: integer}
+        errors: {type: integer, description: 5xx answers}
+        latency: {type: array, items: {type: integer}, description: histogram (sent by the agent only)}
+        p50_ms: {type: number}
+        p95_ms: {type: number}
+        disk_used: {type: integer}
+        disk_total: {type: integer}
+        pressure: {type: number, description: percent of the time tasks waited for a CPU}
     Strategy:
       type: string
       enum: ['', blue-green, canary, rolling, recreate]

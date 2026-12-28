@@ -268,6 +268,8 @@ func (d *DB) Prune(ctx context.Context, now time.Time) (int64, error) {
 		{`delete from run_logs where at < $1`, now.Add(-KeepLogs)},
 		{`delete from runs where created_at < $1 and status not in (` + activeStatuses + `)`, now.Add(-KeepEvents)},
 		{`delete from jobs where finished_at < $1`, now.Add(-KeepLogs)}, // with their logs
+		{`delete from metrics_minute where at < $1`, now.Add(-KeepMinutes)},
+		{`delete from metrics_hour where at < $1`, now.Add(-KeepHours)},
 		{`delete from audit_log where at < $1`, now.Add(-KeepAudit)},
 		{`delete from plan_revisions where revision <= (select max(revision) from plan_revisions) - $1`, KeepPlans},
 	} {

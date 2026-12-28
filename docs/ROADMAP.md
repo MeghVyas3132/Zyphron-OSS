@@ -82,7 +82,7 @@ host upkeep checks, cleanup, the weekly report.
   certificate. A new app asks for its subdomain and suggests the repository's name;
   names in use are refused. Custom domains get their record made when the token
   covers them, and are shown the record otherwise.
-- [ ] **3.2 Metrics history.** CPU, memory, disk, network and restarts per container
+- [x] **3.2 Metrics history.** CPU, memory, disk, network and restarts per container
   and host; requests, errors and latency per app. Fine detail for a short time,
   hourly summaries for a year, in Zyphron's Postgres.
 - [ ] **3.3 See everything.** Live host and container pages, charts, app logs with

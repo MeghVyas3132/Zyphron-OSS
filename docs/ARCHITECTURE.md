@@ -42,7 +42,8 @@ The older TypeScript architecture is on the deprecated `legacy-typescript` branc
 | Registry | zot | images, with retention that pins rollback images |
 | Dashboard | server-rendered HTML (`html/template`), htmx, Server-Sent Events, Basecoat on Tailwind CSS | `internal/server/web`; assets are built in `web/` and committed, so neither running nor building Zyphron needs Node |
 | Telemetry pipeline *(planned)* | OpenTelemetry Collector (contrib) | OTLP from apps, container logs |
-| Metrics *(planned)* | Prometheus + Grafana | per-app and per-release metrics |
+| Metrics | agent (cgroup v2, `/proc`, Caddy's access log) + Postgres | what the host and every container used and served: minutes for a week, hours for a year |
+| Prometheus + Grafana *(planned)* | optional, one switch | for those who want them |
 | Logs *(planned)* | VictoriaLogs | log search |
 | Traces *(planned)* | Jaeger v2 | distributed tracing |
 | Load tests *(planned)* | k6 | stress testing from the dashboard |
@@ -64,7 +65,15 @@ and an email.
 **Canary analysis.** Caddy writes JSON access logs that include the chosen
 upstream. The agent turns them into per-version request rate, 5xx rate and p95
 latency, compares the new version with the stable one and with absolute limits,
-and decides at each step. It also exports these as Prometheus metrics.
+and decides at each step.
+
+**Metrics history.** Every 10 seconds the agent reads the kernel's counters of
+each running container and of the machine, and adds them up to one point per
+subject and minute. Minutes are files on the agent's disk until the server has
+stored them, so a server that is down for up to two days leaves no hole. Latency
+is a histogram with fixed buckets: minutes, copies and hours add up exactly, and
+percentiles are read from the sum. The server adds minutes up to hours every ten
+minutes; doing it twice changes nothing.
 
 **Custom domain.** Owner adds a hostname → Zyphron shows the DNS record → polls
 DNS (A/AAAA at the server's addresses, or a CNAME to the project's name) → the

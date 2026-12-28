@@ -75,6 +75,12 @@ Updated at the end of every work session.
   chosen and changed, checked against what answers inside and outside Zyphron; an app from a repository in one step
   (`zyphron apps create`, "New app"), with its port found by the build; custom domains get their record made when the
   token covers them. Tested against a stand-in for Cloudflare's API, never yet against Cloudflare itself.
+- 2026-12-28, branch `metrics` (3.2): the agent reads the kernel's counters every 10 s and keeps a point a minute for
+  the host, each service (all copies together, across releases) and every other container: CPU, memory, disk, network,
+  restarts, kills for want of memory; requests, errors and a latency histogram per service from Caddy's log. Points wait on
+  disk while the server is away (two days). Postgres keeps minutes for a week and hours for a year. `zyphron top`,
+  `zyphron metrics`, `GET /v1/usage` and `/v1/metrics`. Compared with `docker stats` on the replica: the same memory;
+  100 requests sent, 100 counted. Not built: charts in the dashboard (3.3); requests of adopted containers.
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   a real server's apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner
