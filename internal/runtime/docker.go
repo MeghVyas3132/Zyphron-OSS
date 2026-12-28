@@ -91,7 +91,7 @@ func (d *Docker) List(ctx context.Context) ([]Observed, error) {
 		}
 		o := Observed{
 			ID: s.ID, Name: name, Image: s.Image, Labels: s.Labels,
-			Running: s.State == container.StateRunning,
+			Running: s.State == container.StateRunning, State: string(s.State), Status: s.Status,
 		}
 		if s.NetworkSettings != nil {
 			o.Networks = slices.Sorted(maps.Keys(s.NetworkSettings.Networks))

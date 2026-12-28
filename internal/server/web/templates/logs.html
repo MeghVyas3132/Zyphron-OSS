@@ -1,0 +1,12 @@
+{{define "body"}}{{with .Data}}{{$last := .Last}}
+<nav class="crumbs" aria-label="Where you are"><a href="{{.Back}}">{{.Name}}</a></nav>
+<div class="page-head"><h1>Logs</h1></div>
+<form class="log-form" method="get" action="/app/logs" role="search"><input type="hidden" name="of" value="{{.Of}}">
+  <div class="field"><label for="search">Lines with</label><input class="input" id="search" name="search" type="search" maxlength="200" autocomplete="off" spellcheck="false" value="{{.Search}}" placeholder="Any text…"></div>
+  <div class="field"><label for="last">From the last</label><select class="select" id="last" name="last">{{range .Spans}}<option value="{{.Key}}"{{if eq .Key $last}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>
+  <button type="submit" class="btn">Show</button>
+  <label class="check"><input type="checkbox" class="input" id="follow" checked> Follow</label>
+</form>
+<p class="muted" id="log-note" role="status" data-keep></p>
+<div class="log" id="log" data-keep data-app-logs="{{.Stream}}" tabindex="0" role="log" aria-label="Output of {{.Name}}"><p class="log-empty">Reading…</p></div>
+{{end}}{{end}}

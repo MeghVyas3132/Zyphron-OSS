@@ -89,7 +89,8 @@ func (r *Recorder) Request(s metrics.Sample) {
 	t.p.Latency[b]++
 }
 
-func subjectOf(o runtime.Observed) string {
+// SubjectOf is what o's numbers are kept under, "" for a job's container.
+func SubjectOf(o runtime.Observed) string {
 	if o.Labels[runtime.LabelRelease] != "" && o.Labels[runtime.LabelService] != "" {
 		return plan.ServiceSubject(o.Labels[runtime.LabelService])
 	}
@@ -109,7 +110,7 @@ func (r *Recorder) Read(ctx context.Context, now time.Time) []plan.MetricPoint {
 	}
 	var rs []reading
 	for _, o := range cs {
-		if subject := subjectOf(o); o.Running && subject != "" {
+		if subject := SubjectOf(o); o.Running && subject != "" {
 			if c, ok := f.container(o.ID); ok {
 				rs = append(rs, reading{o.ID, subject, c})
 			}
@@ -132,7 +133,7 @@ func (r *Recorder) Read(ctx context.Context, now time.Time) []plan.MetricPoint {
 			r.names = map[string]named{}
 		}
 		for _, o := range cs {
-			if s := subjectOf(o); s != "" {
+			if s := SubjectOf(o); s != "" {
 				r.names[o.Name] = named{s, now}
 			}
 		}

@@ -512,6 +512,73 @@ paths:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/MetricPoint'}}
         '401': {$ref: '#/components/responses/Error'}
+  /v1/containers:
+    get:
+      operationId: containers
+      summary: 'Every container on the server now, running or not (asked of the agent)'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ContainerInfo'}}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/logs:
+    get:
+      operationId: logs
+      summary: 'The latest lines a service or container wrote (asked of the agent)'
+      x-token: owner
+      parameters:
+        - {name: of, in: query, required: true, description: '<project>/<service> or container:<name>', schema: {type: string}}
+        - {name: last, in: query, description: 'how far back: 15m, 1h (the default), 7d', schema: {type: string}}
+        - {name: search, in: query, description: only lines with this text, schema: {type: string, maxLength: 200}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 2000, default: 200}}
+        - {name: after, in: query, description: only lines after this time, schema: {type: string, format: date-time}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LogAnswer'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/agent/asks:
+    get:
+      operationId: nextAsk
+      summary: 'Wait for a question from the owner'
+      x-token: agent
+      parameters:
+        - {name: wait, in: query, required: true, schema: {type: integer, minimum: 0, maximum: 60}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {id: {type: string}, logs: {type: object}}}
+        '204':
+          description: Nobody asked
+        '401': {$ref: '#/components/responses/Error'}
+  /v1/agent/asks/{id}:
+    post:
+      operationId: putAnswer
+      summary: 'Answer a question'
+      x-token: agent
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {error: {type: string}, containers: {type: array, items: {$ref: '#/components/schemas/ContainerInfo'}}, logs: {$ref: '#/components/schemas/LogAnswer'}}}
+      responses:
+        '204':
+          description: Done
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /v1/metrics:
     get:
       operationId: metrics
@@ -872,6 +939,23 @@ components:
         application/json:
           schema: {type: object, properties: {error: {type: string}}}
   schemas:
+    ContainerInfo:
+      type: object
+      properties:
+        name: {type: string}
+        subject: {type: string, description: what its metrics are kept under}
+        image: {type: string}
+        state: {type: string, description: 'running, exited, restarting, ...'}
+        status: {type: string, description: 'the same with since when and its health'}
+        managed: {type: boolean, description: run by Zyphron}
+    LogAnswer:
+      type: object
+      properties:
+        lines:
+          type: array
+          items: {type: object, properties: {at: {type: string, format: date-time}, container: {type: string}, stderr: {type: boolean}, text: {type: string}}}
+        more: {type: boolean, description: there are older lines in that time}
+        unread: {type: boolean, description: a search stopped before the beginning of that time}
     MetricPoint:
       type: object
       description: One subject in one step. Amounts are totals of the step, levels are averages.

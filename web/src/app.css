@@ -225,6 +225,33 @@
   .stations li[data-mode='stop']::after { background: var(--stop); border-color: var(--stop); }
   .stations b { font-family: var(--label); }
   .stations span { color: var(--ink-soft); font-size: 0.9375rem; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); gap: 1.75rem 2rem; }
+  .chart { min-width: 0; }
+  .chart figcaption { display: grid; line-height: 1.35; }
+  .chart figcaption b { font-family: var(--label); }
+  .chart-read { color: var(--ink-soft); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+  .chart-read[data-at] { color: var(--ink); }
+  .plot { position: relative; margin-top: 0.5rem; }
+  .plot svg { display: block; width: 100%; height: 6rem; overflow: visible; touch-action: pan-y; }
+  .plot path { vector-effect: non-scaling-stroke; fill: none; }
+  .plot-top { position: absolute; top: 0.125rem; left: 0; padding-inline-end: 0.25rem; background: var(--enamel); color: var(--ink-soft); font-size: 0.8125rem; line-height: 1.2; pointer-events: none; }
+  .plot .grid { stroke: var(--rule); stroke-width: 1; }
+  .plot .trace { stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .plot .fill { fill: var(--ink); fill-opacity: 0.08; }
+  .plot .limit { stroke: var(--stop); stroke-width: 1.5; stroke-dasharray: 5 4; }
+  .plot .cross { stroke: var(--ink-soft); stroke-width: 1; }
+  .chart[data-bad] .trace { stroke: var(--stop); }
+  .chart[data-bad] .fill { fill: var(--stop); }
+  .plot-x { display: flex; justify-content: space-between; margin-top: 0.25rem; color: var(--ink-soft); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+  .charts + .numbers { margin-top: 1.5rem; }
+  .numbers .table-container { max-height: 28rem; overflow: auto; }
+  .numbers th[scope='row'] { font-weight: 400; white-space: nowrap; }
+  .log-form { display: grid; grid-template-columns: minmax(0, 24rem) 11rem auto auto; justify-content: start; align-items: end; gap: 0.75rem 1rem; }
+  .log-form .check { height: 2.375rem; }
+  #log-note:empty { display: none; }
+  .log p.line-out { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 1rem; }
+  .log .line-out time { color: #93a79d; white-space: nowrap; }
+  .log .line-out span { white-space: pre-wrap; overflow-wrap: anywhere; }
   .section-head + .log { margin-top: -1.75rem; }
   .log { max-height: 70vh; min-height: 12rem; overflow: auto; overscroll-behavior: contain; padding: 1rem 1.25rem; background: #0f1b17; color: #dfe7de; border-radius: 3px; font: 400 0.875rem/1.6 var(--mono); }
   .log h3 { margin: 1rem 0 0.25rem; font: 700 1rem var(--label); color: var(--lit); }
@@ -248,5 +275,8 @@
   .stations li { padding: 0 0 0 2.25rem; }
   .stations li::before { display: none; }
   .facts > div { grid-template-columns: minmax(0, 1fr); }
+  .log-form { grid-template-columns: minmax(0, 1fr) auto; }
+  .log-form .field { grid-column: 1 / -1; }
+  .log p.line-out { grid-template-columns: minmax(0, 1fr); }
   .compare :is(th, td) { padding: 0.375rem 0.5rem; }
 }

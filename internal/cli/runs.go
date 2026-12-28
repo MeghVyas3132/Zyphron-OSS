@@ -86,14 +86,23 @@ func newRunsCmd() *cobra.Command {
 }
 
 func newLogsCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "logs <run>", Short: "Show a pipeline run's output", Args: cobra.ExactArgs(1)}
+	cmd := &cobra.Command{Use: "logs <run> | <project>/<service> | container:<name>",
+		Short: "Show the output of a pipeline run, a service or any container", Args: cobra.ExactArgs(1)}
 	c := ownerFlags(cmd)
 	var follow bool
 	var poll time.Duration
-	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing until the run ends (fails if the run did not pass)")
+	var app appLogs
+	cmd.Flags().StringVar(&app.last, "last", "1h", "of a service or container: how far back (15m, 24h, 7d)")
+	cmd.Flags().StringVar(&app.search, "search", "", "of a service or container: only lines with this text")
+	cmd.Flags().IntVar(&app.limit, "lines", 200, "of a service or container: at most this many lines, the latest")
+	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing; for a run until it ends (fails if the run did not pass)")
 	cmd.Flags().DurationVar(&poll, "poll", time.Second, "how often to ask for more output when following")
 	_ = cmd.Flags().MarkHidden("poll")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if isApp(args[0]) {
+			app.of, app.follow, app.poll = args[0], follow, 2*poll
+			return app.print(cmd, c)
+		}
 		id := url.PathEscape(args[0])
 		w := &stepWriter{out: cmd.OutOrStdout()}
 		var after int64

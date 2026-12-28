@@ -73,12 +73,14 @@ func (h *handler) parse() error {
 		"status":    statusName,
 		"b64":       func(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) },
 		"version":   func() string { return version.Version },
+		"bytes":     func(b int64) string { return bytesOf(float64(b)) },
+		"cores":     coresOf,
 		"add":       func(a, b int) int { return a + b },
 	}
 	h.pages = map[string]*template.Template{}
 	for name, layout := range map[string]string{"landing": "public", "login": "public", "passkey": "public",
 		"notfound": "app", "overview": "app", "project": "app", "service": "app", "runs": "app", "run": "app",
-		"activity": "app", "incidents": "app", "settings": "app"} {
+		"activity": "app", "incidents": "app", "settings": "app", "machine": "app", "container": "app", "logs": "app"} {
 		t, err := template.New(name).Funcs(funcs).ParseFS(templateFiles, "templates/"+layout+".html", "templates/parts.html", "templates/"+name+".html")
 		if err != nil {
 			return err
@@ -556,6 +558,7 @@ func (h *handler) project(w http.ResponseWriter, r *http.Request) {
 type serviceData struct {
 	line
 	Service     compile.Service
+	History     charts
 	MemoryMB    int
 	Releases    []compile.ReleaseRecord
 	Events      []compile.StoredEvent
@@ -640,6 +643,10 @@ func (h *handler) service(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Repo, d.Branch, err = h.DB.RepoFor(ctx, project, name); err != nil {
 		h.oops(w, "read the repository", err)
+		return
+	}
+	if d.History, err = h.history(r, plan.ServiceSubject(project+"-"+name), project+"/"+name); err != nil {
+		h.oops(w, "read the measurements", err)
 		return
 	}
 	h.show(w, "service", project+"/"+name, "overview", d)

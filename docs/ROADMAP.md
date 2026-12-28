@@ -85,7 +85,7 @@ host upkeep checks, cleanup, the weekly report.
 - [x] **3.2 Metrics history.** CPU, memory, disk, network and restarts per container
   and host; requests, errors and latency per app. Fine detail for a short time,
   hourly summaries for a year, in Zyphron's Postgres.
-- [ ] **3.3 See everything.** Live host and container pages, charts, app logs with
+- [x] **3.3 See everything.** Live host and container pages, charts, app logs with
   search, for adopted containers too; the same in the CLI.
 - [ ] **3.4 SLOs and error budgets.** Targets per app, burn-rate incidents, releases
   that slow down or wait when the budget is low, recorded overrides, SLA reports.
