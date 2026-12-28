@@ -5,6 +5,8 @@ Documentation=https://github.com/MeghVyas3132/Zyphron-OSS
 # server serves /healthz as 503 with the reason and retries every 2 s.
 After=network-online.target zyphron-agent.service
 Wants=network-online.target
+# Never give up starting it: systemd would after five quick failures.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
