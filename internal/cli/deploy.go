@@ -10,7 +10,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
-const takeHelp = "take the address although something outside Zyphron uses it (an app being moved in)"
+const takeHelp = "take the address although something outside Zyphron, or a route of your own plan, uses it (an app being moved in)"
 
 func newProjectsCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "projects", Short: "Manage projects"}

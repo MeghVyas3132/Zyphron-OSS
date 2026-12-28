@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -45,7 +46,7 @@ func newAgentCmd() *cobra.Command {
 	var dnsSettingsPath, dnsSecretPath, masterKeyPath, dnsDir string
 	var mail mailSettings
 	var ballastFloor int
-	var internalListen, backupConfig string
+	var internalListen, backupConfig, serverSocket string
 	var diskPaths []string
 	var heal, clean bool
 	cmd := &cobra.Command{
@@ -66,6 +67,9 @@ func newAgentCmd() *cobra.Command {
 			}
 			defer func() { _ = rt.Close() }()
 			rt.IPv6Network = edgeNetwork(system)
+			if len(diskPaths) == 0 {
+				diskPaths = []string{dataRoot(ctx, rt), "/var/lib/zyphron"}
+			}
 			// The token file may not exist yet (before `zyphron server init`): the agent
 			// then enforces system components only and picks the token up when it appears.
 			cfg := agent.Config{ServerURL: server, TokenFile: tokenFile, StatePath: state,
@@ -76,10 +80,18 @@ func newAgentCmd() *cobra.Command {
 			if caddyAdmin != "" {
 				cfg.DNS = &dnsconf.Keeper{Paths: dnsconf.Paths{Settings: dnsSettingsPath, Secret: dnsSecretPath, Key: masterKeyPath}, Dir: dnsDir, Refused: caddyLacks(system, dnsDir)}
 				cfg.Proxy = &proxy.Applier{
-					Client:       proxy.Client{Admin: caddyAdmin},
-					UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
+					Client: proxy.Client{Admin: caddyAdmin},
+					UpstreamAddr: func(s string, p int) string {
+						if s == agent.DashboardUpstream {
+							return "unix/" + serverSocket
+						}
+						return fmt.Sprintf("%s:%d", s, p)
+					},
 					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
 						AutoHTTPS: autoHTTPS, ACME: acme, CloudflareRanges: cloudflareRanges(), InternalListen: internalListen, AskListen: askListen, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
+				}
+				if serverSocket != "" {
+					cfg.Door = &agent.Door{Path: serverSocket, Log: log}
 				}
 				cfg.AccessLog = accessLog
 				if caddyProbe != "" && caddyProbeListen != "" {
@@ -144,6 +156,7 @@ func newAgentCmd() *cobra.Command {
 	f.StringVar(&caddyListen, "caddy-admin-listen", defaultCaddyAdminListen, "Caddy admin listen address as Caddy sees it")
 	f.StringVar(&caddyProbe, "caddy-probe", defaultCaddyProbe, `Caddy's readiness-probe endpoint as the agent reaches it ("" = container health only)`)
 	f.StringVar(&caddyProbeListen, "caddy-probe-listen", defaultCaddyProbeListen, "Caddy's readiness-probe listen address as Caddy sees it (never a public address)")
+	f.StringVar(&serverSocket, "caddy-server-socket", "/run/zyphron/caddy/server/http.sock", `where Caddy reaches the server for the dashboard's address: a socket the agent makes, at the same path on the host and in the Caddy container ("" = that address is not served)`)
 	f.IntVar(&httpPort, "caddy-http-port", 80, "port Caddy serves HTTP on")
 	f.IntVar(&httpsPort, "caddy-https-port", 443, "port Caddy serves HTTPS on")
 	f.StringVar(&accessLog, "caddy-access-log", "/var/log/zyphron/caddy/access.log",
@@ -160,12 +173,29 @@ func newAgentCmd() *cobra.Command {
 	f.IntVar(&ballastFloor, "ballast-floor-percent", defFloor, "keep host memory use at least this percent of total with a ballast that yields to real use (0: off); for hosts that reclaim idle machines (or ZYPHRON_BALLAST_FLOOR_PERCENT)")
 	f.BoolVar(&heal, "care", true, "watch live services: restart a copy that stops answering, and report what a restart does not fix")
 	f.BoolVar(&clean, "clean-images", true, "remove images this agent pulled once nothing has needed them for a week (a day while the disk is filling)")
-	f.StringSliceVar(&diskPaths, "watch-disk", []string{"/var/lib/docker", "/var/lib/zyphron"}, "filesystems to warn about when under 10 % free")
+	f.StringSliceVar(&diskPaths, "watch-disk", nil, "filesystems to warn about when under 10 % free (default where Docker keeps its data, and /var/lib/zyphron)")
 	f.StringVar(&internalListen, "caddy-internal-listen", os.Getenv("ZYPHRON_CADDY_INTERNAL_LISTEN"), "with the server in a container (self-deploy): where Caddy serves the server's route for the agent, e.g. :7800, published on 127.0.0.1:7800 (or ZYPHRON_CADDY_INTERNAL_LISTEN)")
 	f.StringVar(&acme.CA, "acme-ca", os.Getenv("ZYPHRON_ACME_CA"), "ACME directory URL certificates come from (default: Let's Encrypt, then ZeroSSL) (or ZYPHRON_ACME_CA)")
 	f.StringVar(&acme.Email, "acme-email", os.Getenv("ZYPHRON_ACME_EMAIL"), "contact for the ACME account: certificate expiry notices (or ZYPHRON_ACME_EMAIL)")
 	cmd.AddCommand(newAgentUpgradeCmd())
 	return cmd
+}
+
+// dataRoot is where Docker keeps images and volumes; its default place when it
+// does not answer (at boot, before Docker is up).
+func dataRoot(ctx context.Context, rt *runtime.Docker) string {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	for {
+		if root, err := rt.DataRoot(ctx); err == nil && root != "" {
+			return root
+		}
+		select {
+		case <-ctx.Done():
+			return "/var/lib/docker"
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func cloudflareRanges() []string {

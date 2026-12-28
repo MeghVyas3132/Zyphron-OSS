@@ -199,6 +199,8 @@ install_zyphron() {
   [[ -s $ZYPHRON_TOKEN_FILE ]] || fail "no owner token in: $(cat $work/init.out)"
   systemctl enable -q --now zyphron-server
   until_ok 60 "Zyphron's server" curl -fs http://127.0.0.1:7800/healthz
+  # Through Caddy, past the host's firewall; the rehearsal's authority asks for no proof.
+  until_ok 60 "the dashboard's address" dashboard 127.0.0.1 8444
   clean "installed; every site still on the old edge"
 }
 ports() { # beside|real
@@ -218,6 +220,7 @@ open(p, "w").write(yaml.safe_dump(d, sort_keys=False))
 PY
 }
 component() { docker ps --filter label=zyphron.system=true --filter "label=zyphron.service=$1" --format '{{.Names}}'; }
+dashboard() { curl -fsS -m 3 --resolve "zyphron.test:$2:$1" "https://zyphron.test:$2/healthz"; }
 caddy_publishes() { [[ $(docker port "$(component zyphron-caddy)" 443/tcp) == *":$1"* ]]; }
 postgres_ready() { docker exec "$(component zyphron-postgres)" pg_isready -h 127.0.0.1 -U zyphron; }
 
@@ -286,6 +289,7 @@ PY
 }
 handover() {
   $work/release/deploy/edge-handover/handover.sh switch
+  until_ok 10 "the dashboard on the copy" dashboard $V4 443
   sleep 3
   $work/release/deploy/edge-handover/handover.sh drain
   docker stop -t 30 edge-caddy-1 >/dev/null
@@ -293,6 +297,7 @@ handover() {
   until_ok 60 "Zyphron's Caddy on the real ports" caddy_publishes 443
   $work/release/deploy/edge-handover/handover.sh finish
   sleep 3
+  until_ok 10 "the dashboard behind the real ports" dashboard $V4 443
   clean "Zyphron's Caddy owns ports 80 and 443"
 }
 cert() { echo | openssl s_client -connect 127.0.0.1:$2 -servername $1.example.test 2>/dev/null | openssl x509 -noout -fingerprint; }

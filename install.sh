@@ -4,6 +4,7 @@
 #   curl -fsSLO https://raw.githubusercontent.com/MeghVyas3132/Zyphron-OSS/main/install.sh && sh install.sh
 #   sh install.sh --dry-run            # print every step, change nothing
 #   sh install.sh --version v0.2.1     # a specific release
+#   sh install.sh --version main       # the newest change that passed every check, not a release
 #   sh install.sh --profile lite       # deploys images only: no BuildKit, no registry (default: full)
 #   sh install.sh --require-signature  # refuse unsigned releases now and on every agent upgrade (needs cosign)
 #   sh install.sh --release-url <url>  # a mirror: releases at <url>/<version>/<file>, also used by upgrades
@@ -40,7 +41,7 @@ while [ $# -gt 0 ]; do
     --profile) [ $# -ge 2 ] || die "--profile needs a value"; PROFILE=$2; shift ;;
     --require-signature) REQUIRE_SIG=1 ;;
     --release-url) [ $# -ge 2 ] || die "--release-url needs a value"; RELEASE_URL=${2%/}; shift ;;
-    -h | --help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,16p' "$0"; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
   shift
@@ -78,7 +79,9 @@ else
   die "curl or wget is required"
 fi
 
-# 2. Version.
+# 2. Version, the directory it is in, and the workflow that signs it.
+dir=""
+signer='release\.yml@refs/tags/v'
 if [ -z "$VERSION" ]; then
   if [ "$DRY_RUN" -eq 1 ]; then
     VERSION="vX.Y.Z"
@@ -89,6 +92,12 @@ if [ -z "$VERSION" ]; then
     [ -n "$VERSION" ] || die "could not find the latest release; pass --version"
     say "2. version: $VERSION"
   fi
+elif [ "$VERSION" = main ] && [ "$DRY_RUN" -eq 0 ]; then
+  VERSION=v$(fetch_stdout "$RELEASE_URL/main-build/version.txt") || die "there is no build of main at $RELEASE_URL"
+  printf '%s\n' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-main\.[0-9]+$' || die "main-build does not name a version"
+  dir=main-build
+  signer='main\.yml@refs/heads/main$'
+  say "2. version: $VERSION, the newest build of main"
 else
   say "2. version: $VERSION"
 fi
@@ -98,7 +107,7 @@ case "$RELEASE_URL" in
   https://*) ;;
   *) die "--release-url must be https://, not $RELEASE_URL" ;;
 esac
-base="$RELEASE_URL/$VERSION"
+base="$RELEASE_URL/${dir:-$VERSION}"
 if [ "$REQUIRE_SIG" -eq 1 ] && ! command -v cosign >/dev/null 2>&1; then
   die "--require-signature needs cosign on the PATH: https://docs.sigstore.dev/cosign/system_config/installation/"
 fi
@@ -123,7 +132,7 @@ if [ "$DRY_RUN" -eq 0 ]; then
   if command -v cosign >/dev/null 2>&1; then
     fetch "$base/checksums.txt.sigstore.json" "$tmp/checksums.txt.sigstore.json"
     cosign verify-blob --bundle "$tmp/checksums.txt.sigstore.json" \
-      --certificate-identity-regexp "^https://github\\.com/$REPO/\\.github/workflows/release\\.yml@refs/tags/v" \
+      --certificate-identity-regexp "^https://github\\.com/$REPO/\\.github/workflows/$signer" \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
       "$tmp/checksums.txt" >/dev/null 2>&1 || die "signature check failed for checksums.txt"
     say "   signature verified with cosign"
@@ -212,3 +221,4 @@ say "       --base-domain <your-domain>                  (point <your-domain> an
 say "     or --quick-start --public-ip <this-server's-ip> (no DNS yet: <project>.<ip>.sslip.io)"
 say "     (prints the owner token once; the agent picks its token up by itself)"
 say "  3. sudo systemctl enable --now zyphron-server"
+say "  4. sudo zyphron server passkey                    (a link that lets you into the dashboard)"

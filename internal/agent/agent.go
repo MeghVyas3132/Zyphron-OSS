@@ -102,6 +102,9 @@ type Config struct {
 	// Certs checks the certificates Caddy serves for the plan's hosts, a
 	// minute after start and then daily. Nil: no check.
 	Certs *CertChecker
+	// Door lets Caddy reach the server, for the dashboard's address. Nil: that
+	// address is not served.
+	Door *Door
 
 	// Server jobs (pipeline tests).
 	JobDir        string        // scratch copies of checkouts (default: <state dir>/jobs)
@@ -326,6 +329,13 @@ func Run(ctx context.Context, cfg Config) error {
 		if m := current.Monitoring; m != nil && m.Host != "" && cfg.Monitor != nil && cfg.Monitor.Running() {
 			routes = append(slices.Clone(routes), plan.Route{Hosts: []string{m.Host}, Upstreams: []plan.Upstream{{Service: observe.Grafana, Port: observe.GrafanaPort, Weight: 1}}})
 		}
+		if d := current.Dashboard; d != nil && cfg.Door != nil {
+			if err := cfg.Door.Open(ctx, cfg.ServerURL); err != nil {
+				log.Error("the dashboard is not reachable at its address", "host", d.Host, "err", err)
+			} else {
+				routes = append(slices.Clone(routes), dashboardRoute(*d))
+			}
+		}
 		h := routesHash(routes)
 		if dns.sync(ctx, current.DNS) {
 			proxyOK = false
@@ -382,8 +392,7 @@ func Run(ctx context.Context, cfg Config) error {
 		adopt = &adoptState{}
 	}
 	var adoptedSeen map[string]plan.ObservedAdopted
-	apply := func() {
-		// Adopted containers first: a route to one needs it on Caddy's network.
+	followAdopted := func() {
 		if ad, ok := cfg.Runtime.(runtime.Adopter); ok && have {
 			var evs []release.Event
 			evs, adoptedSeen = adopt.pass(ctx, cfg.Runtime, ad, current.Adopted)
@@ -397,6 +406,9 @@ func Run(ctx context.Context, cfg Config) error {
 				log.Error("save what was reported about adopted containers", "err", err)
 			}
 		}
+	}
+	apply := func() {
+		followAdopted() // first: a route to one needs it on Caddy's network
 		effective, conflicts := MergeSystem(cfg.System, current)
 		// Without a server plan only system components are touched, so an empty,
 		// missing or unreadable state file never removes apps.
@@ -483,6 +495,14 @@ func Run(ctx context.Context, cfg Config) error {
 		OOMKills(context.Context) <-chan runtime.OOMKill
 	}); ok {
 		kills = src.OOMKills(ctx)
+	}
+	// `docker compose up` replaces an adopted container by one that is not on
+	// Caddy's network: its visitors must not wait for the next pass.
+	var starts <-chan runtime.Started
+	if src, ok := cfg.Runtime.(interface {
+		Starts(context.Context) <-chan runtime.Started
+	}); ok {
+		starts = src.Starts(ctx)
 	}
 	oom := &oomHandler{Rule: resources.NewOOMRule(), Headroom: hostHeadroomMB,
 		Raise: func(ctx context.Context, service string, mb int, why string) error {
@@ -685,12 +705,23 @@ func Run(ctx context.Context, cfg Config) error {
 				for _, r := range current.Routes {
 					hosts = append(hosts, r.Hosts...)
 				}
+				if d := current.Dashboard; d != nil && cfg.Door != nil && !slices.Contains(hosts, d.Host) {
+					hosts = append(hosts, d.Host)
+				}
 				// Off the loop: a handshake per host can take a while.
 				go func(hosts []string) {
 					if err := queue.Put(cfg.Certs.Check(ctx, hosts)); err != nil {
 						log.Error("queue events", "err", err)
 					}
 				}(hosts)
+			}
+		case st, ok := <-starts:
+			if !ok {
+				starts = nil
+				continue
+			}
+			if slices.ContainsFunc(current.Adopted, func(a plan.Adopted) bool { return isAdopted(a, st) }) {
+				followAdopted()
 			}
 		case k, ok := <-kills:
 			if !ok {

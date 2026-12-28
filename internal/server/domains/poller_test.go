@@ -134,3 +134,27 @@ func TestPollerRechecksVerifiedRarely(t *testing.T) {
 	}
 	_ = netip.Addr{}
 }
+
+type countStore struct{ asked chan struct{} }
+
+func (c countStore) Domains(context.Context) ([]Domain, error) {
+	c.asked <- struct{}{}
+	return nil, nil
+}
+func (countStore) SetDomainStatus(context.Context, string, string, string, time.Time) error {
+	return nil
+}
+
+// A new domain is not left waiting for the next minute.
+func TestPollerChecksANewDomainAtOnce(t *testing.T) {
+	added, asked := make(chan struct{}, 1), make(chan struct{})
+	p := Poller{Store: countStore{asked}, Added: added}
+	go p.Run(t.Context())
+	<-asked // the check at start
+	added <- struct{}{}
+	select {
+	case <-asked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("not checked")
+	}
+}

@@ -31,6 +31,7 @@ type Base struct {
 	OtherIPs        []netip.Addr // its further public addresses (dual stack): custom domains may point at any
 	Network         string       // Caddy's network; each project gets its own next to it (ProjectNetwork)
 	DefaultMemoryMB int          // memory limit for services that set none
+	Dashboard       string       // the public host of Zyphron's own server; "" keeps it private
 	Self            SelfHost     // the host side of Zyphron's own server container (zero: an install's defaults)
 }
 

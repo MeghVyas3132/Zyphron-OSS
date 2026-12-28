@@ -239,6 +239,10 @@ start_copy() {
   if [[ -n $(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/zyphron/caddy"}}{{.Source}}{{end}}{{end}}' "$EDGE") ]]; then
     secrets=(--mount "type=bind,source=/var/lib/zyphron/caddy,target=/var/lib/zyphron/caddy,readonly")
   fi
+  # Zyphron's own address: the directory, as the agent makes the socket in it anew.
+  if [[ -d /run/zyphron/caddy/server ]]; then
+    secrets+=(--mount "type=bind,source=/run/zyphron/caddy/server,target=/run/zyphron/caddy/server")
+  fi
   docker create --name "$TEMP" --label "$TAG=true" --restart unless-stopped --memory 512m \
     --log-opt max-size=10m --log-opt max-file=2 "${sysctls[@]}" \
     --network "name=$first,gw-priority=1" \

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
 // Adopting puts the container in the plan; the agent's first report records
@@ -123,6 +125,30 @@ func TestDomainTakesOverTheOwnersRoute(t *testing.T) {
 		t.Fatal("the verified domain still goes to the old container")
 	}
 	e.call("DELETE", "/v1/projects/demo/domains/shop.example.com", "", http.StatusNoContent)
+	if got := first(); got != "old-web-1" {
+		t.Fatalf("after the undo: %s", got)
+	}
+}
+
+// The same for a name under the base domain, which is a project's address.
+func TestAddressTakesOverTheOwnersRoute(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	e.call("POST", "/v1/projects/demo/adopted", `{"name":"old-web-1"}`, http.StatusCreated)
+	e.call("PUT", "/v1/plan", `{"containers":[],"routes":[{"hosts":["old.zyphron.test"],"upstreams":[{"service":"old-web-1","port":80,"weight":1}]}]}`, http.StatusCreated)
+	rel, _ := e.rel.CreateRelease(context.Background(), "demo", "web", "web:1", "")
+	e.promote(rel)
+	first := func() string {
+		t.Helper()
+		rs := e.plan().Routes
+		return rs[slices.IndexFunc(rs, func(r plan.Route) bool { return slices.Contains(r.Hosts, "old.zyphron.test") })].Upstreams[0].Service
+	}
+	e.call("PUT", "/v1/projects/demo/address", `{"subdomain":"old"}`, http.StatusConflict) // not by accident
+	e.call("PUT", "/v1/projects/demo/address", `{"subdomain":"old","take":true}`, http.StatusOK)
+	if got := first(); got != "demo-web" {
+		t.Fatalf("still served by %s", got)
+	}
+	e.call("PUT", "/v1/projects/demo/address", `{"subdomain":"demo"}`, http.StatusOK)
 	if got := first(); got != "old-web-1" {
 		t.Fatalf("after the undo: %s", got)
 	}

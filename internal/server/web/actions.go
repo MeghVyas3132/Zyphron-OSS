@@ -526,7 +526,7 @@ func (h *handler) connectGitHub(w http.ResponseWriter, r *http.Request) {
 		SetupURL string `json:"setup_url"`
 	}
 	if code != http.StatusOK || json.Unmarshal(b, &out) != nil {
-		h.refuse(w, http.StatusConflict, "GitHub is off: start the server with --public-url")
+		h.refuse(w, http.StatusConflict, "GitHub is off: it cannot reach this server. Give the dashboard a public address, or set ZYPHRON_PUBLIC_URL")
 		return
 	}
 	u := out.SetupURL

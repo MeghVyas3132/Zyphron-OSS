@@ -31,8 +31,9 @@ func checkLabel(label string) error {
 }
 
 // free checks that label is free for project. What Zyphron itself serves is
-// always refused; a name used outside Zyphron is not with take, for an app that
-// is being moved in.
+// always refused. With take, for an app that is being moved in, a name used
+// outside Zyphron is not, nor one of the owner's plan: the project's route goes
+// before that one, which answers again when the project gives the name back.
 func (s *server) free(ctx context.Context, snap compile.Snapshot, label, project string, take bool) error {
 	if err := checkLabel(label); err != nil {
 		return err
@@ -41,8 +42,14 @@ func (s *server) free(ctx context.Context, snap compile.Snapshot, label, project
 	if owner := compile.HostOwner(snap, s.pub.base, host, project); owner != "" {
 		return fmt.Errorf("%s %w: %s answers there", host, errInUse, owner)
 	}
+	if host == s.pub.base.Dashboard && project != compile.SelfProject {
+		return fmt.Errorf("%s %w: this dashboard answers there", host, errInUse)
+	}
 	if host == s.monitoringHost(ctx) {
 		return fmt.Errorf("%s %w: Zyphron's monitoring answers there", host, errInUse)
+	}
+	if take {
+		return nil
 	}
 	p, err := s.model.LatestPlan(ctx)
 	if err != nil {
@@ -53,7 +60,7 @@ func (s *server) free(ctx context.Context, snap compile.Snapshot, label, project
 			return fmt.Errorf("%s %w: a route written by hand answers there", host, errInUse)
 		}
 	}
-	if take || s.dns == nil {
+	if s.dns == nil {
 		return nil
 	}
 	why, err := s.dns.InUse(ctx, host)
@@ -273,7 +280,7 @@ func (s *server) createApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.github == nil {
-		writeError(w, http.StatusConflict, "GitHub is off on this server: start it with --public-url")
+		writeError(w, http.StatusConflict, "GitHub is off: it cannot reach this server. Give the dashboard a public address, or set ZYPHRON_PUBLIC_URL")
 		return
 	}
 	if !github.ValidRepo(b.Repo) {

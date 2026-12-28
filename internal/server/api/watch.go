@@ -65,6 +65,9 @@ func (s *server) watchTargets(w http.ResponseWriter, r *http.Request) {
 			out = append(out, "https://"+h+path)
 		}
 	}
+	if p.Dashboard != nil {
+		out = append(out, "https://"+p.Dashboard.Host+"/healthz")
+	}
 	slices.Sort(out)
 	writeJSON(w, http.StatusOK, slices.Compact(out))
 }

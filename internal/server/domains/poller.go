@@ -61,6 +61,7 @@ type Poller struct {
 	Now      func() time.Time
 	Feed     func(ctx context.Context, evs []release.Event)
 	Publish  func(ctx context.Context) error // recompile the plan after routing changes
+	Added    <-chan struct{}                 // a new domain, which is checked at once
 	Log      *slog.Logger
 }
 
@@ -138,6 +139,7 @@ func (p *Poller) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-p.Added:
 		}
 	}
 }

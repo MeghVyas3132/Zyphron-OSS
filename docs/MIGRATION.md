@@ -153,7 +153,11 @@ zyphron domains add <project>/<service> <hostname>   # verified at once: DNS alr
 ```
 
 The hostname moves to the new service when the domain is verified: a project's
-domain goes before the route in `plan.json`, which stays as the way back. Header
+domain goes before the route in `plan.json`, which stays as the way back. A name
+under Zyphron's own base domain is not a custom domain but a project's address, and
+moves the same way: `zyphron projects address <project> <label> --take`, and back with
+the project's name as the label. A `nip.io` or `sslip.io` name moves when it spells
+this server's IP. Header
 rules in `plan.json` do not follow; give them to the service **before** adding
 the domain:
 
@@ -192,7 +196,9 @@ zyphron adopted list <project>   # its id, Compose labels and spec, recorded at 
 Zyphron connects it to the project's network and sets limits live. It reports when
 the container stops, turns unhealthy, disappears or differs from what was
 recorded (recreated, another image, env, mounts or ports), or when a network
-or limit cannot be applied, and never starts,
+or limit cannot be applied. A container that `docker compose up` replaces is back on
+the network at once, so an app that is only adopted can still be deployed the old
+way. Zyphron never starts,
 restarts or recreates it. Its backups join Zyphron's (`databases:` in
 `backup.yaml`, see [INSTALL.md](INSTALL.md)); run `zyphron backup run` and
 `zyphron backup test` and check both pass before going on.

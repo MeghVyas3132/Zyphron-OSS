@@ -53,6 +53,11 @@ func (p Plan) Validate() error {
 		}
 		services[c.Service] = true
 	}
+	if p.Dashboard != nil {
+		if err := validHost(p.Dashboard.Host); err != nil {
+			return fmt.Errorf("dashboard: %w", err)
+		}
+	}
 	for _, n := range p.ProjectNetworks {
 		if !dockerName.MatchString(n) {
 			return fmt.Errorf("bad project network %q", n)

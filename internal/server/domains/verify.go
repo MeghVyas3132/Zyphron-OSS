@@ -108,8 +108,9 @@ var profile = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.BidiR
 
 // Normalize lowercases host, converts it to its ASCII (punycode) form and
 // refuses what cannot be a custom domain: IPs, single labels, wildcards and
-// names under the base domain, which are Zyphron's own.
-func Normalize(host, base string) (string, error) {
+// names under the base domain, which are Zyphron's own. A name of sslip.io or
+// nip.io is accepted only where it spells one of ips, this server's addresses.
+func Normalize(host, base string, ips []netip.Addr) (string, error) {
 	h := strings.TrimSuffix(strings.TrimSpace(host), ".")
 	if h == "" {
 		return "", fmt.Errorf("%w: empty", ErrInvalid)
@@ -134,11 +135,28 @@ func Normalize(host, base string) (string, error) {
 	}
 	for _, w := range []string{"sslip.io", "nip.io"} {
 		if a == w || strings.HasSuffix(a, "."+w) {
-			return "", fmt.Errorf("%w: %s is under %s, which resolves to any IP it spells (and holds the quick start's names)", ErrInvalid, host, w)
+			// Without a base domain Zyphron itself gives such names out.
+			if base != "" && spells(strings.TrimSuffix(a, "."+w), ips) {
+				return a, nil
+			}
+			return "", fmt.Errorf("%w: %s is under %s, which resolves to any IP it spells, and that is not this server's public IP (or names of that kind are what Zyphron gives out here)", ErrInvalid, host, w)
 		}
 	}
 	if b := strings.ToLower(base); b != "" && (a == b || strings.HasSuffix(a, "."+b)) {
-		return "", fmt.Errorf("%w: %s is under the base domain %s, whose names Zyphron assigns", ErrInvalid, host, base)
+		return "", fmt.Errorf("%w: %s is under the base domain %s: make it the address of a project instead", ErrInvalid, host, base)
 	}
 	return a, nil
+}
+
+// spells reports whether name ends in one of ips, written with dots or dashes.
+func spells(name string, ips []netip.Addr) bool {
+	for _, ip := range ips {
+		s := ip.Unmap().String()
+		for _, s := range []string{s, strings.NewReplacer(".", "-", ":", "-").Replace(s)} {
+			if name == s || strings.HasSuffix(name, "."+s) {
+				return true
+			}
+		}
+	}
+	return false
 }

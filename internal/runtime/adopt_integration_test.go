@@ -87,3 +87,46 @@ func TestAdoptLiveChanges(t *testing.T) {
 		t.Fatalf("the container was restarted: started %v, then %v", before.Started, after.Started)
 	}
 }
+
+// The start of a container of somebody else's is seen, Zyphron's own is not.
+func TestStartsSeen(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rt, err := NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const image = "alpine:3.22"
+	if err := rt.Pull(ctx, image); err != nil {
+		t.Fatal(err)
+	}
+	starts := rt.Starts(ctx)
+	time.Sleep(time.Second) // let the event stream connect
+	name := "zy-starts-" + time.Now().Format("150405")
+	for n, labels := range map[string]map[string]string{name + "-own": {LabelManaged: "true"}, name: {"com.docker.compose.project": "legacy"}} {
+		id, err := rt.Create(ctx, plan.Container{Service: n, Name: n, Image: image, Command: []string{"sleep", "60"}}, labels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
+		if err := rt.Start(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for {
+		select {
+		case s := <-starts:
+			if s.Name == name+"-own" {
+				t.Fatal("a container of Zyphron's own")
+			}
+			if s.Name == name {
+				if s.Labels["com.docker.compose.project"] != "legacy" {
+					t.Fatalf("labels %v", s.Labels)
+				}
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("not seen")
+		}
+	}
+}

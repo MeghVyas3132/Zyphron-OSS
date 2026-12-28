@@ -13,6 +13,7 @@ curl -fsSLO https://raw.githubusercontent.com/MeghVyas3132/Zyphron-OSS/main/inst
 sh install.sh --dry-run        # see every step first
 sh install.sh
 sh install.sh --profile lite   # deploys images only (no BuildKit, no registry)
+sh install.sh --version main   # the newest change that passed every check, instead of a release
 ```
 
 Two profiles: **full** (default) builds from your repositories (rootless
@@ -85,14 +86,16 @@ sudo zyphron server passkey
 Open it on the device whose passkey you want to use. More passkeys are added in
 the dashboard's Settings; run the command again if you lose them all.
 
-Passkeys belong to one address, and browsers want HTTPS for it. The default is
-`https://<domain>`, where the server answers once it [deploys
-itself](#zyphron-deploying-itself), or `https://zyphron.<ip>.sslip.io` without a
-domain. To serve it elsewhere, set the address for the server and route it to
-`127.0.0.1:7800` in your proxy:
+Passkeys belong to one address, and browsers want HTTPS for it. Zyphron's Caddy
+serves the dashboard at `https://<domain>` from the start (point the domain itself
+at this server, not only `*.<domain>`), or at `https://zyphron.<ip>.sslip.io` without
+a domain. The server listens on `127.0.0.1:7800` only; Caddy reaches it through a
+socket that the agent makes, so no port is opened. With Cloudflare connected,
+`www.<domain>` leads there too. For another address, whose DNS you point here:
 
 ```sh
 echo ZYPHRON_DASHBOARD_URL=https://ops.example.com | sudo tee -a /etc/zyphron/server.env
+sudo systemctl restart zyphron-server
 ```
 
 To keep it off the internet, use `ZYPHRON_DASHBOARD_URL=http://localhost:7800`
@@ -229,7 +232,7 @@ and never past the server's memory budget), if the host and the server's memory 
 otherwise an incident is opened. Both are emailed.
 
 The agent also watches the host every 30 seconds. Under 10 % of memory
-available, under 10 % free on `/var/lib/docker` or `/var/lib/zyphron` (`--watch-disk`), or
+available, under 10 % free where Docker keeps its data or on `/var/lib/zyphron` (`--watch-disk`), or
 tasks waiting for a CPU more than half the time, for 15 minutes, is emailed,
 and so is its end.
 
@@ -343,14 +346,12 @@ zyphron tokens revoke 4
 ## Deploying on every push (GitHub)
 
 Zyphron builds from GitHub through its own GitHub App (no personal tokens).
-GitHub must reach the server over https, so give it a public URL and route
-that host to the server's listen address (`127.0.0.1:7800`) in your proxy:
+GitHub must reach the server over https. It uses the [dashboard's
+address](#the-dashboard); if that is private, GitHub is off, unless you route another
+host to `127.0.0.1:7800` in a proxy of your own and name it in
+`/etc/zyphron/server.env` (`ZYPHRON_PUBLIC_URL=https://hooks.example.com`).
 
-```sh
-zyphron server --public-url https://zyphron.example.com
-```
-
-Then create the app and connect a service:
+Create the app and connect a service:
 
 ```sh
 zyphron github setup            # prints a link; open it signed in to GitHub

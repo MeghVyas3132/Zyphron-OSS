@@ -55,7 +55,7 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	s := &server{store: cfg.Store, log: log, model: cfg.Model, allocMB: cfg.AllocatableMB, notifier: cfg.Notifier, after: cfg.AfterPromotion,
-		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base, dns: cfg.DNS}, done: cfg.Done, previewGoneHook: cfg.PreviewGone, dns: cfg.DNS, asks: newAsks()}
+		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base, dns: cfg.DNS}, done: cfg.Done, previewGoneHook: cfg.PreviewGone, dns: cfg.DNS, asks: newAsks(), domainAdded: make(chan struct{}, 1)}
 	mux := http.NewServeMux()
 	if s.model != nil {
 		mux.Handle("POST /v1/projects", s.auth("owner", s.createProject))
@@ -202,6 +202,7 @@ type server struct {
 	adopted         AdoptStore
 	dns             *dnsconn.Conn
 	asks            *asks
+	domainAdded     chan struct{} // a custom domain waits for its first check
 	done            <-chan struct{}
 	self            http.Handler // this API, for a request made of several
 	states          *setupStates

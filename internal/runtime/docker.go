@@ -531,3 +531,12 @@ func envList(env map[string]string) []string {
 	}
 	return out
 }
+
+// DataRoot is the host directory of Docker's images, containers and volumes.
+func (d *Docker) DataRoot(ctx context.Context) (string, error) {
+	res, err := d.cli.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return "", err
+	}
+	return res.Info.DockerRootDir, nil
+}

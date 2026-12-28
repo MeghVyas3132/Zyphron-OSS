@@ -71,7 +71,7 @@ func (s Sources) Fetch(ctx context.Context, req Request, dir string) (string, er
 	case filepath.IsAbs(req.Repo):
 		return s.Local.Fetch(ctx, req, dir)
 	case s.GitHub == nil:
-		return "", errors.New("GitHub is not set up on this server (--public-url and zyphron github setup)")
+		return "", errors.New("GitHub is not set up on this server (it needs a public dashboard address or ZYPHRON_PUBLIC_URL, and zyphron github setup)")
 	default:
 		return s.GitHub.Fetch(ctx, req, dir)
 	}

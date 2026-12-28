@@ -59,7 +59,7 @@ func (s *server) addDomain(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	host, err := domains.Normalize(b.Host, s.pub.base.Domain)
+	host, err := domains.Normalize(b.Host, s.pub.base.Domain, s.pub.base.PublicIPs())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -73,6 +73,12 @@ func (s *server) addDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	label := s.label(r.Context(), project)
+	defer func() {
+		select {
+		case s.domainAdded <- struct{}{}:
+		default: // one check is due already
+		}
+	}()
 	made, note := s.makeRecord(r.Context(), project, label, host)
 	s.audit(r, "domain.add", map[string]any{"project": project, "service": b.Service, "host": host, "record_made": made})
 	why := "waiting for DNS: create the record below; Zyphron checks every minute"

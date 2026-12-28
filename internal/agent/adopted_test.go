@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -280,5 +282,59 @@ func TestAdoptedAgainStartsAfresh(t *testing.T) {
 		if want := []int{1, 0, 0, 1}[i]; len(evs) != want {
 			t.Fatalf("pass %d: %+v", i, evs)
 		}
+	}
+}
+
+type startsRuntime struct {
+	*runtime.Fake
+	starts chan runtime.Started
+}
+
+func (r startsRuntime) Starts(context.Context) <-chan runtime.Started { return r.starts }
+
+// `docker compose up` replaced an adopted app: it is back on Caddy's network at
+// once, not with the next pass.
+func TestReplacedAdoptedContainerIsConnectedAtOnce(t *testing.T) {
+	rt := startsRuntime{runtime.NewFake(), make(chan runtime.Started)}
+	id := legacyDB(rt.Fake)
+	path := filepath.Join(t.TempDir(), "plan.json")
+	if err := (Store{Path: path}).Save(plan.Plan{Revision: 1, Adopted: []plan.Adopted{adoptedDB(id, nil)}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = Run(ctx, Config{ServerURL: "http://127.0.0.1:1", StatePath: path, Interval: time.Hour, ReleaseTick: time.Hour, Runtime: rt})
+	}()
+	defer func() { stop(); <-done }()
+	labels := map[string]string{"com.docker.compose.project": "legacy", "com.docker.compose.service": "db"}
+	rt.starts <- runtime.Started{Name: "other", Labels: map[string]string{}} // received: the first pass is over
+	rt.Kill(id)
+	next := rt.AddInspected(runtime.Inspected{Name: "legacy-db-1", Image: "postgres:16", Running: true, Labels: labels})
+	rt.starts <- runtime.Started{Name: "legacy-db-1", Labels: labels}
+	rt.starts <- runtime.Started{Name: "other"} // received: the one before is dealt with
+	if in, err := rt.Inspect(ctx, next); err != nil || !slices.Contains(in.Networks, "zyphron-shop") {
+		t.Fatalf("%+v, %v", in.Networks, err)
+	}
+}
+
+func TestIsAdopted(t *testing.T) {
+	a := adoptedDB("x", nil)
+	compose := func(service, oneOff string) runtime.Started {
+		return runtime.Started{Name: "n", Labels: map[string]string{"com.docker.compose.project": "legacy", "com.docker.compose.service": service, "com.docker.compose.oneoff": oneOff}}
+	}
+	for want, ss := range map[bool][]runtime.Started{
+		true:  {{Name: "legacy-db-1"}, compose("db", "False")},
+		false: {{Name: "legacy-db-2"}, compose("web", "False"), compose("db", "True")},
+	} {
+		for _, s := range ss {
+			if isAdopted(a, s) != want {
+				t.Errorf("%+v: want %v", s, want)
+			}
+		}
+	}
+	if isAdopted(plan.Adopted{Name: "a"}, runtime.Started{Name: "b"}) {
+		t.Error("containers without Compose labels are all the same")
 	}
 }

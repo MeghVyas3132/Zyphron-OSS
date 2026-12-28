@@ -752,3 +752,37 @@ func TestMetricsAPI(t *testing.T) {
 		t.Fatalf("usage: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// The server's own address is in the plan from its first start, before there is
+// any project; no project may take it.
+func TestDashboardAddress(t *testing.T) {
+	e := newEnv(t, 0)
+	ctx := context.Background()
+	base := compile.Base{Domain: "zyphron.test", Dashboard: "ops.zyphron.test", Network: "zyphron", DefaultMemoryMB: 256}
+	e.h, e.rel = NewServer(Config{Store: e.d, Model: e.d, Domains: e.d, Adopted: e.d, Ops: e.d, Base: base})
+	for range 2 {
+		if err := e.rel.Refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := e.plan()
+	if p.Dashboard == nil || *p.Dashboard != (plan.Dashboard{Host: "ops.zyphron.test"}) || p.Revision != 1 {
+		t.Fatalf("revision %d, dashboard %+v", p.Revision, p.Dashboard)
+	}
+	e.call("POST", "/v1/projects", `{"name":"ops"}`, http.StatusConflict)
+	e.call("POST", "/v1/projects", `{"name":"shop"}`, http.StatusCreated)
+	if p := e.plan(); p.Dashboard == nil {
+		t.Fatal("lost with the next change")
+	}
+	rev := e.plan().Revision
+
+	// Kept private from the next start on.
+	base.Dashboard = ""
+	_, e.rel = NewServer(Config{Store: e.d, Model: e.d, Domains: e.d, Adopted: e.d, Ops: e.d, Base: base})
+	if err := e.rel.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p := e.plan(); p.Dashboard != nil || p.Revision != rev+1 {
+		t.Fatalf("revision %d (was %d), dashboard %+v", p.Revision, rev, p.Dashboard)
+	}
+}

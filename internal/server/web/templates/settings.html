@@ -42,7 +42,7 @@
   {{if .GitHubApp}}<p>Connected through the app <b>{{.GitHubApp}}</b>. <a href="{{.GitHubURL}}" rel="noreferrer" target="_blank">Choose its repositories on GitHub</a></p>
   {{else if .GitHubOn}}<p class="muted">Zyphron creates its own private GitHub App, so no one else’s service sees your code.</p>
   <form hx-post="/app/settings/github" hx-swap="none" class="form-grid"><div class="field"><label for="org">Organization</label><input class="input" id="org" name="org" type="text" autocomplete="off" spellcheck="false" placeholder="Empty for your own account…"></div>{{template "error"}}<div class="form-end"><button type="submit" class="btn">Connect GitHub</button></div></form>
-  {{else}}<p class="muted">Off. GitHub has to reach this server over HTTPS: start it with <code>--public-url https://…</code></p>{{end}}
+  {{else}}<p class="muted">Off. GitHub has to reach this server over HTTPS: give the dashboard a public address, or set <code>ZYPHRON_PUBLIC_URL</code> in <code>/etc/zyphron/server.env</code></p>{{end}}
 </section>{{end}}
 <section aria-labelledby="cloudflare"><h2 id="cloudflare">Cloudflare</h2>
   {{with .Cloudflare}}{{if .Connected}}<p>Connected for <b>{{.Domain}}</b>{{if .OnHost}} with the token of <code>zyphron dns set</code>{{end}}.
