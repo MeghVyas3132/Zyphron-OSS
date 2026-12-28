@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -88,6 +89,8 @@ type Config struct {
 	Email *mailconf.Keeper
 	// Reboot restarts the machine when the owner planned it. Nil: never.
 	Reboot *Rebooter
+	// Updates keeps Zyphron itself up to date. Nil: never.
+	Updates *Updates
 	// Clean removes old images this agent pulled. Nil: off.
 	Clean *Cleaner
 	// Monitor runs the optional monitoring programs. Nil: never.
@@ -440,6 +443,9 @@ func Run(ctx context.Context, cfg Config) error {
 				log.Error("reconcile", "service", k, "err", e)
 			}
 		}
+		if cfg.Updates != nil {
+			cfg.Updates.Passed(slices.Sorted(maps.Keys(res.Errors)), false)
+		}
 		c, ok := client()
 		if !ok {
 			return
@@ -449,6 +455,8 @@ func Run(ctx context.Context, cfg Config) error {
 			defer cancel()
 			if err := c.ReportStatus(rctx, st); err != nil && ctx.Err() == nil {
 				log.Debug("status not reported", "err", err)
+			} else if err == nil && cfg.Updates != nil {
+				cfg.Updates.Passed(nil, true)
 			}
 		}()
 	}
@@ -483,22 +491,26 @@ func Run(ctx context.Context, cfg Config) error {
 	// Cron and the caretaker run off this loop, which can be busy for minutes
 	// (pulls, drains): they read the services the loop last applied.
 	var cronServices atomic.Pointer[[]plan.Service]
-	if cfg.Reboot != nil && cfg.Reboot.Busy == nil {
-		cfg.Reboot.Busy = func() string {
-			if svcs := cronServices.Load(); svcs != nil {
-				for _, s := range *svcs {
-					if s.Candidate != nil {
-						return "a release of " + s.Name + " is going on"
-					}
+	busyWith := func() string {
+		if svcs := cronServices.Load(); svcs != nil {
+			for _, s := range *svcs {
+				if s.Candidate != nil {
+					return "a release of " + s.Name + " is going on"
 				}
 			}
-			if cfg.Backups != nil && cfg.Backups.Busy() {
-				return "a backup is running"
-			}
-			return ""
 		}
+		if cfg.Backups != nil && cfg.Backups.Busy() {
+			return "a backup is running"
+		}
+		return ""
 	}
-	go answerLoop(ctx, client, answerer{rt: cfg.Runtime, backups: cfg.Backups, reboot: cfg.Reboot, clean: cfg.Clean}, log)
+	if cfg.Reboot != nil && cfg.Reboot.Busy == nil {
+		cfg.Reboot.Busy = busyWith
+	}
+	if cfg.Updates != nil && cfg.Updates.Busy == nil {
+		cfg.Updates.Busy = busyWith
+	}
+	go answerLoop(ctx, client, answerer{rt: cfg.Runtime, backups: cfg.Backups, reboot: cfg.Reboot, clean: cfg.Clean, updates: cfg.Updates}, log)
 	if have {
 		svcs := current.Services // its own variable: the loop overwrites current
 		cronServices.Store(&svcs)
@@ -596,6 +608,15 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 			if cfg.Reboot != nil {
 				evs := cfg.Reboot.Tick(ctx)
+				for _, e := range evs {
+					log.Warn("host", "kind", e.Kind, "message", e.Message)
+				}
+				if err := queue.Put(evs); err != nil {
+					log.Error("queue events", "err", err)
+				}
+			}
+			if cfg.Updates != nil {
+				evs := cfg.Updates.Tick(ctx)
 				for _, e := range evs {
 					log.Warn("host", "kind", e.Kind, "message", e.Message)
 				}

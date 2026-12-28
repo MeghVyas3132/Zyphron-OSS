@@ -127,7 +127,7 @@ Zyphron with zero failed requests.
 
 Install: one command on Ubuntu 22.04/24.04 or
 Debian 12/13 with Docker, a `lite` profile for 2 GB servers and a `full` profile
-for larger ones. No telemetry; nothing phones home. See [INSTALL](docs/INSTALL.md).
+for larger ones. No telemetry; the only thing it looks up by itself is whether a newer Zyphron is out. See [INSTALL](docs/INSTALL.md).
 
 Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-12-04-zyphron-design.md).
 

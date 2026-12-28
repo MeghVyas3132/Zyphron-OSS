@@ -244,6 +244,12 @@ function localTimes() {
   for (const t of document.querySelectorAll('time[data-clock]')) t.textContent = short.format(new Date(t.dateTime))
 }
 localTimes()
+// A time of day needs to say whose; saved forms get the reader's zone.
+function ownZone() {
+  for (const i of document.querySelectorAll('input[data-zone]')) i.value = Intl.DateTimeFormat().resolvedOptions().timeZone || i.value || 'UTC'
+}
+ownZone()
+document.addEventListener('htmx:afterSettle', ownZone)
 document.addEventListener('htmx:afterSettle', localTimes)
 
 // The reading nearest to the pointer, or stepped through with the arrow keys.

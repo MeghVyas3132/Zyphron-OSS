@@ -116,6 +116,36 @@ func TestTokens(t *testing.T) {
 	e.call("GET", "/v1/events", "", http.StatusOK)
 }
 
+func TestZyphronsOwnVersion(t *testing.T) {
+	e := newEnv(t, 4096)
+	asked := make(chan plan.Ask, 8)
+	e.answers(func(q plan.Ask) plan.Answer {
+		asked <- q
+		if q.Update.Install {
+			return plan.Answer{Error: "there is nothing newer to install"}
+		}
+		return plan.Answer{Update: &plan.UpdateStatus{Version: "0.3.0", Available: "0.4.0"}}
+	})
+	if got := e.call("GET", "/v1/update?check=true", "", http.StatusOK); got["available"] != "0.4.0" || !(<-asked).Update.Check {
+		t.Fatal(got)
+	}
+	e.call("PUT", "/v1/update", `{"channel":"beta","mode":"window","at":"03:30","zone":"Europe/Paris"}`, http.StatusOK)
+	if p := (<-asked).Update.Policy; p == nil || *p != (plan.UpdatePolicy{Channel: "beta", Mode: "window", At: "03:30", Zone: "Europe/Paris"}) {
+		t.Fatalf("%+v", p)
+	}
+	e.call("PUT", "/v1/update", `{"chanel":"beta"}`, http.StatusBadRequest)
+	e.call("DELETE", "/v1/update", "", http.StatusOK)
+	if q := <-asked; !q.Update.Cancel {
+		t.Fatalf("%+v", q.Update)
+	}
+	e.call("POST", "/v1/update", "", http.StatusUnprocessableEntity)
+	for _, m := range []string{"GET", "PUT", "POST", "DELETE"} {
+		if rec := do(t, e.h, m, "/v1/update", e.agent, "{}"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s with the agent's token: %d", m, rec.Code)
+		}
+	}
+}
+
 func TestRebootAndDisk(t *testing.T) {
 	e := newEnv(t, 4096)
 	asked := make(chan plan.Ask, 8)

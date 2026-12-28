@@ -92,6 +92,10 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			if cfg.Explain != nil {
 				s.mountExplain(mux, cfg.Explain)
 			}
+			mux.Handle("GET /v1/update", s.auth("owner", s.updateStatus))
+			mux.Handle("PUT /v1/update", s.auth("owner", s.setUpdates))
+			mux.Handle("POST /v1/update", s.auth("owner", s.startUpdate))
+			mux.Handle("DELETE /v1/update", s.auth("owner", s.cancelUpdate))
 			mux.Handle("GET /v1/server/disk", s.auth("owner", s.disk))
 			mux.Handle("POST /v1/server/disk/clean", s.auth("owner", s.disk))
 			mux.Handle("GET /v1/backups", s.auth("owner", s.backups))
@@ -168,6 +172,7 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 	mux.Handle("GET /v1/whoami", s.auth("agent", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"kind": "agent"})
 	}))
+	mux.Handle("GET /v1/agent/busy", s.auth("agent", s.busy))
 	mux.Handle("GET /v1/agent/plan", s.auth("agent", s.getPlan))
 	mux.Handle("POST /v1/agent/status", s.auth("agent", s.postStatus))
 	mux.Handle("POST /v1/agent/events", s.auth("agent", s.postEvents))

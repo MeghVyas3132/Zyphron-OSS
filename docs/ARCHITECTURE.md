@@ -203,10 +203,14 @@ Planned: one command for all of it.
 - Least-privilege tokens: DNS provider (one zone, DNS only, sealed at rest and
   handed to Caddy through a tmpfs env file, never in a plan), GitHub App
   (selected repos), watch token (heartbeats and targets only).
+- Zyphron updates itself only to signed builds of the repository its release URL
+  names: releases for `stable` and `beta`, the main branch only where the owner chose
+  it.
 - Agent upgrades come only from the release URL fixed at install, checked
   against `checksums.txt` and, with cosign, its signature by the release
   workflow; no silent downgrade.
-- No telemetry; nothing phones home.
+- No telemetry. Zyphron asks where its releases are for the newest version, says
+  nothing about the server, and stops asking with `zyphron update set --mode off`.
 
 ## 5. Resource budget
 

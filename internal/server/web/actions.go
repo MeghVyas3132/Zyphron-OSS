@@ -170,6 +170,18 @@ func (h *handler) mountActions(app *http.ServeMux) {
 	app.HandleFunc("POST /app/server/reboot/cancel", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodDelete, "/v1/server/reboot", nil, "Restart cancelled", "")
 	})
+	app.HandleFunc("POST /app/server/update", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPost, "/v1/update", nil, "The update begins within a minute. Your sites are not touched", "")
+	})
+	app.HandleFunc("POST /app/server/update/check", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodGet, "/v1/update?check=true", nil, "Looked for a newer version", "")
+	})
+	app.HandleFunc("POST /app/server/update/cancel", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, "/v1/update", nil, "Not installed", "")
+	})
+	app.HandleFunc("POST /app/server/update/policy", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPut, "/v1/update", plan.UpdatePolicy{Channel: field(r, "channel"), Mode: field(r, "mode"), At: field(r, "at"), Zone: field(r, "zone")}, "Saved", "")
+	})
 	app.HandleFunc("POST /app/server/clean", func(w http.ResponseWriter, r *http.Request) {
 		path := "/v1/server/disk/clean"
 		if field(r, "all") == "true" {

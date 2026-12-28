@@ -18,6 +18,9 @@ type Ask struct {
 	Power *PowerAsk `json:"power,omitempty"`
 	// Reboot asks about a restart of the machine, and may plan or cancel one.
 	Reboot *RebootAsk `json:"reboot,omitempty"`
+	// Update asks about Zyphron's own version, and may change how it is kept
+	// up to date.
+	Update *UpdateAsk `json:"update,omitempty"`
 	// Disk asks what the images take, and may remove unused ones.
 	Disk *DiskAsk `json:"disk,omitempty"`
 }
@@ -86,6 +89,7 @@ type Answer struct {
 	Existing   []ExistingApp   `json:"existing,omitempty"`
 	Reboot     *RebootStatus   `json:"reboot,omitempty"`
 	Disk       *DiskStatus     `json:"disk,omitempty"`
+	Update     *UpdateStatus   `json:"update,omitempty"`
 	// Found is the asked app in full, a list of compose.Found.
 	Found json.RawMessage `json:"found,omitempty"`
 }

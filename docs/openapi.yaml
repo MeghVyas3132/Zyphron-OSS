@@ -899,6 +899,80 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
         '504': {$ref: '#/components/responses/Error'}
+  /v1/update:
+    get:
+      operationId: updateStatus
+      summary: 'Which version of Zyphron runs, whether a newer one is out, and how it is installed'
+      x-token: owner
+      parameters:
+        - {name: check, in: query, schema: {type: boolean}, description: Look for a newer one first}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Update'}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    put:
+      operationId: setUpdates
+      summary: 'Choose the channel and whether newer versions are installed by themselves'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdatePolicy'}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Update'}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: startUpdate
+      summary: 'Install the newest version now; the old one returns by itself if it does not work'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Update'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: cancelUpdate
+      summary: 'Do not install it after all, while it still waits'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Update'}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/agent/busy:
+    get:
+      operationId: agentBusy
+      summary: 'What a restart of the server would cut off now; empty when nothing'
+      x-token: agent
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  busy: {type: string}
+        '401': {$ref: '#/components/responses/Error'}
   /v1/server/disk:
     get:
       operationId: diskStatus
@@ -1476,6 +1550,37 @@ components:
         busy: {type: string, description: What it would wait for now}
         alone: {type: array, items: {type: string}, description: 'Containers Docker leaves stopped; Zyphron starts them again'}
         quiet: {type: string, format: date-time, description: 'The quietest hour of the next day, once learned'}
+    UpdatePolicy:
+      type: object
+      required: [channel, mode]
+      properties:
+        channel: {type: string, enum: [stable, beta, main]}
+        mode: {type: string, enum: ['off', tell, window, always], description: 'window: in the two hours after at'}
+        at: {type: string, description: 'Start of the window, such as 03:30'}
+        zone: {type: string, description: 'Time zone of at, such as Europe/Paris; UTC if left out'}
+    Update:
+      allOf:
+        - {$ref: '#/components/schemas/UpdatePolicy'}
+        - type: object
+          properties:
+            version: {type: string, description: What runs}
+            available: {type: string, description: A newer one}
+            notes: {type: string, description: Where its changes are listed}
+            checked: {type: string, format: date-time}
+            trouble: {type: string, description: Why the last look for a newer one failed}
+            unable: {type: string, description: Why this install does not update itself}
+            waiting: {type: boolean, description: It is installed within a minute}
+            busy: {type: string, description: What it waits for}
+            installing: {type: string}
+            step: {type: string, enum: [prepare, swap, check, back]}
+            last:
+              type: object
+              properties:
+                version: {type: string}
+                from: {type: string}
+                ok: {type: boolean}
+                why: {type: string}
+                ended: {type: string, format: date-time}
     Disk:
       type: object
       properties:

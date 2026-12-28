@@ -73,6 +73,7 @@ type answerer struct {
 	backups *backup.Scheduler // nil: this agent makes none
 	reboot  *Rebooter
 	clean   *Cleaner
+	updates *Updates
 }
 
 func (a answerer) answer(ctx context.Context, q plan.Ask) plan.Answer {
@@ -100,7 +101,14 @@ func (a answerer) answer(ctx context.Context, q plan.Ask) plan.Answer {
 		}
 		return plan.Answer{Disk: &st}
 	}
-	if q.Reboot != nil || q.Disk != nil {
+	if q.Update != nil && a.updates != nil {
+		st, err := a.updates.Ask(ctx, *q.Update)
+		if err != nil {
+			return plan.Answer{Error: err.Error()}
+		}
+		return plan.Answer{Update: &st}
+	}
+	if q.Reboot != nil || q.Disk != nil || q.Update != nil {
 		return plan.Answer{Error: "this agent does not do that"}
 	}
 	if q.Power != nil {

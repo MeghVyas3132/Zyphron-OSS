@@ -323,6 +323,7 @@ type machineData struct {
 	Reboot  *rebootView
 	Disk    *plan.DiskStatus
 	Monitor *monitorView
+	Update  *plan.UpdateStatus
 }
 
 type monitorView struct {
@@ -362,8 +363,8 @@ type rebootView struct {
 	Quiet *time.Time `json:"quiet"`
 }
 
-// upkeep asks for both at once; what the agent does not answer is left out.
-func (h *handler) upkeep(r *http.Request) (reboot *rebootView, disk *plan.DiskStatus) {
+// upkeep asks for all at once; what the agent does not answer is left out.
+func (h *handler) upkeep(r *http.Request) (reboot *rebootView, disk *plan.DiskStatus, update *plan.UpdateStatus) {
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
 	get := func(path string, out any) bool {
@@ -381,8 +382,13 @@ func (h *handler) upkeep(r *http.Request) (reboot *rebootView, disk *plan.DiskSt
 			disk = v
 		}
 	})
+	wg.Go(func() {
+		if v := new(plan.UpdateStatus); get("/v1/update", v) {
+			update = v
+		}
+	})
 	wg.Wait()
-	return reboot, disk
+	return reboot, disk, update
 }
 
 // planReboot takes the time as the browser sends it, or none for now.
@@ -430,7 +436,7 @@ func (h *handler) machine(w http.ResponseWriter, r *http.Request) {
 	}
 	var upkeep sync.WaitGroup
 	upkeep.Go(func() {
-		d.Reboot, d.Disk = h.upkeep(r)
+		d.Reboot, d.Disk, d.Update = h.upkeep(r)
 		d.Monitor = h.monitoring(r)
 	})
 	cs, err := h.containers(r)
