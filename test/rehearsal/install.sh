@@ -57,6 +57,9 @@ systemctl reload apparmor || fail "the host's AppArmor profiles do not load any 
 say "start it"
 # Nobody can get a certificate for 127.0.0.1, so sites are plain HTTP here.
 echo 'ZYPHRON_AGENT_FLAGS=--caddy-https=false' >/etc/zyphron/agent.env
+# GitHub's machines keep something of their own on 127.0.0.2:443.
+sed -i -E 's/host: 443\b/host: 8443/' /etc/zyphron/system.yaml
+[[ $(grep -c 'host: 8443' /etc/zyphron/system.yaml) == 2 ]] || fail "Caddy's HTTPS port is not where it was in system.yaml"
 systemctl enable -q --now zyphron-agent
 until_ok 180 "Zyphron's Postgres" sh -c 'docker exec "$(docker ps -q --filter label=zyphron.service=zyphron-postgres)" pg_isready -h 127.0.0.1 -U zyphron'
 (umask 077; zyphron server init --db-password-file /etc/zyphron/secrets/postgres-password \
