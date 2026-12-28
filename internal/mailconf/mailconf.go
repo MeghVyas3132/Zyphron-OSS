@@ -52,17 +52,20 @@ type Form struct {
 // Settings checks the form.
 func (f Form) Settings() (Settings, error) {
 	s := Settings{From: strings.TrimSpace(f.From), ResendKey: strings.TrimSpace(f.ResendKey)}
-	if _, err := mail.ParseAddress(s.From); err != nil {
+	from, err := mail.ParseAddress(s.From)
+	if err != nil {
 		return s, errors.New("the sender is no email address")
 	}
+	s.From = written(from)
 	for _, t := range strings.Split(f.To, ",") {
 		if t = strings.TrimSpace(t); t == "" {
 			continue
 		}
-		if _, err := mail.ParseAddress(t); err != nil {
+		a, err := mail.ParseAddress(t)
+		if err != nil {
 			return s, fmt.Errorf("%q is no email address", t)
 		}
-		s.To = append(s.To, t)
+		s.To = append(s.To, written(a))
 	}
 	if len(s.To) == 0 {
 		return s, errors.New("say who gets the emails")
@@ -90,6 +93,14 @@ func (f Form) Settings() (Settings, error) {
 	}
 	s.SMTPURL = u.String()
 	return s, nil
+}
+
+// written is a as people write it.
+func written(a *mail.Address) string {
+	if a.Name == "" {
+		return a.Address
+	}
+	return a.String()
 }
 
 // Via is the mail server's name, or Resend.
