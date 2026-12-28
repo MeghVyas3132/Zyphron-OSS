@@ -58,7 +58,12 @@ config() { # who
 }
 http://edge.test, https://edge.test {
 	tls internal
-	respond "$1 {client_ip}"
+	handle /slow {
+		reverse_proxy slow
+	}
+	handle {
+		respond "$1 {client_ip}"
+	}
 }
 http:// {
 	respond 404
@@ -85,7 +90,25 @@ real=(-p 80:80 -p 443:443 -p 443:443/udp)
 run_caddy old-edge old zy-reh-old zy-reh-old "${real[@]}"
 zyphron_caddy "${beside[@]}"
 docker run -d --name peer --network zy-reh-old "$CADDY" caddy respond --listen :80 --body peer >/dev/null
+# Answers after 8 s: longer than a switch takes, so a drain finds requests waiting.
+docker run -d --name slow --network zy-reh-app "$CADDY" \
+  nc -lk -p 80 -e sh -c 'sleep 8; printf "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nslow"' >/dev/null
 sleep 3
+
+slow_visitors() {
+  local v
+  slow=()
+  for v in --http1.1 --http2; do
+    ip netns exec visitor curl -sk "$v" -m 30 --resolve "edge.test:443:$V4" -o /dev/null -w "$v %{http_code}\n" https://edge.test/slow >"$work/slow$v" &
+    slow+=($!)
+  done
+  sleep 1
+}
+slow_answered() { # what
+  wait "${slow[@]}" || true
+  [[ $(cat "$work"/slow--http* | grep -c ' 200$') == 2 ]] || fail "$1: a request still being answered was cut: $(cat "$work"/slow--http*)"
+  echo "ok: $1: slow requests are answered"
+}
 
 ip netns exec visitor "$VISITOR" -host edge.test -v4 $V4 -v6 $V6 -from4 $C4 -from6 $C6 -live "$work/live" >"$work/result" 2>&1 &
 load=$!
@@ -127,7 +150,8 @@ for net in zy-reh-old zy-reh-edge zy-reh-app; do
 done
 echo "ok: containers reach each other and the site"
 direct_closed "after the switch"
-"$HANDOVER" drain && "$HANDOVER" drain
+"$HANDOVER" drain && "$HANDOVER" drain 2>"$work/err" # twice: safe, and quiet
+[[ ! -s $work/err ]] || fail "the second drain: $(cat "$work/err")"
 docker stop -t 20 old-edge >/dev/null
 everyone new "switched, old edge stopped"
 
@@ -140,11 +164,15 @@ everyone new "finished: Zyphron's Caddy owns 80 and 443"
 
 # The undo, the same way back. (Like the agent, stop Caddy before removing it: a
 # killed one does not tell HTTP/3 visitors to reconnect.)
+slow_visitors
 "$HANDOVER" switch
 "$HANDOVER" drain
 docker stop -t 20 zyphron-caddy >/dev/null && docker rm zyphron-caddy >/dev/null && zyphron_caddy "${beside[@]}"
+slow_answered "drain"
 docker start old-edge >/dev/null
+slow_visitors
 "$HANDOVER" finish
+slow_answered "finish"
 no_rules || fail "the undo left rules"
 everyone old "undone: the old edge serves again"
 

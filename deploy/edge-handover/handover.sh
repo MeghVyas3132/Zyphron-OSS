@@ -153,6 +153,20 @@ verify_public() {
   done
 }
 
+# finishing NAME: is the Caddy still answering requests of the sites it let go?
+# A reload does not wait for them, and stopping Caddy then would cut them: it no
+# longer counts them as its own. Its goroutines tell, HTTP/3 included; without
+# wget in the image, open connections do.
+finishing() {
+  local dump
+  if dump=$(docker exec "$1" wget -q -T 2 -O - 'http://localhost:2019/debug/pprof/goroutine?debug=2' 2>/dev/null); then
+    grep -qF 'caddyhttp.(*App).Stop' <<<"$dump"
+  else
+    # 0050 and 01BB: ports 80 and 443; 01: established.
+    [[ $(docker exec "$1" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$2 ~ /:(0050|01BB)$/ && $4 == "01"' | wc -l) -gt 0 ]]
+  fi
+}
+
 # drain NAME: a Caddy that gets no new connections lets go of its sites, which
 # answers the requests it has and closes the rest, and then every byte it sent
 # is waited for. Stopping it at once would lose what is still on its way: the
@@ -163,10 +177,19 @@ drain() {
   listen=${listen:-localhost:2019}
   # The address as it is written there: Caddy refuses any other name for it.
   # persist: a restart must find the sites again.
-  if ! printf '{"admin":{"listen":"%s","config":{"persist":false}}}' "$listen" |
-    timeout "$DRAIN" docker exec -i "$c" caddy reload --force --address "$listen" --config - >/dev/null 2>&1; then
+  # From then on it listens on localhost, inside the container, for finishing;
+  # so a second drain finds it there.
+  let_go() { # ADDRESS
+    printf '{"admin":{"listen":"localhost:2019","config":{"persist":false}}}' |
+      timeout "$DRAIN" docker exec -i "$c" caddy reload --force --address "$1" --config - >/dev/null 2>&1
+  }
+  if ! let_go "$listen" && ! let_go localhost:2019; then
     echo "handover: warning: $c still has connections after ${DRAIN}s, or is no Caddy that takes a configuration: they end when it stops" >&2
   fi
+  while finishing "$c"; do
+    ((SECONDS < end)) || { echo "handover: warning: $c still answers requests after ${DRAIN}s: they end when it stops" >&2; break; }
+    sleep 0.2
+  done
   while [[ $(docker exec "$c" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$1 ~ /:$/ && $5 !~ /^00000000:/' | wc -l) -gt 0 ]]; do
     ((SECONDS < end)) || { echo "handover: warning: $c has unsent data after ${DRAIN}s" >&2; break; }
     sleep 0.2

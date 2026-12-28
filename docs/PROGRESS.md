@@ -62,6 +62,9 @@ Updated at the end of every work session.
   - a NUL byte in a cron job's output, or a very large batch, blocked every later event, promotions included
   - an unreadable release state left its service without routes after a restart
   - stopping Docker stopped the agent for good, and systemd gave up on it after five quick failures
+  - one failed request in a canary's first 100 rolled a good release back; a single error now never does
+  - apps that failed together were all restarted in the same moment; now one at a time, 15 s apart
+  - `handover.sh drain` did not wait for requests still being answered: stopping the old edge cut them
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   the reference server's real apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner
