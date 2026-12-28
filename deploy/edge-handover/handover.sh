@@ -2,6 +2,7 @@
 # Move ports 80 and 443 between two edge proxies without dropping requests.
 #
 #   handover.sh switch   a temporary copy of Zyphron's Caddy takes the traffic
+#   handover.sh drain    the edge that lost the traffic answers what it still has to
 #   handover.sh finish   whichever container publishes 80/443 now takes it over
 #   handover.sh status
 #
@@ -20,7 +21,7 @@ DRAIN=${DRAIN:-60}              # seconds a stopped Caddy has to finish requests
 CHECK_HOSTS=${CHECK_HOSTS:-}
 
 die() { echo "handover: $*" >&2; exit 1; }
-usage() { sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 
 tls=(curl -s -o /dev/null -m 5 -w '%{http_code}')
 [[ ${INSECURE_TLS:-0} == 1 ]] && tls+=(-k)
@@ -152,6 +153,35 @@ verify_public() {
   done
 }
 
+# drain NAME: a Caddy that gets no new connections lets go of its sites, which
+# answers the requests it has and closes the rest, and then every byte it sent
+# is waited for. Stopping it at once would lose what is still on its way: the
+# container's network goes with it, and a large download on a slow line is cut.
+drain() {
+  local c=$1 end=$((SECONDS + DRAIN)) listen
+  listen=$(docker exec "$c" cat /config/caddy/autosave.json 2>/dev/null | tr -d '\n' | sed -n 's/.*"admin":{[^}]*"listen":"\([^"]*\)".*/\1/p') || true
+  listen=${listen:-localhost:2019}
+  # The address as it is written there: Caddy refuses any other name for it.
+  # persist: a restart must find the sites again.
+  if ! printf '{"admin":{"listen":"%s","config":{"persist":false}}}' "$listen" |
+    timeout "$DRAIN" docker exec -i "$c" caddy reload --force --address "$listen" --config - >/dev/null 2>&1; then
+    echo "handover: warning: $c still has connections after ${DRAIN}s, or is no Caddy that takes a configuration: they end when it stops" >&2
+  fi
+  while [[ $(docker exec "$c" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$1 ~ /:$/ && $5 !~ /^00000000:/' | wc -l) -gt 0 ]]; do
+    ((SECONDS < end)) || { echo "handover: warning: $c has unsent data after ${DRAIN}s" >&2; break; }
+    sleep 0.2
+  done
+}
+
+# publisher: the running container that publishes port 443, "" without one.
+publisher() {
+  local n to=
+  while read -r n; do
+    [[ $(docker port "$n" 443/tcp 2>/dev/null) =~ :443($|[[:space:]]) ]] && to=$n
+  done < <(docker ps --filter publish=443/tcp --format '{{.Names}}')
+  echo "$to"
+}
+
 start_copy() {
   local nets n first image cfg file sysctls=()
   find_edge
@@ -211,14 +241,23 @@ cmd_switch() {
   echo "switched: new connections go to $TEMP"
 }
 
+cmd_drain() {
+  local from
+  [[ $(rules) != 0 ]] || die "nothing took the traffic over yet: run 'switch' first; nothing changed"
+  from=$(publisher)
+  [[ -n $from ]] || { echo "nothing to drain: no running container publishes port 443"; return; }
+  if [[ $from == zyphron-* ]] && systemctl is-active -q zyphron-agent 2>/dev/null; then
+    die "stop the agent first (systemctl stop zyphron-agent): it would give $from its sites back; nothing changed"
+  fi
+  drain "$from"
+  echo "drained: $from has no sites until it is started again; stop it now"
+}
+
 cmd_finish() {
-  local to a v n temps=()
+  local to a v temps=()
   if [[ $(rules) == 0 ]] && ! docker inspect "$TEMP" >/dev/null 2>&1; then echo "nothing to finish"; return; fi
   [[ -n $CHECK_HOSTS ]] || die "set CHECK_HOSTS to every site the server has; nothing changed"
-  to=
-  while read -r n; do
-    [[ $(docker port "$n" 443/tcp 2>/dev/null) =~ :443($|[[:space:]]) ]] && to=$n
-  done < <(docker ps --filter publish=443/tcp --format '{{.Names}}')
+  to=$(publisher)
   [[ -n $to ]] || die "no running container publishes port 443; start the edge that takes over first"
   for v in 4 6; do
     a=$(address "$to" $v)
@@ -232,6 +271,7 @@ cmd_finish() {
     die "the sites do not answer through $to; $TEMP has the traffic again"
   fi
   for v in 4 6; do temps+=("$(address "$TEMP" $v)"); done
+  drain "$TEMP"
   docker stop -t "$DRAIN" "$TEMP" >/dev/null
   docker rm "$TEMP" >/dev/null
   # The kernel does not see HTTP/3 connections end: forget those to the copy,
@@ -251,7 +291,7 @@ cmd_status() {
 }
 
 [[ $# -eq 1 ]] || usage
-case $1 in switch | finish | status) ;; *) usage ;; esac
+case $1 in switch | drain | finish | status) ;; *) usage ;; esac
 [[ $(id -u) -eq 0 ]] || die "must run as root"
 for c in docker curl ip iptables; do command -v "$c" >/dev/null || die "$c is required"; done
 "cmd_$1"

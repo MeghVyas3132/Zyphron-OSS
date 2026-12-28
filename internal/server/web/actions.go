@@ -297,7 +297,8 @@ func (h *handler) saveContainer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) saveHTTP(w http.ResponseWriter, r *http.Request) {
-	rules, err := plan.ParseHTTPRules(lines(r, "request_headers"), lines(r, "response_headers"), lines(r, "redirects"))
+	rules, err := plan.ParseHTTPRules(lines(r, "request_headers"), lines(r, "response_headers"), lines(r, "redirects"),
+		lines(r, "paths"), r.FormValue("compress") == "on")
 	if err != nil {
 		h.refuse(w, http.StatusBadRequest, err.Error())
 		return

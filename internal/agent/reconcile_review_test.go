@@ -289,3 +289,72 @@ func TestFetchPlan409IsServerBehind(t *testing.T) {
 		t.Fatalf("err = %v, want ErrServerBehind", err)
 	}
 }
+
+// stopping cancels the agent's context while a container is being stopped, and
+// like Docker refuses calls whose context is over.
+type stopping struct {
+	*runtime.Fake
+	cancel context.CancelFunc
+}
+
+func (s stopping) Stop(ctx context.Context, id string, d time.Duration) error {
+	s.cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.Fake.Stop(ctx, id, d)
+}
+func (s stopping) Remove(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.Fake.Remove(ctx, id)
+}
+func (s stopping) Create(ctx context.Context, c plan.Container, l map[string]string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return s.Fake.Create(ctx, c, l)
+}
+func (s stopping) Start(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.Fake.Start(ctx, id)
+}
+func (s stopping) Healthy(ctx context.Context, id string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return s.Fake.Healthy(ctx, id)
+}
+
+// An agent stopped while it recreates Caddy must not leave the server without
+// one: nothing else serves the sites until an agent runs again.
+func TestStoppedAgentFinishesRecreate(t *testing.T) {
+	p := plan.Plan{Containers: []plan.Container{{Service: "caddy", Name: "caddy", Image: "caddy:2",
+		Update: plan.UpdateRecreate, Ports: []plan.Port{{Host: 80, Container: 80}}}}}
+	rt := runtime.NewFake()
+	seedManaged(rt, "caddy", "caddy:1", true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	NewReconciler(stopping{rt, cancel}, fast).Pass(ctx, p, PassOptions{})
+	list, _ := rt.List(context.Background())
+	if len(list) != 1 || list[0].Image != "caddy:2" || !list[0].Running {
+		t.Fatalf("want the new caddy running, have %+v", list)
+	}
+	// The next agent takes it as it is.
+	res := NewReconciler(rt, fast).Pass(context.Background(), p, PassOptions{})
+	if len(res.Errors) != 0 || len(res.Replaced)+len(res.Started) != 0 {
+		t.Fatalf("the next agent: %+v", res)
+	}
+
+	// Told to stop before it began: the old one is not touched.
+	rt = runtime.NewFake()
+	rt.AddImage("caddy:2")
+	old := seedManaged(rt, "caddy", "caddy:1", true)
+	NewReconciler(rt, fast).Pass(ctx, p, PassOptions{})
+	if o, ok := rt.Get(old); !ok || !o.Running {
+		t.Fatal("a stopped agent began a replacement")
+	}
+}

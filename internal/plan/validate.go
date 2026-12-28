@@ -83,6 +83,11 @@ func (p Plan) Validate() error {
 		for _, u := range r.Upstreams {
 			routed[u.Service] = true
 		}
+		if r.HTTP != nil {
+			for _, x := range r.HTTP.Paths {
+				routed[x.Service] = true
+			}
+		}
 	}
 	for _, s := range p.Services {
 		id := s.ID()
@@ -105,6 +110,13 @@ func (p Plan) Validate() error {
 		}
 		if err := r.HTTP.Validate(); err != nil {
 			return fmt.Errorf("route %d: %w", i, err)
+		}
+		if r.HTTP != nil {
+			for _, x := range r.HTTP.Paths {
+				if x.Service != "" && !services[x.Service] {
+					return fmt.Errorf("route %d: path %s goes to %q, which is no service or adopted container", i, x.Path, x.Service)
+				}
+			}
 		}
 		if len(r.Upstreams) == 0 {
 			return fmt.Errorf("route %d: at least one upstream is required", i)

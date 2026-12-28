@@ -31,9 +31,10 @@ func (m Mount) String() string {
 }
 
 // ParseHTTPRules reads header rules ('NAME: VALUE', or -NAME to remove one)
-// and redirects ('FROM TO [STATUS]'); nil when there are none.
-func ParseHTTPRules(request, response, redirects []string) (*HTTPRules, error) {
-	if len(request)+len(response)+len(redirects) == 0 {
+// redirects ('FROM TO [STATUS]') and paths (see ParsePathRule); nil when there
+// are none.
+func ParseHTTPRules(request, response, redirects, paths []string, compress bool) (*HTTPRules, error) {
+	if len(request)+len(response)+len(redirects)+len(paths) == 0 && !compress {
 		return nil, nil
 	}
 	headers := func(what string, in []string) (map[string]string, error) {
@@ -51,7 +52,7 @@ func ParseHTTPRules(request, response, redirects []string) (*HTTPRules, error) {
 		}
 		return out, nil
 	}
-	var r HTTPRules
+	r := HTTPRules{Compress: compress}
 	var err error
 	if r.RequestHeaders, err = headers("request", request); err != nil {
 		return nil, err
@@ -72,7 +73,58 @@ func ParseHTTPRules(request, response, redirects []string) (*HTTPRules, error) {
 		}
 		r.Redirects = append(r.Redirects, rd)
 	}
+	for _, s := range paths {
+		p, err := ParsePathRule(s)
+		if err != nil {
+			return nil, err
+		}
+		r.Paths = append(r.Paths, p)
+	}
 	return &r, r.Validate()
+}
+
+// ParsePathRule reads 'PATH NAME:PORT [strip]', 'PATH STATUS' or
+// 'PATH header NAME: VALUE'.
+func ParsePathRule(s string) (PathRule, error) {
+	bad := fmt.Errorf("path rule %q: want 'PATH NAME:PORT [strip]', 'PATH STATUS' or 'PATH header NAME: VALUE'", s)
+	path, rest, ok := strings.Cut(strings.TrimSpace(s), " ")
+	if rest = strings.TrimSpace(rest); !ok || rest == "" {
+		return PathRule{}, bad
+	}
+	p := PathRule{Path: path}
+	if h, ok := strings.CutPrefix(rest, "header "); ok {
+		name, value, _ := strings.Cut(h, ":")
+		p.Header, p.Value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if p.Header == "" {
+			return PathRule{}, bad
+		}
+		return p, nil
+	}
+	f := strings.Fields(rest)
+	if n, err := strconv.Atoi(f[0]); err == nil && len(f) == 1 {
+		p.Status = n
+		return p, nil
+	}
+	name, port, ok := strings.Cut(f[0], ":")
+	n, err := strconv.Atoi(port)
+	if !ok || err != nil || len(f) > 2 || (len(f) == 2 && f[1] != "strip") {
+		return PathRule{}, bad
+	}
+	p.Service, p.Port, p.StripPrefix = name, n, len(f) == 2
+	return p, nil
+}
+
+// String is the rule in the notation ParsePathRule reads.
+func (r PathRule) String() string {
+	switch {
+	case r.Header != "":
+		return r.Path + " header " + r.Header + ": " + r.Value
+	case r.Status != 0:
+		return r.Path + " " + strconv.Itoa(r.Status)
+	case r.StripPrefix:
+		return fmt.Sprintf("%s %s:%d strip", r.Path, r.Service, r.Port)
+	}
+	return fmt.Sprintf("%s %s:%d", r.Path, r.Service, r.Port)
 }
 
 // SplitCommand splits a command into its arguments at spaces, as a shell

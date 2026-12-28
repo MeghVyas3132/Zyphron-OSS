@@ -48,8 +48,16 @@ func main() {
 	every := flag.Duration("every", 50*time.Millisecond, "pause between requests of each client")
 	h3 := flag.Bool("h3", true, "also HTTP/3")
 	forge := flag.Bool("forge", false, "claim another address in Cf-Connecting-Ip and X-Real-Ip")
+	path := flag.String("path", "/", "path to ask for")
+	cdn := flag.String("cdn", "", "play a CDN: name this visitor address in Cf-Connecting-Ip; the site must see it")
 	live := flag.String("live", "", "file rewritten every second with the results so far")
 	flag.Parse()
+	named := *cdn
+	if *cdn != "" {
+		*from4, *from6 = *cdn, *cdn
+	} else if *forge {
+		named = "6.6.6.6"
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -66,14 +74,14 @@ func main() {
 			c := &http.Client{Transport: rt, Timeout: 10 * time.Second}
 			for ctx.Err() == nil {
 				began := time.Now()
-				who, ip, err := get(c, scheme+"://"+*host+"/", *forge)
+				who, ip, err := get(c, scheme+"://"+*host+*path, named)
 				// The server promises it did nothing with a rejected HTTP/3 request
 				// (RFC 9114, 4.1.1): like a browser, ask again on a new connection.
 				var h3err *http3.Error
 				rejected := errors.As(err, &h3err) && h3err.ErrorCode == http3.ErrCodeRequestRejected
 				if rejected {
 					c.CloseIdleConnections()
-					who, ip, err = get(c, scheme+"://"+*host+"/", *forge)
+					who, ip, err = get(c, scheme+"://"+*host+*path, named)
 				}
 				took := time.Since(began)
 				mu.Lock()
@@ -149,13 +157,13 @@ func main() {
 	}
 }
 
-func get(c *http.Client, url string, forge bool) (who, ip string, err error) {
+func get(c *http.Client, url, named string) (who, ip string, err error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return "", "", err
 	}
-	if forge {
-		req.Header.Set("Cf-Connecting-Ip", "6.6.6.6")
+	if named != "" {
+		req.Header.Set("Cf-Connecting-Ip", named)
 		req.Header.Set("X-Real-Ip", "6.6.6.6")
 	}
 	resp, err := c.Do(req)
@@ -170,6 +178,7 @@ func get(c *http.Client, url string, forge bool) (who, ip string, err error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", "", fmt.Errorf("status %d", resp.StatusCode)
 	}
-	who, ip, _ = strings.Cut(strings.TrimSpace(string(b)), " ")
+	line, _, _ := strings.Cut(string(b), "\n") // the rest is padding
+	who, ip, _ = strings.Cut(strings.TrimSpace(line), " ")
 	return who, ip, nil
 }

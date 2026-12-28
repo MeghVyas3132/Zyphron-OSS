@@ -429,8 +429,11 @@ func Run(ctx context.Context, cfg Config) error {
 				log.Error("ignoring invalid plan from server", "revision", p.Revision, "err", err)
 				continue
 			}
-			if have && p.Revision <= current.Revision {
-				log.Warn("ignoring a plan that is not newer than the stored one; was the server reset?",
+			if have && p.Revision == current.Revision {
+				continue // sent again, as on every reconnect
+			}
+			if have && p.Revision < current.Revision {
+				log.Warn("ignoring a plan older than the stored one; was the server reset?",
 					"offered", p.Revision, "stored", current.Revision)
 				continue
 			}
@@ -672,6 +675,7 @@ func effectiveRoutes(ctx context.Context, rt runtime.Runtime, p plan.Plan, weigh
 	for _, r := range p.Routes {
 		r.Upstreams = expandUpstreams(r, services, running, weights)
 		if len(r.Upstreams) > 0 {
+			r.HTTP = expandPaths(r.HTTP, services, running, weights)
 			out = append(out, r)
 		}
 	}

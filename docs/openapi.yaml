@@ -743,6 +743,13 @@ components:
             request_headers: {type: object, additionalProperties: {type: string}}
             response_headers: {type: object, additionalProperties: {type: string}}
             redirects: {type: array, items: {type: object}}
+            compress: {type: boolean, description: Compress text answers the app did not}
+            paths:
+              type: array
+              description: Tried in order; each goes to another service, answers with a status, or sets a header
+              items:
+                type: object
+                properties: {path: {type: string}, service: {type: string}, port: {type: integer}, strip_prefix: {type: boolean}, status: {type: integer}, header: {type: string}, value: {type: string}}
     Policy:
       type: object
       description: How releases are judged. Durations are strings such as 3m.

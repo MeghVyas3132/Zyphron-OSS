@@ -171,8 +171,13 @@ func TestNoActiveCheckWithoutHealthPath(t *testing.T) {
 	if strings.Contains(string(b), `"active"`) {
 		t.Fatalf("active health check without a health_path:\n%s", b)
 	}
-	if !strings.Contains(string(b), `"passive"`) {
-		t.Fatal("passive health check missing")
+	// One upstream is never marked down: there is no other to go to.
+	if strings.Contains(string(b), `"passive"`) {
+		t.Fatalf("a single upstream can be marked down:\n%s", b)
+	}
+	// Caddy drops an idle connection before Node (5 s) does.
+	if !strings.Contains(string(b), `"idle_timeout":"4s"`) {
+		t.Fatalf("no idle timeout:\n%s", b)
 	}
 	// Requests retry for a few seconds instead of failing while an upstream restarts.
 	if !strings.Contains(string(b), `"try_duration":"5s"`) {
@@ -450,5 +455,19 @@ func TestInternalListenerFollowsTheServerRoute(t *testing.T) {
 	b, _ = BuildConfig(routes, dockerDNS, Options{AutoHTTPS: true})
 	if strings.Contains(string(b), "zyphron_internal") {
 		t.Fatal("internal listener without InternalListen")
+	}
+}
+
+func TestHealthChecksBetweenUpstreams(t *testing.T) {
+	routes := []plan.Route{{Hosts: []string{"a.example.com"}, HealthPath: "/healthz",
+		Upstreams: []plan.Upstream{{Service: "a", Port: 80, Weight: 1}, {Service: "b", Port: 80, Weight: 1}}}}
+	b, err := BuildConfig(routes, func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) }, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"passive"`, `"active"`, `"/healthz"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s missing:\n%s", want, b)
+		}
 	}
 }

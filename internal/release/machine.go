@@ -458,8 +458,9 @@ func containsStr(list []string, s string) bool {
 func (p *pass) steady() error {
 	st := p.st
 	if st.Release != "" {
-		if !terminal(st.Phase) {
-			// The server dropped a release in progress: back to stable.
+		if !terminal(st.Phase) && st.Weights[st.Release] == 0 {
+			// The server dropped a release in progress. One with traffic keeps it
+			// until stable is ready (below).
 			_ = p.stop(st.Release, 0)
 		}
 		if st.StableDown { // promoted by the owner, or dropped, while it was held
@@ -483,12 +484,13 @@ func (p *pass) steady() error {
 	if err := p.ensure(*p.s.Stable, n); err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, p.leave())
 	target := map[string]int{stable: 100}
 	if len(st.Weights) > 0 && !maps.Equal(st.Weights, target) {
 		// Traffic is on another version (the agent promoted a release the plan
 		// dropped): it serves until stable is ready.
 		if !p.healthy(stable, n) {
-			keep := []string{stable, st.Previous}
+			keep := append([]string{stable, st.Previous}, st.Leaving...)
 			for rel := range st.Weights {
 				keep = append(keep, rel)
 			}
@@ -506,7 +508,7 @@ func (p *pass) steady() error {
 			errs = append(errs, err)
 		}
 	}
-	if err := p.prune(stable, st.Previous); err != nil {
+	if err := p.prune(append([]string{stable, st.Previous}, st.Leaving...)...); err != nil {
 		errs = append(errs, err)
 	}
 	if err := p.trim(stable, n); err != nil {
@@ -582,7 +584,7 @@ func (p *pass) release() error {
 			return err
 		}
 	}
-	var errs []error
+	errs := []error{p.leave()}
 	for range 6 { // phases may advance several times in one tick (ready -> shift)
 		phase := st.Phase
 		var err error
@@ -620,6 +622,7 @@ func (p *pass) begin() {
 	if st.Stable != "" && st.Stable != stable {
 		st.Previous = st.Stable
 	}
+	serving := maps.Clone(st.Weights)
 	*st = State{Service: st.Service, Stable: stable, Previous: st.Previous, WarmUntil: st.WarmUntil, Seq: st.Seq,
 		ActionRev: st.ActionRev, Release: p.s.Candidate.ReleaseID, Phase: PhaseStarting, Started: p.now, PhaseSince: p.now}
 	if stable != "" {
@@ -627,9 +630,73 @@ func (p *pass) begin() {
 	} else {
 		st.Weights = map[string]int{}
 	}
-	_ = p.prune(stable, st.Release, st.Previous)
+	if stable != "" && p.s.EffectiveStrategy() != plan.StrategyRecreate { // recreate: never two at once
+		for _, o := range p.have {
+			if rel := o.Labels[LabelRelease]; o.Running && !containsStr([]string{stable, st.Release, st.Previous}, rel) && !containsStr(st.Leaving, rel) {
+				st.Leaving = append(st.Leaving, rel)
+			}
+		}
+		slices.Sort(st.Leaving)
+		for _, rel := range st.Leaving {
+			if serving[rel] > 0 {
+				st.Weights = serving // until stable is ready to take it back
+			}
+		}
+	}
+	_ = p.prune(append([]string{stable, st.Release, st.Previous}, st.Leaving...)...)
 	p.emit(KindStarted, fmt.Sprintf("releasing %s (%s) over %s", st.Release, p.s.Candidate.Container.Image,
 		orNone(stable)), nil)
+}
+
+// leaving reports whether a replaced release still has traffic.
+func (p *pass) leaving() bool {
+	for _, rel := range p.st.Leaving {
+		if p.st.Weights[rel] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// leave hands the traffic of replaced releases to stable once it is ready, and
+// removes them on a later pass, when the proxy has long stopped sending them any.
+func (p *pass) leave() error {
+	st := p.st
+	if len(st.Leaving) == 0 {
+		return nil
+	}
+	var err error
+	if p.leaving() && p.s.Stable != nil {
+		n := p.s.ReplicaCount()
+		err = p.ensure(*p.s.Stable, n)
+		if p.healthy(p.s.Stable.ReleaseID, n) {
+			st.Weights = map[string]int{p.s.Stable.ReleaseID: 100}
+		}
+	}
+	switch {
+	case p.leaving():
+		st.LeaveAt = time.Time{}
+		return err
+	case st.LeaveAt.IsZero():
+		st.LeaveAt = p.now.Add(p.drain())
+		return err
+	case p.now.Before(st.LeaveAt):
+		return err
+	}
+	var keep []string
+	for _, o := range p.have {
+		if rel := o.Labels[LabelRelease]; !containsStr(st.Leaving, rel) {
+			keep = append(keep, rel)
+		}
+	}
+	err = errors.Join(err, p.prune(keep...))
+	for _, o := range p.have {
+		if containsStr(st.Leaving, o.Labels[LabelRelease]) {
+			return err // still stopping
+		}
+	}
+	st.Leaving, st.LeaveAt = nil, time.Time{}
+	return err
 }
 
 func orNone(s string) string {
@@ -729,6 +796,14 @@ func (p *pass) ready() error {
 	}
 	if hold, err := p.keeperBeforeSwitch(); hold {
 		return err
+	}
+	if p.leaving() && p.s.EffectiveStrategy() != plan.StrategyBlueGreen {
+		// It shares the traffic with stable, which is not ready to take any.
+		if !st.StableDown && p.now.Sub(st.PhaseSince) > p.pol.ReadyTimeout.D() {
+			st.StableDown = true
+			p.emit(KindStableUnhealthy, fmt.Sprintf("stable %s has no healthy replica; the release is held and traffic stays on what serves", st.Stable), nil)
+		}
+		return nil
 	}
 	return p.shift()
 }

@@ -36,6 +36,14 @@ type Inspected struct {
 	Command    []string
 	Entrypoint []string
 	Exposed    []string
+	User       string
+	WorkingDir string
+	Aliases    []string // its own DNS names, without its name and id, sorted
+	// Special are settings a Zyphron service has no word for, such as
+	// "privileged", in words for people.
+	Special []string
+	// Hardened is no-new-privileges, which a service does not set either.
+	Hardened bool
 }
 
 // ImageDefaults is what an image sets itself: a container's settings equal
@@ -44,6 +52,8 @@ type ImageDefaults struct {
 	Command    []string
 	Entrypoint []string
 	Env        []string
+	User       string
+	WorkingDir string
 }
 
 // Adopter is what the agent needs for containers it did not create and must
@@ -71,6 +81,7 @@ func (d *Docker) Inspect(ctx context.Context, ref string) (Inspected, error) {
 	if c.Config != nil {
 		in.Image, in.Env, in.Labels = c.Config.Image, slices.Sorted(slices.Values(c.Config.Env)), c.Config.Labels
 		in.Command, in.Entrypoint = c.Config.Cmd, c.Config.Entrypoint
+		in.User, in.WorkingDir = c.Config.User, c.Config.WorkingDir
 		for p := range c.Config.ExposedPorts {
 			in.Exposed = append(in.Exposed, p.String())
 		}
@@ -89,9 +100,19 @@ func (d *Docker) Inspect(ctx context.Context, ref string) (Inspected, error) {
 	}
 	slices.Sort(in.Mounts)
 	if c.NetworkSettings != nil {
-		for n := range c.NetworkSettings.Networks {
+		for n, ep := range c.NetworkSettings.Networks {
 			in.Networks = append(in.Networks, n)
+			if ep == nil {
+				continue
+			}
+			for _, a := range ep.Aliases {
+				if a != in.Name && !strings.HasPrefix(c.ID, a) {
+					in.Aliases = append(in.Aliases, a)
+				}
+			}
 		}
+		slices.Sort(in.Aliases)
+		in.Aliases = slices.Compact(in.Aliases)
 		for port, binds := range c.NetworkSettings.Ports {
 			for _, b := range binds {
 				in.Ports = append(in.Ports, fmt.Sprintf("%s:%s->%s", b.HostIP, b.HostPort, port))
@@ -104,6 +125,7 @@ func (d *Docker) Inspect(ctx context.Context, ref string) (Inspected, error) {
 		in.Restart = string(hc.RestartPolicy.Name)
 		in.MemoryMB = int(hc.Memory / (1024 * 1024))
 		in.CPUs = float64(hc.NanoCPUs) / 1e9
+		in.Special, in.Hardened = special(hc)
 	}
 	if st := c.State; st != nil {
 		in.Running = st.Running
@@ -113,6 +135,42 @@ func (d *Docker) Inspect(ctx context.Context, ref string) (Inspected, error) {
 		in.Started, _ = time.Parse(time.RFC3339Nano, st.StartedAt)
 	}
 	return in, nil
+}
+
+// special lists what hc sets that plan.Container cannot, and whether the
+// container may not gain privileges.
+func special(hc *container.HostConfig) (out []string, hardened bool) {
+	add := func(set bool, what string) {
+		if set {
+			out = append(out, what)
+		}
+	}
+	add(hc.Privileged, "privileged")
+	add(hc.PidMode != "", "pid "+string(hc.PidMode))
+	add(hc.IpcMode != "" && !hc.IpcMode.IsPrivate() && hc.IpcMode != "shareable", "ipc "+string(hc.IpcMode))
+	add(hc.UTSMode != "", "uts "+string(hc.UTSMode))
+	add(hc.UsernsMode != "", "userns "+string(hc.UsernsMode))
+	add(hc.NetworkMode.IsHost() || hc.NetworkMode.IsContainer() || hc.NetworkMode.IsNone(), "network "+string(hc.NetworkMode))
+	add(len(hc.ExtraHosts) > 0, "extra_hosts "+strings.Join(hc.ExtraHosts, " "))
+	add(len(hc.DNS)+len(hc.DNSSearch)+len(hc.DNSOptions) > 0, "its own DNS servers")
+	add(len(hc.Links) > 0, "links")
+	add(len(hc.Devices)+len(hc.DeviceRequests)+len(hc.DeviceCgroupRules) > 0, "devices")
+	add(len(hc.CapAdd) > 0, "cap_add "+strings.Join(hc.CapAdd, " "))
+	add(len(hc.CapDrop) > 0, "cap_drop "+strings.Join(hc.CapDrop, " "))
+	add(len(hc.GroupAdd) > 0, "group_add "+strings.Join(hc.GroupAdd, " "))
+	add(hc.ReadonlyRootfs, "read_only")
+	add(len(hc.Tmpfs) > 0, "tmpfs")
+	add(len(hc.Sysctls) > 0, "sysctls")
+	add(len(hc.Ulimits) > 0, "ulimits")
+	add(hc.ShmSize != 0 && hc.ShmSize != 64<<20, "shm_size")
+	for _, o := range hc.SecurityOpt {
+		if o == "no-new-privileges" || o == "no-new-privileges:true" || o == "no-new-privileges=true" {
+			hardened = true
+			continue
+		}
+		out = append(out, "security_opt "+o)
+	}
+	return out, hardened
 }
 
 // Connect attaches container id to network; already attached is not an error.
@@ -160,5 +218,6 @@ func (d *Docker) ImageDefaults(ctx context.Context, image string) (ImageDefaults
 	if res.Config == nil {
 		return ImageDefaults{}, nil
 	}
-	return ImageDefaults{Command: res.Config.Cmd, Entrypoint: res.Config.Entrypoint, Env: res.Config.Env}, nil
+	return ImageDefaults{Command: res.Config.Cmd, Entrypoint: res.Config.Entrypoint, Env: res.Config.Env,
+		User: res.Config.User, WorkingDir: res.Config.WorkingDir}, nil
 }

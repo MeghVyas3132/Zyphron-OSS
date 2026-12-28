@@ -31,6 +31,25 @@ and how to undo it.
 - Take a fresh backup of every database on the server, the old way.
 - `docker ps` and the Compose directories are written down: the import reads
   the running containers, so what is not running is not moved.
+- **No job deletes unused images or containers.** A `docker system prune` left in
+  a crontab removes the stopped old containers, which are your undo, and
+  images only they or a cron job use. Take that line out first; Zyphron cleans old
+  images itself.
+- Every image can be fetched again. One that was withdrawn from its registry
+  exists only on this server: `docker save <image> | gzip > image.tar.gz`, and keep it
+  elsewhere.
+- Everything that starts containers from outside is listed: deploy scripts, CI
+  jobs over SSH, `docker compose up` habits. Once a service has moved, each of
+  these would start the old container again: change it to `zyphron deploy` in the
+  same step.
+- Everything that names a container is listed: `docker exec` in crontabs,
+  Prometheus targets, other apps' settings. Names stop working when the old
+  container stops; the import's dry run prints the ones it can see.
+- Do not restart Docker between here and the end, unless `live-restore` is
+  on: it restarts every container. That includes automatic upgrades of Docker's
+  packages.
+- The databases' backups name a superuser (see [INSTALL.md](INSTALL.md#backups)),
+  and `zyphron backup test` passes for each.
 
 ### 1. Edge handover
 
@@ -43,8 +62,8 @@ going to the **old containers**; then the ports change hands. No app moves yet.
    (see [INSTALL.md](INSTALL.md#behind-cloudflares-proxy)), while restarting
    Zyphron's Caddy disturbs nobody, and later
    `zyphron projects cloudflare <project> on`.
-3. Adopt every container that serves a site. Zyphron only connects it to its
-   network:
+3. Adopt every container that serves a site, also those that become services
+   later. Zyphron only connects it to its network:
 
    ```sh
    zyphron projects create shop
@@ -71,7 +90,19 @@ going to the **old containers**; then the ports change hands. No app moves yet.
 
    `"cloudflare": true` on a route believes the visitor's address Cloudflare
    sends. Plain `http://` is redirected to HTTPS, and a hostname without a route
-   gets 404: a catch-all site of the old edge does not come along.
+   gets 404: a catch-all site of the old edge does not come along. Files the
+   old edge served itself (a holding page) need a small container of their own.
+
+   Paths that go elsewhere, get a fixed answer or a header, and compression, are
+   part of `http`; the first path that matches wins:
+
+   ```json
+   "compress": true,
+   "paths": [
+     {"path": "/auth/v1/admin*", "status": 404},
+     {"path": "/auth/v1/*", "service": "shop-auth-1", "port": 9999, "strip_prefix": true}
+   ]
+   ```
 5. Copy the old edge's certificates (it still owns port 80, so Zyphron's Caddy
    cannot get its own):
 
@@ -80,15 +111,16 @@ going to the **old containers**; then the ports change hands. No app moves yet.
      sh -c 'mkdir -p /new/caddy && cp -a /old/caddy/certificates /new/caddy/'
    ```
 
-6. Compare each site on both edges: status, headers, redirects.
+6. Compare each site on both edges: status, headers, redirects, and one path
+   under each path rule.
 
    ```sh
    curl -sI --resolve <hostname>:8444:127.0.0.1 https://<hostname>:8444/
    ```
 
 7. Hand the ports over with
-   [deploy/edge-handover](../deploy/edge-handover/README.md): `switch`, stop the
-   old edge, real ports for Zyphron's Caddy, `finish`.
+   [deploy/edge-handover](../deploy/edge-handover/README.md): `switch`, `drain`,
+   stop the old edge, real ports for Zyphron's Caddy, `finish`.
 
 - **Check:** k6 on each hostname through the switch; `handover.sh` itself
   checks every site before it moves traffic and after.
@@ -106,6 +138,9 @@ zyphron import compose <compose-project> --into <project> --apply  # services de
 The dry run lists each container, what it becomes and what to check first
 (published host ports, volumes shared during the switch, several exposed
 ports). `--adopt <name>` keeps a container as it is instead of moving it.
+Containers with settings a service has no equivalent for (another user or working
+directory, host networking, devices, extra hosts, privileges) are adopted by
+themselves, with the reason; `--service <name>` moves one anyway, without them.
 
 Each new service runs the exact image of the container it replaces, with the
 same env, command, volumes and networks; it joins the old project's network,
@@ -188,8 +223,7 @@ Zyphron (`zyphron events` shows a failure; a pass is silent).
 
 ### 5. Host cleanup
 
-- The host crontab is empty: the image-prune and image-pull jobs are removed
-  only once Zyphron's registry retention and deploys replace them.
+- The host crontab holds nothing that names an old container or pulls images.
 - The old ballast container is replaced by the agent's ballast
   (`ZYPHRON_BALLAST_FLOOR_PERCENT`, see [INSTALL.md](INSTALL.md#ballast-hosts-that-reclaim-idle-machines)).
 - No Compose project is left that is not archived.

@@ -43,9 +43,18 @@ Updated at the end of every work session.
   released containers, removed cron jobs and dropped releases stayed open for ever; a client that hung up during
   a deletion could leave the containers running; an adopted container's problem never showed on the overview;
   one out-of-memory kill counted twice when Docker reported the death first.
+- 2026-12-27, branch `migration-replica`: a replica of the reference server (its containers, networks and special
+  settings, dummy data) moved into Zyphron under load, each step undone and done again: about 57,000 requests, none
+  failed, no database restarted. New for it: path rules and compression per service, adoption of containers a service
+  cannot express, `handover.sh drain`. Found and fixed, each with a test:
+  - backups dropped owners, privileges and roles, and the restore test could not load images such as Supabase's
+  - an agent stopped while it recreated Caddy left the server without one
+  - downloads in progress were cut when an edge stopped
+  - deploying or rolling back while a release was still watched dropped the site for half a second
+  - idle connections to an app could outlive the app's own keep-alive and answer 502
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
-  the reference server's own apps (the rehearsal uses three generic ones).
-- Next: rehearse the reference server's apps on the replica, then the migration, led by the owner
+  the reference server's real apps and data (the replica uses stand-ins).
+- Next: the migration, led by the owner
   ([MIGRATION.md](MIGRATION.md)).
 - Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, reviewed
   (standards + spec over `a4d7166..0c3cb4b`), findings fixed with failing-first tests, CI green.

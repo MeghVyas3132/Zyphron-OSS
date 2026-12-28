@@ -293,3 +293,67 @@ func TestStableIncidentEndsWithTheRelease(t *testing.T) {
 		t.Fatalf("incident opened %d, ended %d: %v", h.count(KindStableUnhealthy), h.count(KindStableRecovered), h.kinds())
 	}
 }
+
+// Deploying again (or rolling back) while a release that has the traffic is
+// still being watched: it serves until stable has taken over, and runs on until
+// the proxy has stopped sending it requests.
+func TestReplacedReleaseLeavesAfterItsTraffic(t *testing.T) {
+	for _, strategy := range []string{plan.StrategyBlueGreen, plan.StrategyRolling, plan.StrategyCanary} {
+		t.Run(strategy, func(t *testing.T) {
+			h, s := deployed(t, strategy, 2)
+			h.met.set("r2", healthy(500))
+			for i := 0; i < 100 && h.m.states[s.ID()].Phase != PhaseWatching; i++ {
+				h.step(s)
+				h.clock.Advance(10 * time.Second)
+			}
+			eq(t, h.step(s), map[string]int{"r2": 100})
+
+			h.rt.Unhealthy("web:1") // stable cannot take it back yet
+			h.rt.Unhealthy("web:3")
+			s.Candidate = ver("r3", "web:3")
+			for range 3 {
+				eq(t, h.step(s), map[string]int{"r2": 100})
+				if h.running("r2") != 2 {
+					t.Fatal("the serving release was stopped")
+				}
+				h.clock.Advance(time.Second)
+			}
+			h.rt.Recover("web:1")
+			eq(t, h.step(s), map[string]int{"r1": 100})
+			if h.running("r2") != 2 {
+				t.Fatal("stopped in the pass that moved its traffic")
+			}
+			h.clock.Advance(6 * time.Second)
+			h.step(s)
+			if h.exists("r2") != 0 {
+				t.Fatal("the replaced release was kept after its drain")
+			}
+			h.rt.Recover("web:3")
+			for i := 0; i < 5; i++ {
+				h.step(s)
+			}
+			if h.step(s)["r3"] == 0 {
+				t.Fatal("the new release never got traffic")
+			}
+		})
+	}
+}
+
+// The server drops a release that has the traffic.
+func TestDroppedReleaseServesUntilStableIsReady(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
+	h.rt.Unhealthy("web:1")
+	s.Candidate = nil
+	eq(t, h.step(s), map[string]int{"r2": 100})
+	h.rt.Recover("web:1")
+	eq(t, h.step(s), map[string]int{"r1": 100})
+	if h.running("r2") != 1 {
+		t.Fatal("stopped in the pass that moved its traffic")
+	}
+	h.clock.Advance(6 * time.Second)
+	h.step(s)
+	if h.running("r2") != 0 {
+		t.Fatal("still running after its drain")
+	}
+}

@@ -74,41 +74,18 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 		if len(r.Upstreams) == 0 {
 			return nil, fmt.Errorf("route %d (%s) has no upstreams", i, r.Hosts[0])
 		}
-		ups := make([]any, 0, len(r.Upstreams))
-		weights := make([]int, 0, len(r.Upstreams))
-		for _, u := range r.Upstreams {
-			ups = append(ups, map[string]any{"dial": upstreamAddr(u.Service, u.Port)})
-			weights = append(weights, u.Weight)
-		}
-		// Active checks only on a path the app declares healthy: probing "/" marks
-		// apps whose root redirects or 404s as down. Passive checks always.
-		health := map[string]any{"passive": map[string]any{"fail_duration": "10s"}}
-		if r.HealthPath != "" {
-			health["active"] = map[string]any{"uri": r.HealthPath, "interval": "5s", "timeout": "3s"}
-		}
-		proxy := map[string]any{
-			"handler":   "reverse_proxy",
-			"upstreams": ups,
-			"load_balancing": map[string]any{
-				"selection_policy": map[string]any{"policy": "weighted_round_robin", "weights": weights},
-				// Retry another (or the same) upstream for a few seconds rather than
-				// fail a request while an upstream restarts or is being retired.
-				"try_duration": "5s",
-			},
-			"health_checks": health,
-		}
-		if r.HTTP != nil {
-			if h := headerOps(r.HTTP.RequestHeaders); h != nil {
-				proxy["headers"] = map[string]any{"request": h}
-			}
-		}
+		proxy := proxyHandler(r.Upstreams, r.HealthPath, r.HTTP, upstreamAddr)
 		handlers := httpHandlers(r.HTTP)
-		if o.AccessLog {
-			handlers = append(handlers, map[string]any{
-				"handler": "log_append", "key": "upstream", "value": "{http.reverse_proxy.upstream.hostport}",
-			})
+		logged := func(proxy map[string]any) []any {
+			if !o.AccessLog {
+				return []any{proxy}
+			}
+			return []any{map[string]any{"handler": "log_append", "key": "upstream", "value": "{http.reverse_proxy.upstream.hostport}"}, proxy}
 		}
-		handlers = append(handlers, proxy)
+		if r.HTTP != nil && len(r.HTTP.Paths) > 0 {
+			handlers = append(handlers, map[string]any{"handler": "subroute", "routes": pathRoutes(r.HTTP, upstreamAddr, logged)})
+		}
+		handlers = append(handlers, logged(proxy)...)
 		if r.Internal {
 			internal = proxy
 		}
@@ -186,6 +163,49 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 		cfg["admin"] = admin
 	}
 	return json.Marshal(cfg)
+}
+
+// proxyHandler passes requests to one of ups.
+func proxyHandler(upstreams []plan.Upstream, healthPath string, rules *plan.HTTPRules, upstreamAddr func(service string, port int) string) map[string]any {
+	ups := make([]any, 0, len(upstreams))
+	weights := make([]int, 0, len(upstreams))
+	for _, u := range upstreams {
+		ups = append(ups, map[string]any{"dial": upstreamAddr(u.Service, u.Port)})
+		weights = append(weights, u.Weight)
+	}
+	proxy := map[string]any{
+		"handler":   "reverse_proxy",
+		"upstreams": ups,
+		"load_balancing": map[string]any{
+			"selection_policy": map[string]any{"policy": "weighted_round_robin", "weights": weights},
+			// Retry another (or the same) upstream for a few seconds rather than
+			// fail a request while an upstream restarts or is being retired.
+			"try_duration": "5s",
+		},
+		// An app that closes an idle connection (Node: after 5 seconds) just as
+		// Caddy reuses it fails that request, and a POST is not sent twice. So
+		// Caddy lets go first.
+		"transport": map[string]any{"protocol": "http",
+			"keep_alive": map[string]any{"idle_timeout": "4s", "max_idle_conns_per_host": 512}},
+	}
+	// Health checks choose between upstreams. With only one there is no choice:
+	// marking it down after one broken connection would fail every visitor for
+	// ten seconds, where trying it again serves them.
+	if len(ups) > 1 {
+		// Active checks only on a path the app declares healthy: probing "/" marks
+		// apps whose root redirects or 404s as down.
+		health := map[string]any{"passive": map[string]any{"fail_duration": "10s"}}
+		if healthPath != "" {
+			health["active"] = map[string]any{"uri": healthPath, "interval": "5s", "timeout": "3s"}
+		}
+		proxy["health_checks"] = health
+	}
+	if rules != nil {
+		if h := headerOps(rules.RequestHeaders); h != nil {
+			proxy["headers"] = map[string]any{"request": h}
+		}
+	}
+	return proxy
 }
 
 func orDefault(v, d int) int {

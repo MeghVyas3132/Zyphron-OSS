@@ -3,11 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -41,7 +43,11 @@ func main() {
 			http.Error(w, "the edge let a forged address through", http.StatusInternalServerError)
 			return
 		}
+		w.Header().Set("X-Seen-Path", r.URL.RequestURI())
 		_, _ = fmt.Fprintf(w, "%s %s", who, r.Header.Get("X-Real-Ip")) //nolint:gosec // a plain address, set by the edge
+		if n, _ := strconv.Atoi(r.URL.Query().Get("pad")); n > 0 && n <= 10_000_000 {
+			_, _ = w.Write(append([]byte{'\n'}, bytes.Repeat([]byte{'x'}, n)...))
+		}
 	})
 	log.Fatal(http.ListenAndServe(":8080", nil)) //nolint:gosec // a rehearsal's app
 }
