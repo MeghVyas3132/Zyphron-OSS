@@ -14,7 +14,7 @@ import (
 )
 
 func hostCommands() []*cobra.Command {
-	return []*cobra.Command{newRebootCmd(), newDiskCmd(), newTokensCmd()}
+	return []*cobra.Command{newRebootCmd(), newDiskCmd(), newTokensCmd(), newDrillCmd()}
 }
 
 func newRebootCmd() *cobra.Command {

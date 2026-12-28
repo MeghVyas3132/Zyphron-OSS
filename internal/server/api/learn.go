@@ -29,7 +29,7 @@ func LearnAll(ctx context.Context, st LearnStore, now time.Time) ([]ops.Learned,
 	if err != nil {
 		return nil, err
 	}
-	incidents, out := ops.Incidents(evs), []ops.Learned{}
+	incidents, out := slices.Concat(ops.Incidents(evs), ops.Drills(evs)), []ops.Learned{}
 	for _, p := range snap.Projects {
 		for _, s := range p.Services {
 			if s.PreviewPR != 0 || s.Stable == nil {

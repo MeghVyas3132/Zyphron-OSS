@@ -152,3 +152,29 @@ func (s *server) imagesToKeep(ctx context.Context) ([]string, error) {
 	}
 	return out, nil
 }
+
+// drill starts a drill of a service, stops the one that runs, or tells how the
+// last one went.
+func (s *server) drill(w http.ResponseWriter, r *http.Request) {
+	q := plan.DrillAsk{Stop: r.Method == http.MethodDelete}
+	if r.Method == http.MethodPost {
+		q.Start = &plan.Drill{}
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(q.Start); err != nil {
+			writeError(w, http.StatusBadRequest, "bad request: "+err.Error())
+			return
+		}
+		q.Start.Project, q.Start.Service = r.PathValue("p"), r.PathValue("s")
+	}
+	a, err := s.asks.ask(r.Context(), plan.Ask{Drill: &q})
+	if err != nil {
+		s.askFailed(w, err)
+		return
+	}
+	switch {
+	case q.Start != nil:
+		s.audit(r, "service.drill", map[string]any{"project": q.Start.Project, "service": q.Start.Service, "kind": q.Start.Kind})
+	case q.Stop:
+		s.audit(r, "service.drill_stop", nil)
+	}
+	writeJSON(w, http.StatusOK, a.Drill)
+}

@@ -59,17 +59,19 @@ Zyphron, without ever being restarted. [Runbook](docs/MIGRATION.md).
 **What an app needs around it, set up for you.** Load balancing with health
 checks, scheduled jobs, encrypted settings, and a private image registry that keeps
 the versions you can roll back to. Databases you already run are backed up and
-watched. Log search and traces are *planned (phase 3)*.
+watched. Logs are searched from the dashboard, and one switch adds Grafana,
+longer log search and traces.
 
-**SRE in the box** *(partly built)*. Built: the agent checks every copy of every
+**SRE in the box.** The agent checks every copy of every
 app around the clock, restarts one that hangs, and tells you when that does not
 help. Incidents with timelines, a weekly report, memory raised after OOM kills,
 warnings before a disk fills or a certificate expires, for failed system units,
 pending reboots and security updates, old images cleaned up, and `zyphron watch`, an
-outside-in watcher on a second machine. It works by rules, not by a language
-model, and says what it did each time. Planned (phase 3): autoscaling, uptime and SLOs with error budgets,
-a public status page, outside-in monitoring, stress testing with generated traffic
-(k6) and chaos testing. Every automatic decision, from a rollback to raising a
+outside-in watcher on a second machine. Each app has an objective and an error
+budget, gets more copies under load, and can have a public status page. The longer it
+runs, the better it knows what is usual for each app. It works by rules, not by a
+language model, and says what it did each time. On your word it tries an app out: how
+many requests it carries, and what visitors notice when a copy crashes or hangs. Every automatic decision, from a rollback to raising a
 memory limit, is emailed and shown in the dashboard.
 
 **Disaster-proof.** Encrypted off-server backups (restic, to any S3-compatible
@@ -88,16 +90,16 @@ If a self-update goes bad, its agent reverts it automatically.
 | What triggers a rollback | you, or a failed health check | error rate, latency and health checks |
 | Zero downtime for Compose stacks | not in Coolify | yes |
 | Self-healing, and incidents with timelines | no | built in |
-| SLOs and a status page | no | *planned* |
-| Tracing for every app | no | *planned* |
-| Chaos and stress testing | no | *planned* |
+| SLOs and a status page | no | built in |
+| Tracing | no | one switch, for apps that send OpenTelemetry |
+| Chaos and stress testing | no | built in |
 | Rebuild the server from backups | no | *planned* |
 | Import a running server without restarts | no | yes |
 | Paywalled features | some (Dokploy Enterprise) | none |
 | What you install | PHP or Node app plus several services | one Go binary plus standard components |
 
 Comparison based on public docs and reviews as of December 2026.
-Rows marked *planned* (phases 4–5) are not built yet.
+Rows marked *planned* are not built yet.
 
 ## How it works
 
@@ -138,7 +140,7 @@ Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-
 | 0. Foundation | Go agent and server, desired state, Caddy integration, backups | built |
 | 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, CLI, self-deploy | built |
 | 2. Migration | move a running server's apps into Zyphron with zero downtime, adopting its databases without restarts | tools built and rehearsed on a VM; the migration itself is next |
-| 3. Autopilot | self-healing, incidents, upkeep, reports; autoscaling, release strategy picked by itself, limits sized from use, error budgets, logs, status page | first four built, the rest planned |
+| 3. Autopilot | self-healing, incidents, upkeep, reports; autoscaling, release strategy picked by itself, limits sized from use, error budgets, logs, status page, stress and chaos testing | built |
 | 4. Up to five servers | one-command rebuild, several servers in one dashboard, a standby | planned |
 
 Version 1 is phases 0–2. See [ROADMAP](docs/ROADMAP.md).

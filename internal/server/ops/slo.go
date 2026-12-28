@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -79,17 +80,7 @@ func Target(s compile.Service) (float64, bool) {
 // requests alone would not see a quiet site that was down all night.
 func Measure(service string, target float64, own bool, c Count, incidents []Incident, window time.Duration, now time.Time) SLO {
 	s := SLO{Service: service, Target: target, Own: own, Days: int(window / (24 * time.Hour)), Requests: c.Requests, Errors: c.Errors, Answered: 100 * (1 - c.rate())}
-	var spans []span
-	for _, i := range incidents {
-		if i.Kind == "incident.service_down" && i.Service == service || i.Kind == "incident.edge_down" {
-			end := now
-			if i.EndedAt != nil {
-				end = *i.EndedAt
-			}
-			spans = append(spans, span{i.StartedAt, end})
-		}
-	}
-	down := covered(spans, now.Add(-window), now)
+	down := covered(away(service, nil, incidents, now), now.Add(-window), now)
 	s.Down, s.Up = int64(down.Seconds()), 100*(1-down.Seconds()/window.Seconds())
 	may := 1 - target/100
 	used := max(float64(c.Errors)/max(may*float64(c.Requests), fewErrors), down.Seconds()/(may*window.Seconds()))
@@ -198,6 +189,33 @@ func Burn(service string, target float64, c Counts, open []compile.StoredEvent, 
 }
 
 type span struct{ from, to time.Time }
+
+// away is when service did not answer: no copy of it, no app at all, the whole
+// server, or, seen from outside, one of its hosts.
+func away(service string, hosts []string, incidents []Incident, now time.Time) []span {
+	var out []span
+	for _, i := range incidents {
+		switch i.Kind {
+		case "incident.edge_down", "incident.server_off":
+		case "incident.service_down":
+			if i.Service != service {
+				continue
+			}
+		case "incident.site_down":
+			if u, err := url.Parse(i.Subject); err != nil || !slices.Contains(hosts, u.Hostname()) {
+				continue
+			}
+		default:
+			continue
+		}
+		end := now
+		if i.EndedAt != nil {
+			end = *i.EndedAt
+		}
+		out = append(out, span{i.StartedAt, end})
+	}
+	return out
+}
 
 // covered is how much of [from, to) the spans cover; what overlaps counts once.
 func covered(list []span, from, to time.Time) time.Duration {

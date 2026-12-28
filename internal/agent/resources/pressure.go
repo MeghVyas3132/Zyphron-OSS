@@ -81,7 +81,12 @@ func MemInfoMB(meminfo, field string) int {
 
 // CPUPressure is PSI's "some avg60" for CPU: the share of the last minute in
 // which some runnable task waited for a CPU.
-func (h ProcHost) CPUPressure() (float64, error) {
+func (h ProcHost) CPUPressure() (float64, error) { return h.cpuPressure("avg60=") }
+
+// CPUPressureNow is the same for the last ten seconds.
+func (h ProcHost) CPUPressureNow() (float64, error) { return h.cpuPressure("avg10=") }
+
+func (h ProcHost) cpuPressure(avg string) (float64, error) {
 	b, err := h.read("proc/pressure/cpu")
 	if err != nil {
 		return 0, err
@@ -91,12 +96,12 @@ func (h ProcHost) CPUPressure() (float64, error) {
 			continue
 		}
 		for _, f := range strings.Fields(line) {
-			if v, ok := strings.CutPrefix(f, "avg60="); ok {
+			if v, ok := strings.CutPrefix(f, avg); ok {
 				return strconv.ParseFloat(v, 64)
 			}
 		}
 	}
-	return 0, fmt.Errorf("no some avg60 in /proc/pressure/cpu")
+	return 0, fmt.Errorf("no some average in /proc/pressure/cpu")
 }
 
 // Pressure turns host readings into events: a condition must last Hold before

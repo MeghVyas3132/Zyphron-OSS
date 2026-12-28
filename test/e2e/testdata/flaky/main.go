@@ -21,8 +21,10 @@ func main() {
 	mux.HandleFunc("/break", func(http.ResponseWriter, *http.Request) { broken.Store(true) })
 	mux.HandleFunc("/args", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, "%q\n", os.Args[1:]) })
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintln(w, "ok") })
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		if rand.Float64() < rate {
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Only visitors meet the fault, so that what they get is what a release
+		// is judged by, and not Zyphron's own test requests.
+		if r.Header.Get("X-Zyphron-Upstream") == "" && rand.Float64() < rate {
 			http.Error(w, "flaky failure "+version, http.StatusInternalServerError)
 			return
 		}

@@ -112,7 +112,13 @@ func newAgentCmd() *cobra.Command {
 				cfg.Care = &agent.Caretaker{}
 			}
 			cfg.Reboot = &agent.Rebooter{RT: rt, StatePath: filepath.Join(filepath.Dir(state), "reboot.json"), Needed: resources.ProcHost{}.RebootNeeded, Log: log}
+			cfg.Presence = &agent.Presence{Path: filepath.Join(filepath.Dir(state), "presence.json"), Planned: cfg.Reboot.Planned, Log: log}
 			cfg.Updates = newUpdates(state, log)
+			edge := fmt.Sprintf("127.0.0.1:%d", httpPort)
+			if autoHTTPS {
+				edge = fmt.Sprintf("127.0.0.1:%d", httpsPort)
+			}
+			cfg.Drills = &agent.Drills{Memory: resources.ProcHost{}.Memory, Pressure: resources.ProcHost{}.CPUPressureNow, Visit: agent.Visitor(edge, autoHTTPS)}
 			if clean {
 				cfg.Clean = &agent.Cleaner{RT: rt, StatePath: filepath.Join(filepath.Dir(state), "images.json"), Log: log}
 				rt.OnPull = cfg.Clean.Pulled

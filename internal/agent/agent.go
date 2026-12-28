@@ -89,6 +89,10 @@ type Config struct {
 	Email *mailconf.Keeper
 	// Reboot restarts the machine when the owner planned it. Nil: never.
 	Reboot *Rebooter
+	// Presence notices that the whole machine was off. Nil: nobody does.
+	Presence *Presence
+	// Drills try live services out when the owner asks. Nil: never.
+	Drills *Drills
 	// Updates keeps Zyphron itself up to date. Nil: never.
 	Updates *Updates
 	// Clean removes old images this agent pulled. Nil: off.
@@ -504,13 +508,38 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		return ""
 	}
+	busyOrDrill := func() string {
+		if cfg.Drills != nil && cfg.Drills.Running() {
+			return "a drill is going on"
+		}
+		return busyWith()
+	}
 	if cfg.Reboot != nil && cfg.Reboot.Busy == nil {
-		cfg.Reboot.Busy = busyWith
+		cfg.Reboot.Busy = busyOrDrill
 	}
 	if cfg.Updates != nil && cfg.Updates.Busy == nil {
-		cfg.Updates.Busy = busyWith
+		cfg.Updates.Busy = busyOrDrill
 	}
-	go answerLoop(ctx, client, answerer{rt: cfg.Runtime, backups: cfg.Backups, reboot: cfg.Reboot, clean: cfg.Clean, updates: cfg.Updates}, log)
+	var running atomic.Pointer[plan.Plan] // the plan as last applied, for the drills
+	if have {
+		p := current
+		running.Store(&p)
+	}
+	if dr := cfg.Drills; dr != nil {
+		dr.RT, dr.Probe, dr.Stats, dr.Log, dr.Plan, dr.Busy = cfg.Runtime, cfg.Probe, stats, log, running.Load, busyWith
+		dr.Put = func(evs []release.Event) {
+			if err := queue.Put(evs); err != nil {
+				log.Error("queue events", "err", err)
+			}
+		}
+		drillsDone := make(chan struct{})
+		defer func() { <-drillsDone }() // a frozen copy is woken first
+		go func() {
+			defer close(drillsDone)
+			dr.Run(ctx)
+		}()
+	}
+	go answerLoop(ctx, client, answerer{rt: cfg.Runtime, backups: cfg.Backups, reboot: cfg.Reboot, clean: cfg.Clean, updates: cfg.Updates, drills: cfg.Drills}, log)
 	if have {
 		svcs := current.Services // its own variable: the loop overwrites current
 		cronServices.Store(&svcs)
@@ -586,6 +615,7 @@ func Run(ctx context.Context, cfg Config) error {
 			current, have = p, true
 			svcs := p.Services
 			cronServices.Store(&svcs)
+			running.Store(&p)
 			lastRev.Store(p.Revision)
 			log.Info("applying plan", "revision", p.Revision)
 			apply()
@@ -603,6 +633,11 @@ func Run(ctx context.Context, cfg Config) error {
 					log.Warn("host", "kind", e.Kind, "message", e.Message)
 				}
 				if err := queue.Put(evs); err != nil {
+					log.Error("queue events", "err", err)
+				}
+			}
+			if cfg.Presence != nil { // before Reboot, which forgets that it was planned
+				if err := queue.Put(cfg.Presence.Tick()); err != nil {
 					log.Error("queue events", "err", err)
 				}
 			}

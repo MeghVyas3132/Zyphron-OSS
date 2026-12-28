@@ -23,7 +23,8 @@
       <td class="num"><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/projects/{{$p}}/domains/{{.Host}}/remove" hx-swap="none" hx-confirm="Zyphron stops serving {{.Host}} at once." data-title="Remove {{.Host}}?" data-yes="Remove domain">Remove</button></td>
     </tr>{{end}}</tbody></table></div>
   {{else}}<p class="muted">{{if .HasPort}}Add a domain you own to serve it there too.{{else}}Add a service with a port first; a domain needs something to serve.{{end}}</p>{{end}}
-  {{if .HasPort}}<form class="switch-row" hx-post="/app/projects/{{$p}}/cloudflare" hx-trigger="change" hx-swap="none"><label><input type="checkbox" role="switch" class="input" name="proxied"{{if .Cloudflare}} checked{{end}}> Behind Cloudflare’s proxy</label>{{template "error"}}</form>{{end}}
+  {{if .HasPort}}<form class="switch-row" hx-post="/app/projects/{{$p}}/cloudflare" hx-trigger="change" hx-swap="none"><label><input type="checkbox" role="switch" class="input" name="proxied"{{if .Cloudflare}} checked{{end}}> Behind Cloudflare’s proxy</label>{{template "error"}}</form>
+  <form class="switch-row" hx-post="/app/projects/{{$p}}/status-page" hx-trigger="change" hx-swap="none"><label><input type="checkbox" role="switch" class="input" name="on"{{if .StatusPage}} checked{{end}}> Public status page</label> {{if .StatusPage}}<a href="/status/{{$p}}" target="_blank">Open it</a>{{else}}<span class="muted">Anyone can see whether it answers, and when it did not</span>{{end}}{{template "error"}}</form>{{end}}
 </section>
 
 {{if .Adopted}}<section aria-labelledby="adopted"><h2 id="adopted">Adopted containers</h2>

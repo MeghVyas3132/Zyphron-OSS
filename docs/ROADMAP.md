@@ -102,7 +102,8 @@ host upkeep checks, cleanup, the weekly report.
   and can only read ([D20](DECISIONS.md)).
 - [x] **3.9 Full monitoring, one switch.** OpenTelemetry, metrics storage,
   VictoriaLogs, Jaeger and Grafana, installed, connected and limited by Zyphron.
-- [ ] **3.10 Outside view.** Status page, stress and chaos testing.
+- [x] **3.10 Outside view.** A public status page; load tests and drills that end or
+  freeze a copy, started only by the owner, in the dashboard and the CLI.
 - [x] **3.11 Zyphron's own delivery** ([D22](DECISIONS.md)). Built before go-live.
   - *Following `main`* (an owner who controls the repository): a push that passes every check deploys
     itself: server, agent and Caddy, with no failed request and no lost job.

@@ -105,7 +105,27 @@ CF-Connecting-IP, from Cloudflare only. Needs Cloudflare connected
 			}
 			return "/v1/projects/" + arg, nil
 		})
-	cmd.AddCommand(create, addr, cf, del)
+	sp := &cobra.Command{Use: "status-page <project> on|off", Args: cobra.ExactArgs(2),
+		Short: "Show anyone whether the project's services answer, and when they did not"}
+	sc := ownerFlags(sp)
+	sp.RunE = func(cmd *cobra.Command, args []string) error {
+		if args[1] != "on" && args[1] != "off" {
+			return fmt.Errorf("want on or off, not %q", args[1])
+		}
+		var out struct {
+			Path string `json:"path"`
+		}
+		if err := sc.call(cmd.Context(), "PUT", "/v1/projects/"+args[0]+"/status-page", map[string]bool{"on": args[1] == "on"}, &out); err != nil {
+			return err
+		}
+		msg := "The status page is gone."
+		if args[1] == "on" {
+			msg = "Public at " + out.Path + " on the dashboard's address."
+		}
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), msg)
+		return err
+	}
+	cmd.AddCommand(create, addr, cf, sp, del)
 	return cmd
 }
 

@@ -90,7 +90,7 @@ func (h *handler) parse() error {
 		"add": func(a, b int) int { return a + b },
 	}
 	h.pages = map[string]*template.Template{}
-	for name, layout := range map[string]string{"landing": "public", "login": "public", "passkey": "public",
+	for name, layout := range map[string]string{"landing": "public", "login": "public", "passkey": "public", "status": "public",
 		"notfound": "app", "overview": "app", "project": "app", "service": "app", "runs": "app", "run": "app",
 		"activity": "app", "incidents": "app", "settings": "app", "machine": "app", "container": "app", "logs": "app", "backups": "app", "existing": "app", "existing-app": "app", "ask": "app"} {
 		t, err := template.New(name).Funcs(funcs).ParseFS(templateFiles, "templates/"+layout+".html", "templates/parts.html", "templates/"+name+".html")
@@ -170,7 +170,7 @@ var kindNames = map[string]string{
 	domains.KindVerified: "Domain verified", domains.KindFailing: "Domain failing", domains.KindUnrouted: "Domain unrouted",
 	"preview.closed": "Preview removed", "preview.evicted": "Preview replaced",
 	"incident.service_down": "Not answering", "incident.errors_high": "Too many server errors",
-	"incident.docker_down": "Docker unreachable", "incident.edge_down": "No app reachable", "incident.component_down": "Part of Zyphron down",
+	"incident.docker_down": "Docker unreachable", "incident.edge_down": "No app reachable", "incident.server_off": "Server was off", "incident.component_down": "Part of Zyphron down",
 	"care.restarted": "Copy restarted", "care.gave_up": "Restarts did not help", "care.cleaned": "Old images removed",
 	"host.disk_filling": "Disk filling up", "host.inodes_low": "Room for files low", "host.reboot_needed": "Restart needed",
 	"host.unit_failed": "System unit failed", "host.clock_unsynced": "Clock not synchronised", "host.security_updates": "Security updates waiting",
@@ -178,6 +178,7 @@ var kindNames = map[string]string{
 	ops.KindScaleUp: "More copies", ops.KindScaleDown: "Fewer copies", ops.KindOverloaded: "Out of CPU",
 	ops.KindLeak: "Memory keeps growing", ops.KindTrafficLow: "Visitors stay away",
 	"monitoring.on": "Monitoring on", "monitoring.paused": "Monitoring paused",
+	"drill.started": "Drill started", "drill.done": "Drill ended",
 	"reboot.done": "Server restarted", "reboot.failed": "Restart failed",
 	"update.available": "New version of Zyphron", "update.done": "Zyphron updated", "update.failed": "Zyphron not updated",
 	"restore.done": "Copy restored", "restore.failed": "Restore failed",
@@ -528,6 +529,7 @@ type projectData struct {
 	boardProject
 	Domains      []domainRow
 	Cloudflare   bool
+	StatusPage   bool
 	Label        string // its name under the base domain
 	Under        string // what follows it: .example.com
 	DNSConnected bool
@@ -553,6 +555,10 @@ func (h *handler) project(w http.ResponseWriter, r *http.Request) {
 		if p.Name == name {
 			d.Cloudflare, d.Label = p.Cloudflare, p.Label()
 		}
+	}
+	if d.StatusPage, err = h.DB.StatusPage(ctx, name); err != nil {
+		h.oops(w, "read the project", err)
+		return
 	}
 	d.Under = h.Base.Host("")
 	if h.DNS != nil {

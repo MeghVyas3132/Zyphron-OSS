@@ -239,7 +239,7 @@ func (d *DB) OpenProblems(ctx context.Context) ([]compile.StoredEvent, error) {
 // time, oldest first: problems, what Zyphron did about them, and releases.
 func (d *DB) IncidentEvents(ctx context.Context, since time.Time) ([]compile.StoredEvent, error) {
 	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at, subject from events
-		where at >= $1 and (`+problemKinds+` or kind like 'care.%' or kind like '%.resolved'
+		where at >= $1 and (`+problemKinds+` or kind like 'care.%' or kind like 'drill.%' or kind like '%.resolved'
 			or kind in ('release.started', 'release.promoted', 'resource.raised', 'incident.stable_recovered'))
 		order by seq`, since)
 	if err != nil {

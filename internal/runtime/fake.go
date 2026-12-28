@@ -75,6 +75,21 @@ func (f *Fake) Restart(_ context.Context, id string, _ time.Duration) error {
 	return nil
 }
 
+// Signal ends a container (KILL) or only notes the signal.
+func (f *Fake) Signal(_ context.Context, id, signal string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o, ok := f.containers[id]
+	if !ok {
+		return fmt.Errorf("signal %s: no such container", id)
+	}
+	f.Calls = append(f.Calls, signal+" "+o.Name)
+	if signal == "KILL" {
+		o.Running = false
+	}
+	return nil
+}
+
 // RemoveImage deletes a local image unless a container uses it.
 func (f *Fake) RemoveImage(_ context.Context, ref string) (int64, error) {
 	f.mu.Lock()
