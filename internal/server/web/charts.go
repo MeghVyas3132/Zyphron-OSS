@@ -70,6 +70,7 @@ type measure struct {
 	val   func(api.MetricValue) (v float64, ok bool)
 	top   func(api.MetricValue) float64 // the highest inside the step, nil for val
 	unit  func(float64) string
+	busy  bool // the average counts each step by its requests
 	limit float64
 	whole bool    // the limit is all there is, so it is always in view
 	least float64 // the axis is never shorter, so noise does not look like load
@@ -120,7 +121,7 @@ func draw(m measure, ps []api.MetricValue, from, to time.Time, step time.Duratio
 		v  float64
 	}
 	var dots []dot
-	sum, high := 0.0, 0.0
+	sum, weight, high := 0.0, 0.0, 0.0
 	for _, p := range ps {
 		v, ok := m.val(p)
 		if !ok || p.At.Before(from) {
@@ -131,7 +132,11 @@ func draw(m measure, ps []api.MetricValue, from, to time.Time, step time.Duratio
 		if m.top != nil {
 			t = max(v, m.top(p))
 		}
-		sum, high = sum+v, max(high, t)
+		w := 1.0
+		if m.busy {
+			w = float64(p.Requests)
+		}
+		sum, weight, high = sum+v*w, weight+w, max(high, t)
 	}
 	if len(dots) == 0 {
 		c.Empty = true
@@ -149,7 +154,7 @@ func draw(m measure, ps []api.MetricValue, from, to time.Time, step time.Duratio
 			c.Limit = num(chartH - m.limit/top*chartH)
 		}
 	}
-	c.Top, c.Average, c.Highest = m.unit(top), m.unit(sum/float64(len(dots))), m.unit(high)
+	c.Top, c.Average, c.Highest = m.unit(top), m.unit(sum/max(weight, 1)), m.unit(high)
 	x := func(t time.Time) float64 { return float64(t.Sub(from)) / float64(to.Sub(from)) * chartW }
 	var line, fill strings.Builder
 	points := make([][3]any, 0, len(dots))
@@ -255,10 +260,10 @@ func (h *handler) history(r *http.Request, subject, of string) (charts, error) {
 	if served {
 		ms = append(ms,
 			measure{title: "Requests a minute", val: has(func(p api.MetricValue) float64 { return float64(p.Requests) / mins }), unit: plain(""), least: 1},
-			measure{title: "Server errors", bad: true, least: 0.01, val: func(p api.MetricValue) (float64, bool) {
+			measure{title: "Server errors", bad: true, busy: true, least: 0.01, val: func(p api.MetricValue) (float64, bool) {
 				return float64(p.Errors) / float64(max(p.Requests, 1)), p.Requests > 0
 			}, unit: func(v float64) string { return plain("%")(v * 100) }},
-			measure{title: "95% answered within", val: func(p api.MetricValue) (float64, bool) { return p.P95, p.Requests > 0 }, unit: plain(" ms"), least: 10})
+			measure{title: "95% answered within", busy: true, val: func(p api.MetricValue) (float64, bool) { return p.P95, p.Requests > 0 }, unit: plain(" ms"), least: 10})
 	}
 	cores := func(v float64) string { return coresOf(v) + " cores" }
 	ms = append(ms,

@@ -87,7 +87,7 @@ host upkeep checks, cleanup, the weekly report.
   hourly summaries for a year, in Zyphron's Postgres.
 - [x] **3.3 See everything.** Live host and container pages, charts, app logs with
   search, for adopted containers too; the same in the CLI.
-- [ ] **3.4 SLOs and error budgets.** Targets per app, burn-rate incidents, releases
+- [x] **3.4 SLOs and error budgets.** Targets per app, burn-rate incidents, releases
   that slow down or wait when the budget is low, recorded overrides, SLA reports.
 - [ ] **3.5 Autoscaling.** More copies under load, fewer when quiet, never with memory
   another app needs, never for databases or apps with volumes.

@@ -18,7 +18,7 @@ import (
 )
 
 func opsCommands() []*cobra.Command {
-	return []*cobra.Command{newStatusCmd(), newTopCmd(), newPsCmd(), newMetricsCmd(), newIncidentsCmd(), newReportCmd()}
+	return []*cobra.Command{newStatusCmd(), newTopCmd(), newPsCmd(), newMetricsCmd(), newIncidentsCmd(), newSLOCmd(), newReportCmd()}
 }
 
 func newStatusCmd() *cobra.Command {
@@ -131,6 +131,33 @@ func newIncidentsCmd() *cobra.Command {
 			}
 		}
 		return nil
+	}
+	return cmd
+}
+
+func newSLOCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "slo", Short: "Show the share of requests each app answered and what is left of its error budget", Args: cobra.NoArgs,
+		Long: `Show the share of requests each app answered, how long it was down, and what is
+left of its error budget. Set a target with: zyphron services set shop/web --slo 99.9`}
+	c := ownerFlags(cmd)
+	var days int
+	cmd.Flags().IntVar(&days, "days", 30, "how far back, 1 to 90 (releases look at 30)")
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		var list []ops.SLO
+		if err := c.call(cmd.Context(), "GET", fmt.Sprintf("/v1/slo?days=%d", days), nil, &list); err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "SERVICE\tTARGET\tANSWERED\tREQUESTS\tDOWN\tBUDGET LEFT")
+		for _, s := range list {
+			target := ops.Percent(s.Target) + "%"
+			if !s.Own {
+				target += " (default)"
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s%%\t%d\t%s\t%.0f%%\n", s.Service, target, ops.Percent(s.Answered), s.Requests,
+				ops.Span(time.Duration(s.Down)*time.Second), 100*s.Left)
+		}
+		return tw.Flush()
 	}
 	return cmd
 }

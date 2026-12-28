@@ -35,6 +35,12 @@ func TestDraw(t *testing.T) {
 	if c := draw(mem, nil, from, from.Add(time.Hour), time.Minute); !c.Empty {
 		t.Errorf("%+v", c)
 	}
+	share := measure{unit: plain("%"), busy: true, val: func(p api.MetricValue) (float64, bool) { return 100 * float64(p.Errors) / float64(p.Requests), true }}
+	busy := api.MetricValue{MetricPoint: plan.MetricPoint{At: from, Requests: 99}}
+	failed := api.MetricValue{MetricPoint: plan.MetricPoint{At: from.Add(time.Minute), Requests: 1, Errors: 1}}
+	if c := draw(share, []api.MetricValue{busy, failed}, from, from.Add(time.Hour), time.Minute); c.Average != "1%" {
+		t.Errorf("one failure in 100 requests is %s", c.Average)
+	}
 	mem.whole = true
 	if c := draw(mem, []api.MetricValue{at(0, 3)}, from, from.Add(time.Hour), time.Minute); c.Limit == "" {
 		t.Error("the machine's own size is not in view")

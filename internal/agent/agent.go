@@ -180,7 +180,16 @@ func Run(ctx context.Context, cfg Config) error {
 	if cfg.Usage != nil {
 		cfg.Usage.List = cfg.Runtime.List
 		q := &usage.Queue{Dir: filepath.Join(filepath.Dir(cfg.StatePath), "metrics")}
-		go cfg.Usage.Run(ctx, q.Put, log)
+		uctx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			cfg.Usage.Run(uctx, q.Put, log)
+		}()
+		defer func() { // the minute it is in goes to disk before the agent ends
+			stop()
+			<-done
+		}()
 		go deliverMetrics(ctx, client, q, log)
 	}
 	stats := cfg.Metrics

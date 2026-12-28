@@ -170,3 +170,38 @@ func TestQueueSurvivesTheServer(t *testing.T) {
 		t.Fatalf("left %v", left)
 	}
 }
+
+// A restart of the agent cuts a minute in two, and a minute is stored once: the
+// one that stops tells its part, the other adds its own to the next minute.
+func TestARestartedAgentLosesNoRequest(t *testing.T) {
+	m := machine{t, t.TempDir()}
+	m.host(1000, 400)
+	m.container("2a", 100, 1<<20, 0)
+	web := runtime.Observed{ID: "2a", Name: "shop-web-1", Running: true, Labels: map[string]string{runtime.LabelService: "shop-web", runtime.LabelRelease: "r1"}}
+	recorder := func() *Recorder {
+		return &Recorder{Root: m.root, List: func(context.Context) ([]runtime.Observed, error) { return []runtime.Observed{web}, nil }}
+	}
+	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	failed := metrics.Sample{Upstream: "shop-web-1:80", Status: 502}
+
+	r := recorder()
+	r.Read(t.Context(), at)
+	r.Read(t.Context(), at.Add(10*time.Second))
+	r.Request(failed)
+	if w := by(r.close(true), "s/shop-web"); w == nil || !w.At.Equal(at) || w.Errors != 1 {
+		t.Fatalf("the one that stops: %+v", w)
+	}
+
+	r = recorder()
+	r.Read(t.Context(), at.Add(15*time.Second))
+	r.Request(failed)
+	r.Read(t.Context(), at.Add(50*time.Second))
+	if ps := r.Read(t.Context(), at.Add(60*time.Second)); ps != nil {
+		t.Fatalf("its first minute is not its own: %+v", ps)
+	}
+	r.Request(failed)
+	r.Read(t.Context(), at.Add(100*time.Second))
+	if w := by(r.Read(t.Context(), at.Add(120*time.Second)), "s/shop-web"); w == nil || !w.At.Equal(at.Add(time.Minute)) || w.Requests != 2 || w.Errors != 2 || w.Copies != 1 {
+		t.Fatalf("the one that starts: %+v", w)
+	}
+}

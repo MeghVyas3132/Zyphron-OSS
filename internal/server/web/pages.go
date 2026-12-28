@@ -20,6 +20,7 @@ import (
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
@@ -163,6 +164,7 @@ var kindNames = map[string]string{
 	"host.disk_filling": "Disk filling up", "host.inodes_low": "Room for files low", "host.reboot_needed": "Restart needed",
 	"host.unit_failed": "System unit failed", "host.clock_unsynced": "Clock not synchronised", "host.security_updates": "Security updates waiting",
 	"service.deleted": "Service deleted", ops.KindReport: "Weekly report",
+	ops.KindBurn: "Error budget going fast", ops.KindHeld: "Release waits", ops.KindOverridden: "Released without budget",
 	"notify.email_failed": "Email not sent", "github.report_failed": "GitHub not updated",
 }
 
@@ -187,7 +189,7 @@ func eventMode(kind string) string {
 		strings.HasSuffix(kind, "failed"), kind == "care.gave_up", strings.HasPrefix(kind, "incident."):
 		return "stop"
 	case strings.HasPrefix(kind, "host."), strings.HasPrefix(kind, "cert."), kind == domains.KindFailing, kind == release.KindPaused,
-		kind == "cron.skipped", kind == "care.restarted", kind == release.KindLowTraffic:
+		kind == "cron.skipped", kind == ops.KindHeld, kind == ops.KindOverridden, kind == "care.restarted", kind == release.KindLowTraffic:
 		return "wait"
 	}
 	return ""
@@ -559,6 +561,9 @@ type serviceData struct {
 	line
 	Service     compile.Service
 	History     charts
+	SLO         *ops.SLO // nil: nothing serves yet, or visitors do not reach it
+	SLOMode     string
+	Held        bool // a release needs a reason
 	MemoryMB    int
 	Releases    []compile.ReleaseRecord
 	Events      []compile.StoredEvent
@@ -648,6 +653,25 @@ func (h *handler) service(w http.ResponseWriter, r *http.Request) {
 	if d.History, err = h.history(r, plan.ServiceSubject(project+"-"+name), project+"/"+name); err != nil {
 		h.oops(w, "read the measurements", err)
 		return
+	}
+	slos, err := api.SLOs(ctx, h.DB, ops.SLOWindow, time.Now())
+	if err != nil {
+		h.oops(w, "read the error budget", err)
+		return
+	}
+	if i := slices.IndexFunc(slos, func(s ops.SLO) bool { return s.Service == project+"-"+name }); i >= 0 {
+		open, err := h.DB.OpenProblems(ctx)
+		if err != nil {
+			h.oops(w, "read the open problems", err)
+			return
+		}
+		d.SLO, d.SLOMode = &slos[i], "go"
+		d.Held = slos[i].Pace(ops.Troubled(open, slos[i].Service)) == ops.Wait
+		if slos[i].Left <= 0 {
+			d.SLOMode = "stop"
+		} else if slos[i].Left < 0.25 {
+			d.SLOMode = "wait"
+		}
 	}
 	h.show(w, "service", project+"/"+name, "overview", d)
 }

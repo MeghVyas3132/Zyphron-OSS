@@ -222,7 +222,7 @@ func number(r *http.Request, body map[string]any, name, label string) error {
 		return nil
 	}
 	n, err := strconv.ParseFloat(v, 64)
-	if err != nil || (name != "cpus" && n != float64(int(n))) {
+	if err != nil || (name != "cpus" && name != "slo" && n != float64(int(n))) {
 		return fmt.Errorf("%s: %q is not a number Zyphron can use", label, v)
 	}
 	body[name] = n
@@ -299,7 +299,7 @@ func (h *handler) createService(w http.ResponseWriter, r *http.Request) {
 func (h *handler) saveService(w http.ResponseWriter, r *http.Request) {
 	body := map[string]any{"health_path": field(r, "health_path"), "strategy": field(r, "strategy"), "require_tests": r.FormValue("require_tests") == "on",
 		"no_heal": r.FormValue("heal") != "on"}
-	for _, f := range [][2]string{{"port", "Port"}, {"replicas", "Replicas"}, {"memory_mb", "Memory"}, {"max_memory_mb", "Highest memory"}, {"cpus", "CPUs"}} {
+	for _, f := range [][2]string{{"port", "Port"}, {"replicas", "Replicas"}, {"memory_mb", "Memory"}, {"max_memory_mb", "Highest memory"}, {"cpus", "CPUs"}, {"slo", "Requests to answer"}} {
 		if err := number(r, body, f[0], f[1]); err != nil {
 			h.refuse(w, http.StatusBadRequest, err.Error())
 			return
@@ -355,7 +355,7 @@ func (h *handler) saveHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) deploy(w http.ResponseWriter, r *http.Request) {
 	h.act(w, r, http.MethodPost, servicePath(r)+"/deploy", map[string]any{"image": field(r, "image"),
-		"strategy": field(r, "strategy"), "replace": r.FormValue("replace") == "on"}, "Release started", "")
+		"strategy": field(r, "strategy"), "replace": r.FormValue("replace") == "on", "override": field(r, "override")}, "Release started", "")
 }
 
 func (h *handler) setEnv(w http.ResponseWriter, r *http.Request) {

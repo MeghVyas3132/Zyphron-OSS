@@ -75,6 +75,14 @@ is a histogram with fixed buckets: minutes, copies and hours add up exactly, and
 percentiles are read from the sum. The server adds minutes up to hours every ten
 minutes; doing it twice changes nothing.
 
+**Error budgets.** A target of 99.9% lets 0.1% of a month's requests fail; that is
+the budget. It is used up by failed requests or by time down, whichever used
+more, and is never less than 10 requests, so one failure on a quiet site does not
+spend it. Two pairs of windows open an incident when it goes too fast: 14.4 times
+over 1 hour and 5 minutes, or 6 times over 6 hours and 30 minutes, with at least
+10 failures. The server decides when it starts a release: free, in steps, or not
+now. Without a target of the owner's nothing is held back.
+
 **Questions.** The server cannot reach the agent, so the agent waits with a long
 poll for questions: which containers there are, or the latest lines one wrote.
 It answers within 12 seconds. Following a log repeats the question with the time

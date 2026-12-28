@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/ops"
 )
 
 // How long metric points are kept, by the minute and by the hour.
@@ -99,6 +100,39 @@ func (d *DB) LatestMetrics(ctx context.Context, now time.Time, age time.Duration
 		return nil, err
 	}
 	return pgx.CollectRows(rows, scanMetric)
+}
+
+// RequestCounts adds up each service's requests over window and over the short
+// times the burn rules look at. Services without any are missing.
+func (d *DB) RequestCounts(ctx context.Context, now time.Time, window time.Duration) (map[string]ops.Counts, error) {
+	// The last hours are read by the minute: their sum may not be up to date.
+	rows, err := d.pool.Query(ctx, `with p as (
+			select subject, at, requests, errors, true as recent from metrics_minute where at >= $1 and at <= $3
+			union all
+			select subject, at, requests, errors, false from metrics_hour where at >= $2 and at < date_bin('1 hour', $1, 'epoch')
+			union all
+			select subject, at, requests, errors, false from metrics_minute where at >= date_bin('1 hour', $1, 'epoch') and at < $1
+		) select substr(subject, 3), sum(requests)::bigint, sum(errors)::bigint,
+			coalesce(sum(requests) filter (where recent and at >= $3 - interval '5 min'), 0)::bigint, coalesce(sum(errors) filter (where recent and at >= $3 - interval '5 min'), 0)::bigint,
+			coalesce(sum(requests) filter (where recent and at >= $3 - interval '30 min'), 0)::bigint, coalesce(sum(errors) filter (where recent and at >= $3 - interval '30 min'), 0)::bigint,
+			coalesce(sum(requests) filter (where recent and at >= $3 - interval '1 hour'), 0)::bigint, coalesce(sum(errors) filter (where recent and at >= $3 - interval '1 hour'), 0)::bigint,
+			coalesce(sum(requests) filter (where recent), 0)::bigint, coalesce(sum(errors) filter (where recent), 0)::bigint
+		from p where subject like 's/%' group by 1`, now.Add(-6*time.Hour), now.Add(-window), now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ops.Counts{}
+	for rows.Next() {
+		var name string
+		var c ops.Counts
+		if err := rows.Scan(&name, &c.Window.Requests, &c.Window.Errors, &c.Min5.Requests, &c.Min5.Errors, &c.Min30.Requests, &c.Min30.Errors,
+			&c.Hour.Requests, &c.Hour.Errors, &c.Hour6.Requests, &c.Hour6.Errors); err != nil {
+			return nil, err
+		}
+		out[name] = c
+	}
+	return out, rows.Err()
 }
 
 func scanMetric(r pgx.CollectableRow) (p plan.MetricPoint, err error) {

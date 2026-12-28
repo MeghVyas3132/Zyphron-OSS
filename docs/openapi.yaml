@@ -264,7 +264,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [image], properties: {image: {type: string}, strategy: {$ref: "#/components/schemas/Strategy"}, replace: {type: boolean, description: End a release in progress instead of refusing}}}
+            schema: {type: object, required: [image], properties: {image: {type: string}, strategy: {$ref: "#/components/schemas/Strategy"}, replace: {type: boolean, description: End a release in progress instead of refusing}, override: {type: string, description: Why to release although the error budget is spent}}}
       responses:
         '201':
           description: Done
@@ -640,6 +640,21 @@ paths:
               schema: {$ref: "#/components/schemas/Report"}
         '401': {$ref: '#/components/responses/Error'}
         '400': {$ref: '#/components/responses/Error'}
+  /v1/slo:
+    get:
+      operationId: slo
+      summary: 'Each service against the share of requests it should answer, the least error budget first'
+      x-token: owner
+      parameters:
+        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/SLO"}}
+        '401': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
   /v1/events:
     get:
       operationId: listEvents
@@ -1004,6 +1019,7 @@ components:
         health_path: {type: string}
         release_command: {type: array, items: {type: string}, description: Runs before the new version takes traffic}
         require_tests: {type: boolean}
+        slo: {type: number, description: "Percent of requests to answer without a server error, 90 to 99.99; 0 only measures, against 99.5"}
         no_heal: {type: boolean, description: Report a copy that stops answering without restarting it}
         command: {type: array, items: {type: string}}
         networks: {type: array, items: {type: string}}
@@ -1118,8 +1134,22 @@ components:
         images: {type: integer}
         images_bytes: {type: integer}
         open: {type: array, items: {$ref: '#/components/schemas/Incident'}}
+        slo: {type: array, items: {$ref: '#/components/schemas/SLO'}}
         host: {$ref: '#/components/schemas/Host'}
         text: {type: string, description: The report as it is emailed}
+    SLO:
+      type: object
+      properties:
+        service: {type: string}
+        target: {type: number, description: Percent of requests to answer}
+        own: {type: boolean, description: "Set by the owner, so a low budget holds releases back"}
+        days: {type: integer}
+        requests: {type: integer}
+        errors: {type: integer}
+        answered: {type: number, description: Percent}
+        down_seconds: {type: integer}
+        up: {type: number, description: Percent of the time}
+        budget_left: {type: number, description: Share of the error budget left, minimum: 0, maximum: 1}
     Event:
       type: object
       properties:

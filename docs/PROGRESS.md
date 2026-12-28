@@ -88,6 +88,12 @@ Updated at the end of every work session.
   to a year, also as a table), a Server page with everything that runs, and logs with search that follow live; `zyphron ps`
   and `zyphron logs <project>/<service>|container:<name>`. The server asks, the agent reads Docker's own logs and answers;
   nothing more is stored, so the logs of a removed container are gone. Not built: log search across apps (3.9).
+- 2026-12-28, branch `slos` (3.4): every app is measured over 30 days (requests answered, time down) against 99.5%, or
+  against its own target (`zyphron services set shop/web --slo 99.9`, or the dashboard). An error budget that goes too
+  fast opens an incident. With an own target, a budget under a quarter makes blue-green releases canaries, and a spent one
+  makes releases wait: `--override 'why'` lets one out and is written in the feed; rollbacks, and releases during an open
+  incident, always go. `zyphron slo`, `GET /v1/slo`, and a part of the weekly report. Not counted: time the whole server
+  was unreachable (only the outside monitor sees that).
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   a real server's apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner

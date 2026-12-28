@@ -132,6 +132,7 @@ type Report struct {
 	Images      int               `json:"images"`       // old images removed
 	ImagesBytes int64             `json:"images_bytes"` // their size
 	Open        []Incident        `json:"open"`
+	SLO         []SLO             `json:"slo,omitempty"` // each service against its objective, over 30 days
 	Host        *plan.HostReading `json:"host,omitempty"`
 }
 
@@ -159,7 +160,6 @@ func Build(evs []compile.StoredEvent, host *plan.HostReading, from, to time.Time
 			r.ImagesBytes += int64(e.Numbers["bytes"])
 		}
 	}
-	type span struct{ from, to time.Time }
 	spans := map[string][]span{}
 	for _, i := range Incidents(evs) {
 		end := to
@@ -172,28 +172,10 @@ func Build(evs []compile.StoredEvent, host *plan.HostReading, from, to time.Time
 			continue
 		}
 		r.Incidents++
-		s := span{i.StartedAt, end}
-		if s.from.Before(from) {
-			s.from = from
-		}
-		if s.to.After(to) {
-			s.to = to
-		}
-		spans[i.Name()] = append(spans[i.Name()], s)
+		spans[i.Name()] = append(spans[i.Name()], span{i.StartedAt, end})
 	}
 	for svc, list := range spans {
-		slices.SortFunc(list, func(a, b span) int { return a.from.Compare(b.from) })
-		var total time.Duration
-		var reach time.Time
-		for _, s := range list { // two problems at once count once
-			if s.from.Before(reach) {
-				s.from = reach
-			}
-			if s.to.After(s.from) {
-				total += s.to.Sub(s.from)
-				reach = s.to
-			}
-		}
+		total := covered(list, from, to)
 		r.Trouble = append(r.Trouble, ServiceTrouble{Service: svc, Incidents: len(list), Time: total, Seconds: int64(total.Seconds())})
 	}
 	slices.SortFunc(r.Trouble, func(a, b ServiceTrouble) int {
@@ -219,6 +201,13 @@ func (r Report) Text() string {
 	line("Incidents: %d", r.Incidents)
 	for _, t := range r.Trouble {
 		line("  %s: %d, %s with a problem open", t.Service, t.Incidents, Span(t.Time))
+	}
+	if len(r.SLO) > 0 {
+		line("\nReliability:")
+		for _, s := range r.SLO {
+			line("  %s: %s", s.Service, s)
+		}
+		line("")
 	}
 	line("Zyphron did: %d restarts of copies that stopped answering, %d memory limits raised, %d old images removed (%.1f GB)",
 		r.Restarts, r.Raises, r.Images, float64(r.ImagesBytes)/(1<<30))
