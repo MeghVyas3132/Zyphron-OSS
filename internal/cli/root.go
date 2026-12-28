@@ -7,7 +7,7 @@ import "github.com/spf13/cobra"
 func NewRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "zyphron",
-		Short:         "Your own cloud, on your own server",
+		Short:         "The smart SRE for people who don't have one",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}

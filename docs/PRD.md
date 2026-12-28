@@ -6,11 +6,11 @@ The requirements for the older TypeScript version are on the deprecated `legacy-
 
 ## 1. Product
 
-Zyphron is a self-hosted platform that turns one Linux server (later up to five) into a
-personal cloud: Vercel-style deploys, AWS-style managed services, and the
-production operations an SRE team would do, automated by rules (no AI).
+Zyphron is a self-hosted system for one Linux server (later up to five) that does
+what an SRE would: it builds and releases apps, sets up HTTPS and routing, gives
+them resources, watches them and repairs them, by rules (no AI).
 
-Pitch: *Your own cloud, on your own server, with an SRE team built in.*
+Pitch: *The smart SRE for people who don’t have one.*
 
 It is the **single source of truth** for the server it runs on: every app,
 domain, job and setting is created and changed through Zyphron, never by hand.
@@ -35,7 +35,7 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 3. Give a project any domain, with HTTPS, without touching a proxy config.
 4. Know when something is wrong, and what Zyphron already did about it, without
    watching dashboards.
-5. Get databases, buckets, queues, functions and cron without a cloud bill.
+5. Have the app stay fast when it gets busy, without choosing copies, memory or CPU by hand.
 6. Survive the loss of the server.
 7. Bring an existing, hand-built Docker server under Zyphron without restarting anything.
 
@@ -79,9 +79,10 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 - Every automatic decision and every server-level event is emailed and shown in
   the dashboard.
 
-### 4.6 Managed services ("own AWS")
-Postgres, MySQL/MariaDB, MongoDB, Valkey, S3-compatible buckets, scale-to-zero
-functions, queues and pub/sub, cron, encrypted secrets, image registry.
+### 4.6 Around the app
+Cron, encrypted secrets, image registry; backups and monitoring of the databases
+the owner already runs. Zyphron does not offer managed databases, buckets,
+functions or queues ([D19](DECISIONS.md)).
 
 ### 4.7 SRE
 Incidents with timelines, uptime and SLOs with error budgets, a status page,

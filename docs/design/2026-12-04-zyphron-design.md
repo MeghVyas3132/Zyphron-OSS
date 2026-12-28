@@ -11,9 +11,8 @@ designing, may be overridden. **(builder)** = left to whoever builds it.
 
 ## 1. Intent
 
-Zyphron is the owner's personal cloud: a self-hosted platform, written in Go,
-that turns one (later two) Linux servers into something like Vercel + AWS with
-an SRE team built in. It is the **single source of truth** for everything that
+Zyphron is a self-hosted system, written in Go, that does an SRE's work for one
+Linux server (later up to five), from HTTPS and releases to repair (D19). It is the **single source of truth** for everything that
 runs on the owner's Oracle Cloud server. **(owner)**
 
 Why:
@@ -23,7 +22,7 @@ Why:
   as a "final boss" Coolify/Dokploy: their ease of deploying, plus automatic,
   rule-based production operations they do not have. **(owner)**
 
-Pitch line: *Your own cloud, on your own server, with an SRE team built in.*
+Pitch line: *The smart SRE for people who don’t have one.* (D19)
 
 ## 2. Who and where
 
@@ -74,7 +73,7 @@ Pitch line: *Your own cloud, on your own server, with an SRE team built in.*
    **emailed and shown in the dashboard**. **(owner)**
 6. **Zero downtime for everything Zyphron does**: deploys, rollbacks, config and
    domain changes, scaling, migrating the existing apps in. **(owner + call on wording, see §4)**
-7. **"Own AWS"**: managed databases, S3-compatible buckets, scale-to-zero
+7. *Dropped 2026-12-28 (D19).* **"Own AWS"**: managed databases, S3-compatible buckets, scale-to-zero
    functions, queues, cache, cron, secrets, registry, logs/metrics/traces. **(owner)**
 8. **SRE layer**: incidents, uptime and SLOs, status page, outside-in monitoring,
    stress testing with generated traffic, chaos testing. **(owner)**
@@ -336,6 +335,8 @@ early with a clear message. Multi-arch builds (via QEMU) are an option, off by d
 
 ### 7.9 Managed services ("own AWS") **(owner; engines are calls)**
 
+**Dropped 2026-12-28 (D19); kept for the record.**
+
 Each is a service template (image, volumes, health, backup hook, connection info
 injected into linked projects as env vars):
 
@@ -554,7 +555,6 @@ server (Ubuntu 22.04 arm64 VM with the same Compose projects and dummy data).
 | **2. Migration** | §8 on the real server, including adopted containers (§7.17) | every existing hostname served via Zyphron with zero failed requests during cutovers; host crontab empty; no hand-managed Compose project left |
 | 3. Autopilot | autoscaling, strategy picked by rule, test requests during a release, limits sized from use, SLOs and error budgets, logs, status page, Gatus, tracing, stress, chaos | — |
 | 4. Up to five servers | one-command rebuild, multi-node agent, one dashboard, standby | — |
-| 5. Own AWS | managed DBs, Garage buckets (existing object store → Garage), functions, queues, cron UI, DB branching | — |
 
 **Version 1 = Phases 0–2.** **(call)**
 

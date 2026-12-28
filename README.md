@@ -4,10 +4,10 @@
 [![security](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/security.yml)
 [![nightly](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/nightly.yml/badge.svg)](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/nightly.yml)
 
-**Your own cloud, on your own server, with an SRE team built in.**
+**The smart SRE for people who don’t have one.**
 
-Zyphron is an open-source platform that turns a Linux server (amd64 or arm64)
-into a personal cloud. Push to GitHub and your app is tested, built and live at
+Zyphron is open source and runs on your own Linux server (amd64 or arm64). It does
+what you would otherwise hire an SRE for. Push to GitHub and your app is tested, built and live at
 `app.<your-domain>`, or on any other domain you own, with HTTPS.
 Then Zyphron runs production the way an SRE team would, using rules rather than
 guesswork: canary releases that promote or roll themselves back based on real
@@ -56,20 +56,10 @@ running the same image, env and networks; databases and other stateful
 containers are adopted as they are, then backed up, monitored and routed by
 Zyphron, without ever being restarted. [Runbook](docs/MIGRATION.md).
 
-**Your own AWS on your own server** *(planned, phase 5)*.
-
-| You know it as | In Zyphron |
-|---|---|
-| RDS | Postgres, MySQL/MariaDB, MongoDB, Valkey, with tested off-server backups |
-| S3 | buckets with access keys (Garage) |
-| Lambda | functions that sleep at zero RAM until called |
-| SQS / SNS | queues and pub/sub (NATS JetStream) |
-| ELB | load balancing with health checks (Caddy) |
-| CloudWatch / ELK | metrics, log search and traces (Prometheus, VictoriaLogs, Jaeger, OpenTelemetry) |
-| Route 53 + ACM | domains and certificates |
-| EventBridge | scheduled jobs |
-| Secrets Manager | encrypted, versioned secrets |
-| ECR | private image registry that keeps rollback images (zot) |
+**What an app needs around it, set up for you.** Load balancing with health
+checks, scheduled jobs, encrypted settings, and a private image registry that keeps
+the versions you can roll back to. Databases you already run are backed up and
+watched. Log search and traces are *planned (phase 3)*.
 
 **SRE in the box** *(partly built)*. Built: the agent checks every copy of every
 app around the clock, restarts one that hangs, and tells you when that does not
@@ -153,7 +143,6 @@ Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-
 | 2. Migration | move the reference server's apps into Zyphron with zero downtime, adopting its databases without restarts | tools built and rehearsed on a VM; the migration itself is next |
 | 3. Autopilot | self-healing, incidents, upkeep, reports; autoscaling, release strategy picked by itself, limits sized from use, error budgets, logs, status page | first four built, the rest planned |
 | 4. Up to five servers | one-command rebuild, several servers in one dashboard, a standby | planned |
-| 5. Own AWS | managed databases, buckets, functions, queues | planned |
 
 Version 1 is phases 0–2. See [ROADMAP](docs/ROADMAP.md).
 

@@ -1,7 +1,7 @@
-{{define "title"}}Zyphron – your own cloud, on your own server{{end}}
+{{define "title"}}Zyphron – the smart SRE for people who don’t have one{{end}}
 {{define "head"}}<meta name="description" content="Zyphron runs your apps on your own Linux server. A release can start with a small share of your visitors, and is taken back if it does worse than the version already live.">
 <meta property="og:title" content="Bad deploys turn back on their own">
-<meta property="og:description" content="Zyphron turns your Linux server into your own cloud, with releases that judge themselves.">
+<meta property="og:description" content="Zyphron runs, watches and repairs the apps on your Linux server, with releases that judge themselves.">
 <script src="{{asset "landing.js"}}" defer></script>{{end}}
 {{define "body"}}<body class="landing">
 <a class="skip" href="#main">Skip to the page</a>
@@ -77,14 +77,15 @@ zyphron import compose shop --into shop --apply</code></pre>
       <li>Encrypted backups to another place, restored on a schedule to prove they work</li>
       <li>Cron jobs, volumes, memory limits that rise after a crash</li>
       <li>Emails that give the reason: the error rate, the limit, the release</li>
+      <li>Incidents with timelines, and a weekly report</li>
       <li>A second machine that checks your sites from outside</li>
       <li>Zyphron releasing itself, and taking itself back</li>
     </ul></div>
     <div><h3>Planned</h3><ul class="planned">
-      <li>Managed databases, buckets, queues and functions</li>
-      <li>Incident timelines, error budgets and a status page</li>
+      <li>More copies when an app is busy, fewer when it is quiet</li>
+      <li>Error budgets, log search and a status page</li>
       <li>Traces, load tests and chaos tests</li>
-      <li>A second server to fail over to</li>
+      <li>Up to five servers, with one to fail over to</li>
       <li>Rebuilding a whole server from its backups with one command</li>
     </ul></div>
   </div>

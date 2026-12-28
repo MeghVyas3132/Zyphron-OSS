@@ -62,7 +62,7 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
 - **Why:** one place for the whole path from commit to production, which is
   also what lets the release analysis connect a bad version to its commit.
 
-## D9. Garage instead of MinIO for buckets (2026-12-04)
+## D9. Garage instead of MinIO for buckets (2026-12-04; superseded by D19)
 - **Why:** MinIO stopped publishing free binaries and container images in
   October 2025 and moved community features to its enterprise product. Garage is
   actively released, small, S3-compatible and ships arm64 images.
@@ -143,3 +143,12 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   on one server, so the owner picks the moment).
 - **Limits:** it runs on the server it looks after. When that server is gone,
   only `zyphron watch` on another machine can say so.
+
+## D19. A smart SRE, not a small AWS (2026-12-28)
+- **Decided:** Zyphron is for owners of one to five servers who have no SRE. It
+  does what an SRE would do for their apps, from HTTPS and releases to scaling and
+  repair. "Own AWS" (managed databases, buckets, functions, queues) is dropped.
+- **Why:** each of those is a product of its own, others do them well, and none
+  makes an app that already runs more reliable. The databases an owner already has
+  are still adopted, backed up and watched.
+- **Considered:** keeping it as a late phase (it still blurs what Zyphron is).

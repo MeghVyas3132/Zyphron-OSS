@@ -18,7 +18,7 @@ Research notes, 2026-12-04. Check the live sources before acting on any of this.
 | Requirement | Zyphron today |
 |---|---|
 | Apache-2.0 (or CNCF-allowlisted) licence before applying; no "will convert later" | ✅ Apache-2.0 since 2026-12-04 |
-| Dependencies compatible with the CNCF IP policy | to check: Garage (AGPL) is run as a separate container, not linked; verify that is acceptable or keep it optional |
+| Dependencies compatible with the CNCF IP policy | to check |
 | A `MAINTAINERS` file with Name, GitHub ID and Company/Organization | ❌ to add |
 | A reusable project, not a reference architecture or implementation | ✅ |
 | Fits the cloud-native landscape | partly: Zyphron targets Docker hosts, not Kubernetes; it builds on CNCF projects (OpenTelemetry, Prometheus, Jaeger, zot, containerd via Docker) |

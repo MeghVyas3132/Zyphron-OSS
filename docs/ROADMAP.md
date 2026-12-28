@@ -87,5 +87,6 @@ SRE for this?
 - **Phase 4 — Up to five servers:** rebuild a server from its backups with one
   command, several servers in one dashboard, apps placed and moved between
   them, a standby that takes over.
-- **Phase 5 — Own AWS:** managed databases, Garage buckets, scale-to-zero
-  functions, NATS queues, cron UI, database branching.
+
+Dropped (2026-12-28, [D19](DECISIONS.md)): "own AWS", that is managed databases,
+buckets, functions and queues.

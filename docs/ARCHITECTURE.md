@@ -45,9 +45,6 @@ The older TypeScript architecture is on the deprecated `legacy-typescript` branc
 | Metrics *(planned)* | Prometheus + Grafana | per-app and per-release metrics |
 | Logs *(planned)* | VictoriaLogs | log search |
 | Traces *(planned)* | Jaeger v2 | distributed tracing |
-| Object storage *(planned)* | Garage | S3-compatible buckets |
-| Queues / cache *(planned)* | NATS JetStream / Valkey | managed services |
-| Databases *(planned)* | Postgres, MySQL/MariaDB, MongoDB, Valkey | managed services |
 | Load tests *(planned)* | k6 | stress testing from the dashboard |
 | Backups | restic → any S3-compatible store, SFTP or local disk | encrypted, off-server, restore-tested |
 | Outside-in checks | `zyphron watch` on another machine (Gatus was the first idea) | probes public URLs, heartbeats to the server, emails directly when the server is unreachable |
