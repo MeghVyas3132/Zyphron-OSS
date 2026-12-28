@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -66,6 +67,9 @@ func newAgentCmd() *cobra.Command {
 			}
 			defer func() { _ = rt.Close() }()
 			rt.IPv6Network = edgeNetwork(system)
+			if len(diskPaths) == 0 {
+				diskPaths = []string{dataRoot(ctx, rt), "/var/lib/zyphron"}
+			}
 			// The token file may not exist yet (before `zyphron server init`): the agent
 			// then enforces system components only and picks the token up when it appears.
 			cfg := agent.Config{ServerURL: server, TokenFile: tokenFile, StatePath: state,
@@ -169,12 +173,29 @@ func newAgentCmd() *cobra.Command {
 	f.IntVar(&ballastFloor, "ballast-floor-percent", defFloor, "keep host memory use at least this percent of total with a ballast that yields to real use (0: off); for hosts that reclaim idle machines (or ZYPHRON_BALLAST_FLOOR_PERCENT)")
 	f.BoolVar(&heal, "care", true, "watch live services: restart a copy that stops answering, and report what a restart does not fix")
 	f.BoolVar(&clean, "clean-images", true, "remove images this agent pulled once nothing has needed them for a week (a day while the disk is filling)")
-	f.StringSliceVar(&diskPaths, "watch-disk", []string{"/var/lib/docker", "/var/lib/zyphron"}, "filesystems to warn about when under 10 % free")
+	f.StringSliceVar(&diskPaths, "watch-disk", nil, "filesystems to warn about when under 10 % free (default where Docker keeps its data, and /var/lib/zyphron)")
 	f.StringVar(&internalListen, "caddy-internal-listen", os.Getenv("ZYPHRON_CADDY_INTERNAL_LISTEN"), "with the server in a container (self-deploy): where Caddy serves the server's route for the agent, e.g. :7800, published on 127.0.0.1:7800 (or ZYPHRON_CADDY_INTERNAL_LISTEN)")
 	f.StringVar(&acme.CA, "acme-ca", os.Getenv("ZYPHRON_ACME_CA"), "ACME directory URL certificates come from (default: Let's Encrypt, then ZeroSSL) (or ZYPHRON_ACME_CA)")
 	f.StringVar(&acme.Email, "acme-email", os.Getenv("ZYPHRON_ACME_EMAIL"), "contact for the ACME account: certificate expiry notices (or ZYPHRON_ACME_EMAIL)")
 	cmd.AddCommand(newAgentUpgradeCmd())
 	return cmd
+}
+
+// dataRoot is where Docker keeps images and volumes; its default place when it
+// does not answer (at boot, before Docker is up).
+func dataRoot(ctx context.Context, rt *runtime.Docker) string {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	for {
+		if root, err := rt.DataRoot(ctx); err == nil && root != "" {
+			return root
+		}
+		select {
+		case <-ctx.Done():
+			return "/var/lib/docker"
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func cloudflareRanges() []string {

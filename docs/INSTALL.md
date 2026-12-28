@@ -232,7 +232,7 @@ and never past the server's memory budget), if the host and the server's memory 
 otherwise an incident is opened. Both are emailed.
 
 The agent also watches the host every 30 seconds. Under 10 % of memory
-available, under 10 % free on `/var/lib/docker` or `/var/lib/zyphron` (`--watch-disk`), or
+available, under 10 % free where Docker keeps its data or on `/var/lib/zyphron` (`--watch-disk`), or
 tasks waiting for a CPU more than half the time, for 15 minutes, is emailed,
 and so is its end.
 
