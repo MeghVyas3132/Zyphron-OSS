@@ -3,6 +3,9 @@
 version: 2
 project_name: zyphron
 
+git:
+  ignore_tags: [main-build] # the moving tag of the builds of main (scripts/publish-main.sh)
+
 builds:
   - id: zyphron
     main: ./cmd/zyphron
