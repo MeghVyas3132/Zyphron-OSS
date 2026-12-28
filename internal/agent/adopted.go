@@ -173,6 +173,12 @@ func find(ctx context.Context, rt runtime.Runtime, ad runtime.Adopter, a plan.Ad
 	return ad.Inspect(ctx, a.Name)
 }
 
+// isAdopted reports whether the container that was started is a, or replaces it.
+func isAdopted(a plan.Adopted, s runtime.Started) bool {
+	return s.Name == a.Name || (a.ComposeProject != "" && s.Labels[compose.LabelOneOff] != "True" &&
+		s.Labels[compose.LabelProject] == a.ComposeProject && s.Labels[compose.LabelService] == a.ComposeService)
+}
+
 // drift describes how an adopted container differs from its recorded spec.
 func drift(a plan.Adopted, id string, want, got plan.AdoptedSpec) string {
 	var d []string

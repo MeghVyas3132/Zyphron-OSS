@@ -392,8 +392,7 @@ func Run(ctx context.Context, cfg Config) error {
 		adopt = &adoptState{}
 	}
 	var adoptedSeen map[string]plan.ObservedAdopted
-	apply := func() {
-		// Adopted containers first: a route to one needs it on Caddy's network.
+	followAdopted := func() {
 		if ad, ok := cfg.Runtime.(runtime.Adopter); ok && have {
 			var evs []release.Event
 			evs, adoptedSeen = adopt.pass(ctx, cfg.Runtime, ad, current.Adopted)
@@ -407,6 +406,9 @@ func Run(ctx context.Context, cfg Config) error {
 				log.Error("save what was reported about adopted containers", "err", err)
 			}
 		}
+	}
+	apply := func() {
+		followAdopted() // first: a route to one needs it on Caddy's network
 		effective, conflicts := MergeSystem(cfg.System, current)
 		// Without a server plan only system components are touched, so an empty,
 		// missing or unreadable state file never removes apps.
@@ -493,6 +495,14 @@ func Run(ctx context.Context, cfg Config) error {
 		OOMKills(context.Context) <-chan runtime.OOMKill
 	}); ok {
 		kills = src.OOMKills(ctx)
+	}
+	// `docker compose up` replaces an adopted container by one that is not on
+	// Caddy's network: its visitors must not wait for the next pass.
+	var starts <-chan runtime.Started
+	if src, ok := cfg.Runtime.(interface {
+		Starts(context.Context) <-chan runtime.Started
+	}); ok {
+		starts = src.Starts(ctx)
 	}
 	oom := &oomHandler{Rule: resources.NewOOMRule(), Headroom: hostHeadroomMB,
 		Raise: func(ctx context.Context, service string, mb int, why string) error {
@@ -704,6 +714,14 @@ func Run(ctx context.Context, cfg Config) error {
 						log.Error("queue events", "err", err)
 					}
 				}(hosts)
+			}
+		case st, ok := <-starts:
+			if !ok {
+				starts = nil
+				continue
+			}
+			if slices.ContainsFunc(current.Adopted, func(a plan.Adopted) bool { return isAdopted(a, st) }) {
+				followAdopted()
 			}
 		case k, ok := <-kills:
 			if !ok {

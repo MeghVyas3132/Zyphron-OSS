@@ -196,7 +196,9 @@ zyphron adopted list <project>   # its id, Compose labels and spec, recorded at 
 Zyphron connects it to the project's network and sets limits live. It reports when
 the container stops, turns unhealthy, disappears or differs from what was
 recorded (recreated, another image, env, mounts or ports), or when a network
-or limit cannot be applied, and never starts,
+or limit cannot be applied. A container that `docker compose up` replaces is back on
+the network at once, so an app that is only adopted can still be deployed the old
+way. Zyphron never starts,
 restarts or recreates it. Its backups join Zyphron's (`databases:` in
 `backup.yaml`, see [INSTALL.md](INSTALL.md)); run `zyphron backup run` and
 `zyphron backup test` and check both pass before going on.

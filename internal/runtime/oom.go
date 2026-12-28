@@ -16,18 +16,47 @@ type OOMKill struct {
 	At      time.Time
 }
 
-// OOMKills streams OOM kills of Zyphron-managed containers until ctx ends,
-// reconnecting to Docker after an error (see oomDetector).
+// OOMKills streams OOM kills of Zyphron-managed containers until ctx ends (see
+// oomDetector).
 func (d *Docker) OOMKills(ctx context.Context) <-chan OOMKill {
-	out := make(chan OOMKill, 16)
+	det := &oomDetector{}
+	return follow(ctx, d, make(client.Filters).Add("event", "oom").Add("event", "die").Add("event", "kill").
+		Add("label", LabelManaged+"=true"), func(m events.Message) (OOMKill, bool) {
+		svc := m.Actor.Attributes[LabelService]
+		if svc == "" {
+			return OOMKill{}, false
+		}
+		at := time.Unix(0, m.TimeNano)
+		if m.TimeNano == 0 {
+			at = time.Unix(m.Time, 0)
+		}
+		return det.event(m.Actor.ID, string(m.Action), m.Actor.Attributes["exitCode"], svc, at)
+	})
+}
+
+// Started is a container somebody else started.
+type Started struct {
+	Name   string
+	Labels map[string]string // with a few attributes of Docker's own
+}
+
+// Starts streams the starts of containers Zyphron does not manage until ctx ends.
+func (d *Docker) Starts(ctx context.Context) <-chan Started {
+	return follow(ctx, d, make(client.Filters).Add("event", "start"), func(m events.Message) (Started, bool) {
+		a := m.Actor.Attributes
+		return Started{Name: a["name"], Labels: a}, a[LabelManaged] != "true"
+	})
+}
+
+// follow streams what want makes of Docker's container events until ctx ends,
+// reconnecting to Docker after an error.
+func follow[T any](ctx context.Context, d *Docker, f client.Filters, want func(events.Message) (T, bool)) <-chan T {
+	out := make(chan T, 16)
 	go func() {
 		defer close(out)
 		backoff := time.Second
 		for ctx.Err() == nil {
-			res := d.cli.Events(ctx, client.EventsListOptions{Filters: make(client.Filters).
-				Add("type", string(events.ContainerEventType)).Add("event", "oom").Add("event", "die").Add("event", "kill").
-				Add("label", LabelManaged+"=true")})
-			err := d.forward(ctx, res, out)
+			err := forward(ctx, d.cli.Events(ctx, client.EventsListOptions{Filters: f.Add("type", string(events.ContainerEventType))}), want, out)
 			if ctx.Err() != nil {
 				return
 			}
@@ -45,8 +74,7 @@ func (d *Docker) OOMKills(ctx context.Context) <-chan OOMKill {
 	return out
 }
 
-func (d *Docker) forward(ctx context.Context, res client.EventsResult, out chan<- OOMKill) error {
-	det := &oomDetector{}
+func forward[T any](ctx context.Context, res client.EventsResult, want func(events.Message) (T, bool), out chan<- T) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -54,20 +82,12 @@ func (d *Docker) forward(ctx context.Context, res client.EventsResult, out chan<
 		case err := <-res.Err:
 			return err
 		case m := <-res.Messages:
-			svc := m.Actor.Attributes[LabelService]
-			if svc == "" {
-				continue
-			}
-			at := time.Unix(0, m.TimeNano)
-			if m.TimeNano == 0 {
-				at = time.Unix(m.Time, 0)
-			}
-			k, ok := det.event(m.Actor.ID, string(m.Action), m.Actor.Attributes["exitCode"], svc, at)
+			v, ok := want(m)
 			if !ok {
 				continue
 			}
 			select {
-			case out <- k:
+			case out <- v:
 			case <-ctx.Done():
 				return ctx.Err()
 			}
