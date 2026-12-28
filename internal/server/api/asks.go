@@ -96,13 +96,30 @@ func (a *asks) answer(id string, r plan.Answer) bool {
 	return true
 }
 
+// longPoll is the context of a request that may wait seconds for news. A
+// stopping server ends it, so the next one starts at once.
+func (s *server) longPoll(r *http.Request, seconds int) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(seconds)*time.Second)
+	if s.done == nil {
+		return ctx, cancel
+	}
+	go func() {
+		select {
+		case <-s.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
 func (s *server) nextAsk(w http.ResponseWriter, r *http.Request) {
 	wait, err := strconv.Atoi(r.URL.Query().Get("wait"))
 	if err != nil || wait < 0 || wait > 60 {
 		writeError(w, http.StatusBadRequest, "wait must be 0..60 seconds")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(wait)*time.Second)
+	ctx, cancel := s.longPoll(r, wait)
 	defer cancel()
 	if q, ok := s.asks.next(ctx); ok {
 		writeJSON(w, http.StatusOK, q)

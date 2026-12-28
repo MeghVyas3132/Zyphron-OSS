@@ -43,6 +43,7 @@ type Model interface {
 
 // Config configures the API.
 type Config struct {
+	Done          <-chan struct{} // closed when the server stops: ends long polls
 	Store         Store
 	Model         Model // nil: no project API (plans only)
 	Base          compile.Base

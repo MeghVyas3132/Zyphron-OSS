@@ -176,7 +176,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go fetchLoop(ctx, cfg, client, &lastRev, polled, incoming)
 
 	rec := NewReconciler(cfg.Runtime, cfg.Reconcile)
-	go answerLoop(ctx, client, cfg.Runtime, log)
+	go answerLoop(ctx, client, answerer{rt: cfg.Runtime, backups: cfg.Backups}, log)
 	if cfg.Usage != nil {
 		cfg.Usage.List = cfg.Runtime.List
 		q := &usage.Queue{Dir: filepath.Join(filepath.Dir(cfg.StatePath), "metrics")}

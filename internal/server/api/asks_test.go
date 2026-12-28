@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -41,5 +43,26 @@ func TestAsksReachTheAgentAndComeBack(t *testing.T) {
 	defer a.mu.Unlock()
 	if len(a.open) != 0 {
 		t.Fatalf("%d questions kept", len(a.open))
+	}
+}
+
+// A stopping server must not wait for the agent's long polls.
+func TestStoppingEndsLongPolls(t *testing.T) {
+	done := make(chan struct{})
+	s := &server{asks: newAsks(), done: done}
+	ended := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		s.nextAsk(w, httptest.NewRequest(http.MethodGet, "/v1/agent/asks?wait=60", nil))
+		ended <- w.Code
+	}()
+	close(done)
+	select {
+	case code := <-ended:
+		if code != http.StatusNoContent {
+			t.Fatalf("status %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting")
 	}
 }

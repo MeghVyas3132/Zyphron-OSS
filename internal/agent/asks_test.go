@@ -46,7 +46,7 @@ func TestAnswers(t *testing.T) {
 		if q.Subject == "" {
 			q.Subject = "s/shop-web"
 		}
-		a := answer(t.Context(), rt, plan.Ask{Logs: &q})
+		a := answerer{rt: rt}.answer(t.Context(), plan.Ask{Logs: &q})
 		if a.Error != "" || a.Logs == nil {
 			t.Fatalf("%+v", a)
 		}
@@ -69,10 +69,10 @@ func TestAnswers(t *testing.T) {
 	if got := ask(plan.LogQuery{Limit: 50, Since: at.Add(9*time.Second + 1)}); len(got.Lines) != 1 {
 		t.Fatalf("following: %+v", got)
 	}
-	if a := answer(t.Context(), rt, plan.Ask{Logs: &plan.LogQuery{Subject: "c/gone", Limit: 1}}); !strings.Contains(a.Error, "no such container") {
+	if a := (answerer{rt: rt}).answer(t.Context(), plan.Ask{Logs: &plan.LogQuery{Subject: "c/gone", Limit: 1}}); !strings.Contains(a.Error, "no such container") {
 		t.Fatalf("%+v", a)
 	}
-	a := answer(t.Context(), rt, plan.Ask{})
+	a := answerer{rt: rt}.answer(t.Context(), plan.Ask{})
 	if len(a.Containers) != 3 || a.Containers[0].Subject != "c/db" || a.Containers[1].Subject != "s/shop-web" || !a.Containers[1].Managed || a.Containers[0].Managed {
 		t.Fatalf("%+v", a.Containers)
 	}

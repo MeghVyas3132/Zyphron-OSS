@@ -525,6 +525,50 @@ paths:
               schema: {type: array, items: {$ref: '#/components/schemas/ContainerInfo'}}
         '401': {$ref: '#/components/responses/Error'}
         '504': {$ref: '#/components/responses/Error'}
+  /v1/backups:
+    get:
+      operationId: backups
+      summary: 'How the backups are and which there are (asked of the agent)'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Backups'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: startBackup
+      summary: 'Back up now, test a restore, restore a database next to the live one, set backups up, change what is in them, or tell their password'
+      x-token: owner
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                start: {type: string, enum: [run, test, restore, setup, add, drop, password], default: run}
+                database: {type: string, description: "What to restore, or the database, volume or folder to add or drop"}
+                snapshot: {type: string, description: Which backup to restore; the latest if empty}
+                setup:
+                  type: object
+                  properties:
+                    where: {type: string, description: "An S3 bucket's URL, or a folder on the server"}
+                    key_id: {type: string}
+                    secret: {type: string}
+                    password: {type: string, description: Of backups that are there already; empty makes one}
+      responses:
+        '202':
+          description: Started, or next in turn
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Backups'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
   /v1/logs:
     get:
       operationId: logs
@@ -978,6 +1022,34 @@ components:
         application/json:
           schema: {type: object, properties: {error: {type: string}}}
   schemas:
+    Backups:
+      type: object
+      properties:
+        set: {type: boolean, description: There are backup settings}
+        problem: {type: string}
+        where: {type: string}
+        schedule: {type: string}
+        test_schedule: {type: string}
+        timezone: {type: string}
+        databases: {type: array, items: {type: string}}
+        files: {type: array, items: {type: string}}
+        uncovered: {type: array, items: {type: string}, description: "Databases, volumes and folders of running apps that are in no backup"}
+        managed: {type: boolean, description: Set up through the API or dashboard}
+        password: {type: string, description: Only in the answer to password}
+        running: {type: string}
+        queued: {type: string}
+        backup: {$ref: '#/components/schemas/JobRun'}
+        tested: {$ref: '#/components/schemas/JobRun'}
+        snapshots:
+          type: array
+          items: {type: object, properties: {id: {type: string}, at: {type: string, format: date-time}, database: {type: string, description: Empty for the files}}}
+        at: {type: string, format: date-time, description: When the snapshots were listed}
+    JobRun:
+      type: object
+      properties:
+        ran: {type: string, format: date-time}
+        ok: {type: string, format: date-time, description: The last that passed}
+        failing: {type: boolean}
     ContainerInfo:
       type: object
       properties:

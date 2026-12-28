@@ -177,9 +177,10 @@ the recorded spec and the latest backup.
 joins each. Projects reach each other only by an explicit `project:<name>`
 network, and previews never reach live containers.
 
-**Backups.** The agent runs them on a schedule, prunes old snapshots, tests a
-restore weekly and emails failures itself. `zyphron backup restore` fills a new
-database next to the live one, never over it.
+**Backups.** Set up on the dashboard or in a file; the agent keeps the storage
+keys and the password, the server only passes them on. The agent runs backups on
+a schedule, prunes old snapshots, tests a restore weekly and emails failures
+itself. A restore fills a new database next to the live one, never over it.
 
 **Disaster recovery.** Today by hand: install the agent and system components on
 a fresh supported host, restore files and databases from restic

@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,15 @@ func (h *handler) mountActions(app *http.ServeMux) {
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/deploy", h.deploy)
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/forget", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodPost, servicePath(r)+"/forget", nil, "Forgotten: it learns anew", "")
+	})
+	app.HandleFunc("POST /app/backups", func(w http.ResponseWriter, r *http.Request) {
+		q := plan.BackupAsk{Start: r.FormValue("start"), Database: r.FormValue("database"), Snapshot: r.FormValue("snapshot")}
+		said := map[string]string{plan.BackupTest: "Testing a restore", plan.BackupRestore: "Restoring a copy",
+			plan.BackupSetup: "Setting up the backups", plan.BackupAdd: q.Database + " is in the next backup", plan.BackupDrop: q.Database + " is backed up no more"}[q.Start]
+		if q.Start == plan.BackupSetup {
+			q.Setup = &plan.BackupSetupAsk{Where: field(r, "where"), KeyID: field(r, "key_id"), Secret: field(r, "secret"), Password: field(r, "password")}
+		}
+		h.act(w, r, http.MethodPost, "/v1/backups", q, cmp.Or(said, "Backing up"), "")
 	})
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/rollback", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodPost, servicePath(r)+"/rollback", map[string]string{"release": r.FormValue("release")}, "Rolling back", "")

@@ -69,7 +69,7 @@ func newAgentCmd() *cobra.Command {
 			cfg := agent.Config{ServerURL: server, TokenFile: tokenFile, StatePath: state,
 				Interval: interval, Runtime: rt, System: system, Edge: caddyComponent, Logger: log, Jobs: rt, JobSourceRoot: jobSources}
 			if backupConfig != "" {
-				cfg.Backups = &backup.Scheduler{ConfigPath: backupConfig, StatePath: filepath.Join(filepath.Dir(state), "backup.json"), Docker: rt, Log: log}
+				cfg.Backups = &backup.Scheduler{ConfigPath: backupConfig, ManagedPath: filepath.Join(filepath.Dir(state), "backup.yaml"), StatePath: filepath.Join(filepath.Dir(state), "backup.json"), Docker: rt, Log: log}
 			}
 			if caddyAdmin != "" {
 				cfg.DNS = &dnsconf.Keeper{Paths: dnsconf.Paths{Settings: dnsSettingsPath, Secret: dnsSecretPath, Key: masterKeyPath}, Dir: dnsDir, Refused: caddyLacks(system, dnsDir)}

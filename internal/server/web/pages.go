@@ -81,7 +81,7 @@ func (h *handler) parse() error {
 	h.pages = map[string]*template.Template{}
 	for name, layout := range map[string]string{"landing": "public", "login": "public", "passkey": "public",
 		"notfound": "app", "overview": "app", "project": "app", "service": "app", "runs": "app", "run": "app",
-		"activity": "app", "incidents": "app", "settings": "app", "machine": "app", "container": "app", "logs": "app"} {
+		"activity": "app", "incidents": "app", "settings": "app", "machine": "app", "container": "app", "logs": "app", "backups": "app"} {
 		t, err := template.New(name).Funcs(funcs).ParseFS(templateFiles, "templates/"+layout+".html", "templates/parts.html", "templates/"+name+".html")
 		if err != nil {
 			return err
@@ -166,6 +166,7 @@ var kindNames = map[string]string{
 	"service.deleted": "Service deleted", ops.KindReport: "Weekly report",
 	ops.KindScaleUp: "More copies", ops.KindScaleDown: "Fewer copies", ops.KindOverloaded: "Out of CPU",
 	ops.KindLeak: "Memory keeps growing", ops.KindTrafficLow: "Visitors stay away",
+	"restore.done": "Copy restored", "restore.failed": "Restore failed",
 	ops.KindBurn: "Error budget going fast", ops.KindHeld: "Release waits", ops.KindOverridden: "Released without budget",
 	"notify.email_failed": "Email not sent", "github.report_failed": "GitHub not updated",
 }
