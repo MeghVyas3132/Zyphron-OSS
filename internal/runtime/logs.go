@@ -18,12 +18,16 @@ const maxLine = 4 << 10
 // Logs hands each of the last tail lines container id wrote since then to line,
 // oldest first per stream. The text is only valid during the call.
 func (d *Docker) Logs(ctx context.Context, id string, since time.Time, tail int, line func(at time.Time, stderr bool, text []byte)) error {
+	return d.logs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true,
+		Since: since.UTC().Format(time.RFC3339Nano), Tail: strconv.Itoa(tail)}, line)
+}
+
+func (d *Docker) logs(ctx context.Context, id string, o client.ContainerLogsOptions, line func(at time.Time, stderr bool, text []byte)) error {
 	info, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return fmt.Errorf("inspect %s: %w", id, err)
 	}
-	r, err := d.cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true,
-		Since: since.UTC().Format(time.RFC3339Nano), Tail: strconv.Itoa(tail)})
+	r, err := d.cli.ContainerLogs(ctx, id, o)
 	if err != nil {
 		return fmt.Errorf("logs of %s: %w", id, err)
 	}
@@ -41,6 +45,14 @@ func (d *Docker) Logs(ctx context.Context, id string, since time.Time, tail int,
 		return fmt.Errorf("logs of %s: %w", id, err)
 	}
 	return nil
+}
+
+// Follow hands line everything container id writes from since on, until it
+// stops or ctx ends. A line func that blocks holds the reading up, not the
+// container.
+func (d *Docker) Follow(ctx context.Context, id string, since time.Time, line func(at time.Time, stderr bool, text []byte)) error {
+	return d.logs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Follow: true,
+		Since: since.UTC().Format(time.RFC3339Nano)}, line)
 }
 
 // lineWriter cuts a stream into lines, each starting with Docker's timestamp.

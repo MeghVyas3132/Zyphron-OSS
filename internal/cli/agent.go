@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/observe"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/usage"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
@@ -106,6 +107,7 @@ func newAgentCmd() *cobra.Command {
 			}
 			cfg.Pressure = &resources.Pressure{Host: resources.ProcHost{}, Paths: diskPaths, StatePath: filepath.Join(filepath.Dir(state), "host.json")}
 			cfg.Usage = &usage.Recorder{Paths: diskPaths}
+			cfg.Monitor = &observe.Monitor{Dir: filepath.Join(filepath.Dir(filepath.Dir(state)), "monitoring"), RT: rt, Memory: resources.ProcHost{}.Memory, Log: log}
 			if heal {
 				cfg.Care = &agent.Caretaker{}
 			}

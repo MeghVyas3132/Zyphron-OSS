@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/observe"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -14,6 +15,12 @@ const DefaultEdge = "zyphron-caddy"
 
 func isEdge(o runtime.Observed, edge string) bool {
 	return o.Name == edge || (o.Labels[LabelService] == edge && o.Labels[LabelSystem] == "true")
+}
+
+// joinsAll are the containers that reach into every project: Caddy, and the
+// collector apps send their telemetry to while monitoring is on.
+func joinsAll(o runtime.Observed, edge string) bool {
+	return isEdge(o, edge) || o.Labels[LabelManaged] == "true" && o.Labels[LabelRelease] == "" && o.Labels[LabelService] == observe.Collector
 }
 
 // connectEdge attaches the running Caddy to every project network, so it
@@ -29,7 +36,7 @@ func connectEdge(ctx context.Context, rt runtime.Runtime, edge string, networks 
 	}
 	var errs []error
 	for _, o := range obs {
-		if !o.Running || !isEdge(o, edge) {
+		if !o.Running || !joinsAll(o, edge) {
 			continue
 		}
 		for _, n := range networks {
@@ -79,7 +86,7 @@ func pruneNetworks(ctx context.Context, rt runtime.Runtime, edge string, p plan.
 		for _, o := range obs {
 			switch {
 			case !slices.Contains(o.Networks, n):
-			case isEdge(o, edge):
+			case joinsAll(o, edge):
 				edges = append(edges, o.ID)
 			default:
 				used = true

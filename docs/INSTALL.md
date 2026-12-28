@@ -277,6 +277,36 @@ ZYPHRON_MAIL_EVENTS=release.rolled_back,release.failed,incident.*
 Resend only sends from a domain you have verified with them (DNS records).
 An email that cannot be sent after several tries is recorded in the feed.
 
+## Full monitoring (optional)
+
+Zyphron's own charts, logs and alerts need nothing extra. For Grafana, longer log search
+and traces, turn it on under *Server*, *Full monitoring*, or with `zyphron monitoring on`.
+Zyphron downloads, connects, limits and updates these programs itself:
+
+| Program | Keeps | Memory at rest | Memory limit |
+|---|---|---|---|
+| VictoriaMetrics | metrics, 14 days | 10 MB | 256 MB |
+| VictoriaLogs | what every container writes, 14 days and at most 3 GB | 15 MB | 256 MB |
+| Jaeger | traces, 3 days | 12 MB | 256 MB |
+| OpenTelemetry Collector | nothing; apps send to it | 25 MB | 128 MB |
+| Grafana | its dashboards and users | 250 MB | 448 MB |
+
+Memory at rest was measured on a small test server; it grows with traffic. The programs
+take about 2.5 GB of disk.
+
+- Grafana answers at `grafana.<your domain>`. Log in as `admin` with the password from the
+  dashboard or `zyphron monitoring password`. Its login page is public: anyone can open it,
+  nobody gets in without the password.
+- Apps that use OpenTelemetry need no settings: from their next release on they get
+  `OTEL_EXPORTER_OTLP_ENDPOINT`, unless they set their own. Nothing is restarted for it.
+- Apps come first. It starts only with 700 MB of memory to spare, stops when less than 12 %
+  of the memory has been free for two minutes or the disk fills up, and comes back after
+  half an hour of room. If the server runs out of memory, the kernel ends these first.
+- `zyphron monitoring off` stops it and keeps the data, in the Docker volumes
+  `zyphron-metrics`, `zyphron-logs`, `zyphron-traces` and `zyphron-grafana`. They are not
+  part of the backups.
+- Logs hold what your apps write, personal data included, for as long as you set.
+
 ## Answers in plain words (optional)
 
 Zyphron works without a language model, and no decision of it is ever made by one. If

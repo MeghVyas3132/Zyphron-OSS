@@ -209,7 +209,7 @@ func newServerCmd() *cobra.Command {
 				runs = nil
 			}
 			handler, releaser := api.NewServer(api.Config{Done: ctx.Done(), Store: d, Model: d, Jobs: d, Runs: runs, RunStore: d, GitHub: ghCfg, Log: log,
-				Base: base, Domains: d, Adopted: d, Ops: d, DNS: dns, Email: emails, Explain: models,
+				Base: base, Domains: d, Adopted: d, Ops: d, DNS: dns, Email: emails, Explain: models, Monitoring: api.NewMonitoringStore(d, box),
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
 			runner.Releaser, runner.Preview, runner.SetDetected = releaser, releaser.Preview, d.SetDetected

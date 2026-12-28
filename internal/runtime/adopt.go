@@ -188,8 +188,12 @@ func (d *Docker) Connect(ctx context.Context, name, id string) error {
 	if slices.Contains(in.Networks, name) {
 		return nil
 	}
+	var aliases []string // as when it is created on the network
+	if in.Labels[LabelManaged] == "true" && in.Labels[LabelRelease] == "" && in.Labels[LabelService] != "" {
+		aliases = []string{in.Labels[LabelService]}
+	}
 	if _, err := d.cli.NetworkConnect(ctx, name, client.NetworkConnectOptions{Container: id,
-		EndpointConfig: &network.EndpointSettings{GwPriority: secondaryNetwork}}); err != nil {
+		EndpointConfig: &network.EndpointSettings{GwPriority: secondaryNetwork, Aliases: aliases}}); err != nil {
 		return fmt.Errorf("connect %s to %s: %w", id, name, err)
 	}
 	return nil

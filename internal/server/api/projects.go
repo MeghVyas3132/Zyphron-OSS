@@ -54,13 +54,14 @@ type Config struct {
 	Jobs          JobStore // nil: no job API
 	Runs          Runner   // nil: no pipeline API
 	RunStore      RunStore
-	GitHub        *GitHubConfig   // nil: no GitHub routes
-	Domains       DomainStore     // nil: no custom domain API (needs Model)
-	Adopted       AdoptStore      // nil: no adopted containers (needs Model)
-	DNS           *dnsconn.Conn   // the connection to Cloudflare; nil: none can be made
-	Email         *mailconf.Store // nil: email cannot be set up here
-	Explain       *explain.Store  // nil: no language model can be connected
-	Ops           OpsStore        // nil: no status, incidents and report (needs Model)
+	GitHub        *GitHubConfig    // nil: no GitHub routes
+	Domains       DomainStore      // nil: no custom domain API (needs Model)
+	Adopted       AdoptStore       // nil: no adopted containers (needs Model)
+	DNS           *dnsconn.Conn    // the connection to Cloudflare; nil: none can be made
+	Email         *mailconf.Store  // nil: email cannot be set up here
+	Explain       *explain.Store   // nil: no language model can be connected
+	Monitoring    *MonitoringStore // nil: the monitoring programs cannot be turned on (needs Ops)
+	Ops           OpsStore         // nil: no status, incidents and report (needs Model)
 	// PreviewGone runs (in the background) after a preview or service is removed:
 	// deleting its images.
 	PreviewGone func(ctx context.Context, project, service string)
@@ -78,11 +79,12 @@ type Notifier interface {
 // publisher recompiles the plan whenever the model changes. One change at a
 // time: the plan is read, merged and stored under mu.
 type publisher struct {
-	mu    sync.Mutex
-	store Store
-	model Model
-	base  compile.Base
-	dns   *dnsconn.Conn
+	mu         sync.Mutex
+	store      Store
+	model      Model
+	base       compile.Base
+	dns        *dnsconn.Conn
+	monitoring *MonitoringStore
 }
 
 // ownerPart is what the owner wrote by hand: everything but the compiled
@@ -146,6 +148,12 @@ func (pb *publisher) build(ctx context.Context, owner *plan.Plan, edit func(*com
 		if out.DNS, err = pb.dns.Plan(ctx); err != nil {
 			return plan.Plan{}, err
 		}
+	}
+	if out.Monitoring, err = pb.monitoringPlan(ctx); err != nil {
+		return plan.Plan{}, err
+	}
+	if out.Monitoring != nil {
+		tellApps(out.Services)
 	}
 	return out, nil
 }

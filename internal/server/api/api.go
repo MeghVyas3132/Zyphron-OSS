@@ -86,6 +86,9 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			mux.Handle("GET /v1/server/reboot", s.auth("owner", s.reboot))
 			mux.Handle("POST /v1/server/reboot", s.auth("owner", s.reboot))
 			mux.Handle("DELETE /v1/server/reboot", s.auth("owner", s.reboot))
+			if cfg.Monitoring != nil {
+				s.mountMonitoring(mux, cfg.Monitoring)
+			}
 			if cfg.Explain != nil {
 				s.mountExplain(mux, cfg.Explain)
 			}

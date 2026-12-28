@@ -661,6 +661,72 @@ paths:
             application/json:
               schema: {type: object}
         '401': {$ref: '#/components/responses/Error'}
+  /v1/monitoring:
+    get:
+      operationId: monitoring
+      summary: 'Whether the monitoring programs are on, and how they are'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Monitoring'}
+        '401': {$ref: '#/components/responses/Error'}
+    put:
+      operationId: setMonitoring
+      summary: 'Turn Grafana, metrics, logs and traces on or off'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                on: {type: boolean}
+                keep_days: {type: integer, minimum: 1, maximum: 90, default: 14}
+      responses:
+        '200':
+          description: Switched
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Monitoring'}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /v1/monitoring/password:
+    get:
+      operationId: grafanaPassword
+      summary: 'The password Grafana started with'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: {type: string}
+                  password: {type: string}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /v1/agent/monitoring:
+    get:
+      operationId: agentMonitoring
+      summary: 'The password the agent starts Grafana with; empty while monitoring is off'
+      x-token: agent
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  password: {type: string}
+        '401': {$ref: '#/components/responses/Error'}
   /v1/explain:
     get:
       operationId: explainStatus
@@ -1378,6 +1444,15 @@ components:
         application/json:
           schema: {type: object, properties: {error: {type: string}}}
   schemas:
+    Monitoring:
+      type: object
+      properties:
+        on: {type: boolean}
+        url: {type: string}
+        state: {type: string, enum: [starting, 'on', paused, failed]}
+        why: {type: string}
+        keep_days: {type: integer}
+        needs_mb: {type: integer}
     Explain:
       type: object
       properties:

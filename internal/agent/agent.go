@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/metrics"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/observe"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/usage"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
@@ -89,6 +90,8 @@ type Config struct {
 	Reboot *Rebooter
 	// Clean removes old images this agent pulled. Nil: off.
 	Clean *Cleaner
+	// Monitor runs the optional monitoring programs. Nil: never.
+	Monitor *observe.Monitor
 	// Certs checks the certificates Caddy serves for the plan's hosts, a
 	// minute after start and then daily. Nil: no check.
 	Certs *CertChecker
@@ -192,13 +195,36 @@ func Run(ctx context.Context, cfg Config) error {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			cfg.Usage.Run(uctx, q.Put, log)
+			cfg.Usage.Run(uctx, func(ps []plan.MetricPoint) error {
+				if cfg.Monitor != nil && cfg.Monitor.Running() {
+					go func() {
+						if err := observe.SendMetrics(ctx, observe.MetricsURL, ps); err != nil && ctx.Err() == nil {
+							log.Debug("metrics not copied to the monitoring", "err", err)
+						}
+					}()
+				}
+				return q.Put(ps)
+			}, log)
 		}()
 		defer func() { // the minute it is in goes to disk before the agent ends
 			stop()
 			<-done
 		}()
 		go deliverMetrics(ctx, client, q, log)
+	}
+	if cfg.Monitor != nil {
+		cfg.Monitor.Password = func(ctx context.Context) (string, error) {
+			c, ok := client()
+			if !ok {
+				return "", errors.New("no agent token yet")
+			}
+			return c.fetchMonitoring(ctx)
+		}
+		if f, ok := cfg.Runtime.(observe.Follower); ok {
+			ship := &observe.Shipper{RT: f, List: cfg.Runtime.List, On: cfg.Monitor.Running, URL: observe.LogsURL,
+				Path: filepath.Join(filepath.Dir(cfg.StatePath), "logs-sent.json"), Log: log}
+			go ship.Run(ctx)
+		}
 	}
 	stats := cfg.Metrics
 	if stats == nil {
@@ -290,6 +316,9 @@ func Run(ctx context.Context, cfg Config) error {
 		if err != nil {
 			return err
 		}
+		if m := current.Monitoring; m != nil && m.Host != "" && cfg.Monitor != nil && cfg.Monitor.Running() {
+			routes = append(slices.Clone(routes), plan.Route{Hosts: []string{m.Host}, Upstreams: []plan.Upstream{{Service: observe.Grafana, Port: observe.GrafanaPort, Weight: 1}}})
+		}
 		h := routesHash(routes)
 		if dns.sync(ctx, current.DNS) {
 			proxyOK = false
@@ -364,8 +393,21 @@ func Run(ctx context.Context, cfg Config) error {
 		effective, conflicts := MergeSystem(cfg.System, current)
 		// Without a server plan only system components are touched, so an empty,
 		// missing or unreadable state file never removes apps.
-		res := rec.Pass(ctx, effective, PassOptions{SystemOnly: !have, BeforeRetire: applyProxy,
-			Join: map[string][]string{cfg.Edge: current.ProjectNetworks}})
+		var keep []string
+		if cfg.Monitor != nil && have {
+			var evs []release.Event
+			var parts []plan.Container
+			parts, keep, evs = cfg.Monitor.Sync(ctx, current.Monitoring, cfg.Pressure != nil && cfg.Pressure.DiskFilling())
+			effective.Containers = append(effective.Containers, parts...)
+			for _, e := range evs {
+				log.Info("monitoring", "kind", e.Kind, "message", e.Message)
+			}
+			if err := queue.Put(evs); err != nil {
+				log.Error("queue events", "err", err)
+			}
+		}
+		res := rec.Pass(ctx, effective, PassOptions{SystemOnly: !have, BeforeRetire: applyProxy, Keep: keep,
+			Join: map[string][]string{cfg.Edge: current.ProjectNetworks, observe.Collector: current.ProjectNetworks}})
 		for k, e := range conflicts {
 			res.Errors[k] = e
 		}
@@ -387,6 +429,9 @@ func Run(ctx context.Context, cfg Config) error {
 			Removed: res.Removed, ObservedAt: time.Now().UTC(), Adopted: adoptedSeen}
 		if cfg.Pressure != nil {
 			st.Host = cfg.Pressure.Read()
+		}
+		if cfg.Monitor != nil {
+			st.Monitoring = cfg.Monitor.Status()
 		}
 		if len(res.Errors) > 0 {
 			st.Errors = map[string]string{}
@@ -560,7 +605,11 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 			if cfg.Clean != nil && have {
 				low := cfg.Pressure != nil && cfg.Pressure.DiskFilling()
-				evs := cfg.Clean.Tick(ctx, current, cfg.System.Containers, low)
+				needed := cfg.System.Containers
+				if cfg.Monitor != nil && current.Monitoring != nil {
+					needed = append(slices.Clone(needed), observe.Images()...)
+				}
+				evs := cfg.Clean.Tick(ctx, current, needed, low)
 				for _, e := range evs {
 					log.Info("cleaned", "message", e.Message)
 				}
