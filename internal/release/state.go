@@ -100,7 +100,15 @@ func loadState(dir, service string) (*State, error) {
 	}
 	var st State
 	if err := json.Unmarshal(b, &st); err != nil {
-		return nil, fmt.Errorf("release state %s: %w", service, err)
+		// A damaged disk. Without a state the service would have no routes at
+		// all; with a fresh one the plan's stable version serves. The file is
+		// kept to look at. Seq goes far past the old one: the server drops
+		// events whose ids it has seen.
+		path := statePath(dir, service)
+		if rerr := os.Rename(path, path+".unreadable"); rerr != nil {
+			return nil, fmt.Errorf("release state %s: %w", service, errors.Join(err, rerr))
+		}
+		return &State{Service: service, Seq: int(time.Now().Unix())}, nil
 	}
 	return &st, nil
 }
@@ -160,6 +168,7 @@ func (m *Machine) Forget(keep map[string]bool) error {
 			continue
 		}
 		delete(m.states, id)
+		delete(m.unsent, id)
 		if err := os.Remove(filepath.Join(m.StateDir, e.Name())); err != nil {
 			return err
 		}
