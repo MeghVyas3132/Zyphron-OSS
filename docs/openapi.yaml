@@ -441,6 +441,27 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/status-page:
+    parameters:
+      - {name: p, in: path, required: true, description: project, schema: {type: string}}
+    put:
+      operationId: setStatusPage
+      summary: 'Make the project’s status page public, or take it away'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [on], properties: {on: {type: boolean}}}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: object, properties: {on: {type: boolean}, path: {type: string, description: 'where it is, on the dashboard’s address'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /v1/projects/{p}/adopted:
     parameters:
       - {name: p, in: path, required: true, description: project, schema: {type: string}}
@@ -1204,6 +1225,61 @@ paths:
         '204': {description: Done}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/services/{s}/drill:
+    parameters:
+      - {name: p, in: path, required: true, schema: {type: string}}
+      - {name: s, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: startDrill
+      summary: 'Try a live service out: more and more requests, or one copy that ends or hangs'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: {type: string, enum: [load, kill, hang]}
+                path: {type: string, description: 'load: the page to ask for (default: the health path)'}
+                max_rate: {type: integer, minimum: 1, maximum: 500, description: 'load: requests a second, at most (default 200)'}
+                anyway: {type: boolean, description: 'kill and hang: also when only one copy runs'}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Drill'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/drill:
+    get:
+      operationId: drill
+      summary: 'The drill that runs, or the last one since the agent started'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Drill'}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: stopDrill
+      summary: 'Stop the drill that runs'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Drill'}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
   /v1/slo:
     get:
       operationId: slo
@@ -1591,6 +1667,35 @@ components:
         others: {type: integer, description: 'Nothing uses these either, but Zyphron did not pull them'}
         others_bytes: {type: integer}
         cleaning: {type: boolean}
+    Drill:
+      type: object
+      properties:
+        drill:
+          type: object
+          description: What was asked for; absent when there was none yet
+          properties:
+            kind: {type: string}
+            project: {type: string}
+            service: {type: string}
+            path: {type: string}
+            max_rate: {type: integer}
+            anyway: {type: boolean}
+        running: {type: boolean}
+        started_at: {type: string, format: date-time}
+        ended_at: {type: string, format: date-time}
+        doing: {type: string, description: While it runs}
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              rate: {type: integer, description: Requests a second}
+              requests: {type: integer}
+              failed: {type: integer}
+              p95_ms: {type: number}
+              held: {type: boolean}
+        result: {type: string}
+        good: {type: boolean}
     Backups:
       type: object
       properties:

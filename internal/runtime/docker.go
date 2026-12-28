@@ -260,6 +260,25 @@ func (d *Docker) Restart(ctx context.Context, id string, timeout time.Duration) 
 	return nil
 }
 
+// Signal sends KILL, STOP or CONT to a container's first process, itself where
+// it can: after `docker kill` Docker takes the container for stopped by its
+// owner, and does not start it again when it crashes.
+func (d *Docker) Signal(ctx context.Context, id, signal string) error {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
+	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return fmt.Errorf("inspect %s: %w", id, err)
+	}
+	if st := res.Container.State; st != nil && signalProcess(st.Pid, res.Container.ID, signal) {
+		return nil
+	}
+	if _, err := d.cli.ContainerKill(ctx, id, client.ContainerKillOptions{Signal: signal}); err != nil {
+		return fmt.Errorf("send %s to %s: %w", signal, id, err)
+	}
+	return nil
+}
+
 // LocalImage is an image on this machine.
 type LocalImage struct {
 	ID      string

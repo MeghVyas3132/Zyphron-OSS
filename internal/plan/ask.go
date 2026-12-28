@@ -23,6 +23,8 @@ type Ask struct {
 	Update *UpdateAsk `json:"update,omitempty"`
 	// Disk asks what the images take, and may remove unused ones.
 	Disk *DiskAsk `json:"disk,omitempty"`
+	// Drill asks how the last drill went, and may start or stop one.
+	Drill *DrillAsk `json:"drill,omitempty"`
 }
 
 // RebootAsk plans a restart of the server, or cancels it.
@@ -90,6 +92,7 @@ type Answer struct {
 	Reboot     *RebootStatus   `json:"reboot,omitempty"`
 	Disk       *DiskStatus     `json:"disk,omitempty"`
 	Update     *UpdateStatus   `json:"update,omitempty"`
+	Drill      *DrillStatus    `json:"drill,omitempty"`
 	// Found is the asked app in full, a list of compose.Found.
 	Found json.RawMessage `json:"found,omitempty"`
 }

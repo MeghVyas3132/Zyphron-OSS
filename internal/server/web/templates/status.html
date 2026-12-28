@@ -1,0 +1,15 @@
+{{define "title"}}{{.Project}}: {{.Now}}{{end}}
+{{define "head"}}<meta http-equiv="refresh" content="60">{{end}}
+{{define "body"}}<body class="status"><main>
+  <header><p class="status-name" translate="no">{{.Project}}</p>
+    <h1><span class="status-lamp" data-mode="{{.Mode}}" aria-hidden="true"></span>{{.Now}}</h1></header>
+  {{range .Services}}<section aria-labelledby="s-{{.Name}}">
+    <div class="status-head"><h2 id="s-{{.Name}}"><span class="status-lamp" data-mode="{{.Mode}}" aria-hidden="true"></span>{{.Name}}</h2><p>{{.State}}</p></div>
+    <svg class="status-days" viewBox="0 0 359 34" preserveAspectRatio="none" role="img" aria-label="Day by day: answered {{.Up}} of the time{{if .Since}} since {{.Since}}{{end}}">{{range .Bars}}<rect x="{{.X}}" width="3" height="34" data-mode="{{.Mode}}"><title>{{.Title}}</title></rect>{{end}}</svg>
+    <p class="status-foot"><span>90 days ago</span><span>Answered {{.Up}} of the time{{if .Since}} since {{.Since}}{{end}}</span><span>Today</span></p>
+  </section>{{else}}<p>This page fills itself once a service has an address.</p>{{end}}
+  {{if .Services}}<section aria-labelledby="past"><h2 id="past">The last 14 days</h2>
+  {{if .Past}}<ul class="status-past">{{range .Past}}<li><time datetime="{{stamp .From}}">{{day .From}}</time><span>{{.Service}} {{if .To.IsZero}}does not answer, for {{.Took}} so far{{else}}did not answer for {{.Took}}{{end}}</span></li>{{end}}</ul>
+  {{else}}<p>Nothing was away.</p>{{end}}</section>{{end}}
+  <footer><p>As of {{day .At}}. The page asks again every minute.</p></footer>
+</main></body>{{end}}

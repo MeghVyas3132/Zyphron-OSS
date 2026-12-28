@@ -103,6 +103,14 @@ func (r *Rebooter) save(st rebootState) error {
 	return nil
 }
 
+// Planned reports whether the owner asked for the machine's last restart.
+func (r *Rebooter) Planned() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.load()
+	return !r.st.Left.IsZero()
+}
+
 // Ask plans or cancels a restart, and tells how things are.
 func (r *Rebooter) Ask(ctx context.Context, q plan.RebootAsk) (plan.RebootStatus, error) {
 	out, err := r.plan(q)

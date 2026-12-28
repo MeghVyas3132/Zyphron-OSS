@@ -121,6 +121,43 @@ func (d *DB) SetCloudflare(ctx context.Context, project string, on bool) error {
 	return nil
 }
 
+// SetStatusPage makes the project's status page public, or takes it away.
+func (d *DB) SetStatusPage(ctx context.Context, project string, on bool) error {
+	tag, err := d.pool.Exec(ctx, "update projects set status_page = $2 where name = $1", project, on)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("project %s: %w", project, ErrNotFound)
+	}
+	return nil
+}
+
+// StatusSince says since when each service of a project with a status page has
+// run; ok is false when it has none, or is not there.
+func (d *DB) StatusSince(ctx context.Context, project string) (since map[string]time.Time, ok bool, err error) {
+	if ok, err = d.StatusPage(ctx, project); err != nil || !ok {
+		return nil, false, err
+	}
+	rows, err := d.pool.Query(ctx, `select s.name, min(r.finished_at) from services s join projects p on p.id = s.project_id
+		join releases r on r.service_id = s.id where p.name = $1 and r.status = 'promoted' and r.finished_at is not null group by s.name`, project)
+	if err != nil {
+		return nil, false, err
+	}
+	since = map[string]time.Time{}
+	var name string
+	var at time.Time
+	_, err = pgx.ForEachRow(rows, []any{&name, &at}, func() error { since[name] = at; return nil })
+	return since, true, err
+}
+
+// StatusPage reports whether project has one.
+func (d *DB) StatusPage(ctx context.Context, project string) (bool, error) {
+	var on bool
+	err := d.pool.QueryRow(ctx, "select coalesce((select status_page from projects where name = $1), false)", project).Scan(&on)
+	return on, err
+}
+
 // CloudflareOn reports whether project is behind Cloudflare's proxy.
 func (d *DB) CloudflareOn(ctx context.Context, project string) (bool, error) {
 	var on bool

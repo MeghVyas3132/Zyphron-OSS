@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 )
 
 // LearnFor is how far back learning looks: what an app did last season says
@@ -80,6 +81,19 @@ func Learn(service string, hours []plan.MetricPoint, incidents []Incident, now t
 	}
 	l.memory(good, now)
 	return l
+}
+
+// Drills are the times of drills, as incidents: what an app did under made-up
+// load is not usual for it.
+func Drills(evs []compile.StoredEvent) []Incident {
+	var out []Incident
+	for _, e := range evs {
+		if strings.HasPrefix(e.Kind, "drill.") {
+			at := e.At
+			out = append(out, Incident{Service: e.Service, Kind: "incident.drill", StartedAt: at.Add(-time.Duration(e.Numbers["seconds"] * float64(time.Second))), EndedAt: &at})
+		}
+	}
+	return out
 }
 
 func troubledHour(service string, from, to time.Time, incidents []Incident) bool {

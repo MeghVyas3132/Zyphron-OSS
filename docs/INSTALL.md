@@ -515,6 +515,46 @@ is on the Server page. Zyphron never restarts the server by itself.
 Agent flags: `--care=false` turns restarts and live checks off, `--clean-images=false`
 the removal of old images.
 
+The agent leaves a sign of life on disk every 30 seconds. After a crash or a power cut
+it says how long the whole server was off, and that time counts against uptime and
+error budgets.
+
+## A public status page
+
+```sh
+zyphron projects status-page shop on    # or the switch on the project's page
+```
+
+`https://<your dashboard>/status/shop` then shows anyone which of the project's
+services answer, 90 days of history and the outages of the last two weeks. It never
+says why, or what runs there: only the names of the services. It is off by default.
+The page lives on the same server, so it is away when that is; with `zyphron watch` on
+another machine, what visitors could not reach from outside counts as well.
+
+## Trying an app out
+
+```sh
+zyphron drill load shop/web --path /products   # more and more requests until something gives
+zyphron drill kill shop/web                    # one copy crashes
+zyphron drill hang shop/web                    # one copy stops answering
+zyphron drill last                             # how the last one went
+```
+
+or *Try it out* on the service's page. Only you start these, one at a time, and never
+next to a release or a backup.
+
+- **load** asks for one page with GET, 5 times a second at first, then twice as often
+  every 8 seconds, up to 200 (`--max-rate`, at most 500). It ends as soon as requests
+  fail or take over a second, visitors of any app get errors, or the server runs short
+  of memory or CPU. Choose a page that changes nothing. These requests are not counted
+  as visitors, and the hour is left out of what Zyphron learns.
+- **kill** and **hang** hit one copy, time how long it is away, and ask for the site
+  as a visitor meanwhile. With more than one copy nobody should notice. With only one,
+  visitors do, so it wants `--anyway`; what they miss counts against the error budget.
+
+With more than one copy, Zyphron sends visitors to a copy only while it answers: one that
+restarts or hangs is left out within seconds, and is back once it answers again.
+
 ## Deleting
 
 ```sh

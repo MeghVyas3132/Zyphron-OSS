@@ -177,3 +177,35 @@ func TestRebootAndDisk(t *testing.T) {
 		t.Fatalf("%+v", q.Disk)
 	}
 }
+
+func TestDrillsAreAskedOfTheAgent(t *testing.T) {
+	e := newEnv(t, 4096)
+	asked := make(chan plan.Ask, 8)
+	e.answers(func(q plan.Ask) plan.Answer {
+		asked <- q
+		if q.Drill.Start != nil && q.Drill.Start.Service == "busy" {
+			return plan.Answer{Error: "not now: a backup is running"}
+		}
+		return plan.Answer{Drill: &plan.DrillStatus{Running: true, Doing: "5 requests a second"}}
+	})
+	// Where it goes is said by the address, not by the body.
+	if got := e.call("POST", "/v1/projects/demo/services/web/drill", `{"kind":"load","path":"/x","project":"other","service":"db"}`, http.StatusOK); got["running"] != true {
+		t.Fatal(got)
+	}
+	if q := (<-asked).Drill; *q.Start != (plan.Drill{Kind: "load", Path: "/x", Project: "demo", Service: "web"}) || q.Stop {
+		t.Fatalf("%+v", q.Start)
+	}
+	e.call("POST", "/v1/projects/demo/services/busy/drill", `{"kind":"kill"}`, http.StatusUnprocessableEntity)
+	<-asked
+	e.call("GET", "/v1/drill", "", http.StatusOK)
+	if q := (<-asked).Drill; q.Start != nil || q.Stop {
+		t.Fatalf("%+v", q)
+	}
+	e.call("DELETE", "/v1/drill", "", http.StatusOK)
+	if q := (<-asked).Drill; !q.Stop {
+		t.Fatalf("%+v", q)
+	}
+	if rec := do(t, e.h, "POST", "/v1/projects/demo/services/web/drill", e.agent, `{"kind":"kill"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("with the agent's token: %d", rec.Code)
+	}
+}

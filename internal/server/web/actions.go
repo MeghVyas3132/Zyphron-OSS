@@ -49,6 +49,10 @@ func (h *handler) mountActions(app *http.ServeMux) {
 		on := r.FormValue("proxied") == "on"
 		h.act(w, r, http.MethodPut, projectPath(r)+"/cloudflare", map[string]bool{"proxied": on}, "Cloudflare switch saved", "")
 	})
+	app.HandleFunc("POST /app/projects/{p}/status-page", func(w http.ResponseWriter, r *http.Request) {
+		on := r.FormValue("on") == "on"
+		h.act(w, r, http.MethodPut, projectPath(r)+"/status-page", map[string]bool{"on": on}, map[bool]string{true: "Status page is public", false: "Status page is gone"}[on], "")
+	})
 	app.HandleFunc("POST /app/projects/{p}/adopted/{name}/forget", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodDelete, projectPath(r)+"/adopted/"+url.PathEscape(r.PathValue("name")), nil, "Container released; it keeps running", "")
 	})
@@ -63,6 +67,11 @@ func (h *handler) mountActions(app *http.ServeMux) {
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/deploy", h.deploy)
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/forget", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodPost, servicePath(r)+"/forget", nil, "Forgotten: it learns anew", "")
+	})
+	app.HandleFunc("GET /app/projects/{p}/services/{s}/drill", h.drill)
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/drill", h.startDrill)
+	app.HandleFunc("POST /app/drill/stop", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, "/v1/drill", nil, "Stopping", "")
 	})
 	app.HandleFunc("POST /app/existing/{app}", func(w http.ResponseWriter, r *http.Request) {
 		into := field(r, "into")

@@ -98,6 +98,9 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			mux.Handle("DELETE /v1/update", s.auth("owner", s.cancelUpdate))
 			mux.Handle("GET /v1/server/disk", s.auth("owner", s.disk))
 			mux.Handle("POST /v1/server/disk/clean", s.auth("owner", s.disk))
+			mux.Handle("GET /v1/drill", s.auth("owner", s.drill))
+			mux.Handle("DELETE /v1/drill", s.auth("owner", s.drill))
+			mux.Handle("POST /v1/projects/{p}/services/{s}/drill", s.auth("owner", s.drill))
 			mux.Handle("GET /v1/backups", s.auth("owner", s.backups))
 			mux.Handle("POST /v1/backups", s.auth("owner", s.startBackup))
 			mux.Handle("GET /v1/status", s.auth("owner", s.status))
@@ -124,6 +127,7 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			mux.Handle("GET /v1/projects/{p}/domains", s.auth("owner", s.listDomains))
 			mux.Handle("DELETE /v1/projects/{p}/domains/{host}", s.auth("owner", s.removeDomain))
 			mux.Handle("PUT /v1/projects/{p}/cloudflare", s.auth("owner", s.setCloudflare))
+			mux.Handle("PUT /v1/projects/{p}/status-page", s.auth("owner", s.setStatusPage))
 		}
 	}
 	if cfg.Jobs != nil {

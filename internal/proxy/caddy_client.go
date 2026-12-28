@@ -39,7 +39,7 @@ func (c Client) http() *http.Client {
 	if sock, ok := strings.CutPrefix(c.Admin, "unix://"); ok {
 		hc.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-		}, IdleConnTimeout: time.Minute}
+		}, IdleConnTimeout: time.Minute, MaxIdleConnsPerHost: 128}
 	}
 	hc2, _ := clients.LoadOrStore(c.Admin, hc)
 	return hc2.(*http.Client)

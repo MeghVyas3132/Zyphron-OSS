@@ -33,6 +33,23 @@
 
 {{template "history" .History}}
 
+{{if and .Stable (not .SelfProject)}}<section aria-labelledby="drills"><h2 id="drills">Try it out</h2>
+<p class="muted">Best at a quiet hour, or on a preview. Nothing here starts by itself, and visitors’ requests go on meanwhile.</p>
+<div id="drill" data-keep hx-get="{{$base}}/drill" hx-trigger="load, zy:done from:document delay:300ms"></div>
+{{if not .Worker}}<details class="group"><summary>How many requests it carries</summary>
+<form hx-post="{{$base}}/drill" hx-swap="none" class="form-grid">
+  <input type="hidden" name="kind" value="load">
+  <div class="field"><label for="drill-path">Page to ask for</label><input class="input" id="drill-path" name="path" type="text" autocomplete="off" spellcheck="false" value="/" aria-describedby="drill-path-help"><p id="drill-path-help">It is asked for with GET. Choose one that changes nothing.</p></div>
+  <div class="field"><label for="drill-rate">Requests a second, at most</label><input class="input" id="drill-rate" name="max_rate" type="number" inputmode="numeric" min="1" max="500" value="200" aria-describedby="drill-rate-help"><p id="drill-rate-help">It starts at 5 and doubles every 8 seconds. It stops as soon as answers fail or slow down, visitors of any app get errors, or the server runs short.</p></div>
+  {{template "error"}}
+  <div class="form-end"><button type="submit" class="btn">Start the load test</button></div>
+</form></details>{{end}}
+<details class="group"><summary>What happens when a copy fails</summary>
+  <p class="muted">{{if gt .Replicas 1}}The other copies should take the visitors meanwhile.{{else}}Only one copy runs, so visitors get errors until it is back.{{end}} Errors count against the error budget.</p>
+  <div class="actions"><button class="btn" data-variant="outline" data-size="sm" hx-post="{{$base}}/drill" hx-vals='{"kind":"kill","anyway":"on"}' hx-swap="none" hx-confirm="One copy ends without warning. {{if gt .Replicas 1}}The others go on serving.{{else}}It is the only one: visitors get errors for some seconds.{{end}}" data-title="End a copy of {{.Name}}?" data-yes="End a copy">End one copy</button>
+  {{if not .Worker}}<button class="btn" data-variant="outline" data-size="sm" hx-post="{{$base}}/drill" hx-vals='{"kind":"hang","anyway":"on"}' hx-swap="none" hx-confirm="One copy stops answering until Zyphron notices and restarts it, which takes a minute or two. {{if gt .Replicas 1}}The others go on serving.{{else}}It is the only one: visitors get no answer meanwhile.{{end}}" data-title="Freeze a copy of {{.Name}}?" data-yes="Freeze a copy">Freeze one copy</button>{{end}}</div>
+</details></section>{{end}}
+
 <div class="columns">
 <section aria-labelledby="releases"><h2 id="releases">Releases</h2>
   {{if .Releases}}<div class="table-container"><table class="table"><thead><tr><th scope="col">Release</th><th scope="col">Result</th><th scope="col">Image</th><th scope="col">When</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>
@@ -153,3 +170,10 @@
   <footer>{{template "cancel"}}<button type="submit" class="btn" data-variant="destructive">Delete service</button></footer>
 </form></dialog>{{end}}
 {{end}}{{end}}
+
+{{define "drill"}}<div{{if .Running}} hx-get="{{.Base}}/drill" hx-target="#drill" hx-trigger="every 1s"{{end}}>
+{{if .Quiet}}<p class="form-error" role="status">How drills went could not be read: {{.Quiet}}.</p>{{else if .Drill}}
+<p role="status">{{if .Running}}{{template "lamp" "wait"}} A drill of {{.Drill.Project}}/{{.Drill.Service}} is going on. {{.Doing}}.{{else}}{{template "lamp" (or (and .Good "go") "stop")}} {{sentence .Result}}.{{end}}</p>
+{{if .Steps}}<div class="table-container"><table class="table"><caption class="sr-only">What each step of the load test measured</caption><thead><tr><th scope="col" class="num">Per second</th><th scope="col" class="num">Sent</th><th scope="col" class="num">Failed</th><th scope="col" class="num">95% within</th></tr></thead><tbody>
+{{range .Steps}}<tr><td class="num">{{.Rate}}</td><td class="num">{{.Requests}}</td><td class="num">{{.Failed}}</td><td class="num">{{printf "%.0f" .P95MS}}&nbsp;ms</td></tr>{{end}}</tbody></table></div>{{end}}
+{{if .Running}}<button class="btn" data-variant="outline" data-size="sm" hx-post="/app/drill/stop" hx-swap="none">Stop the drill</button>{{else}}<p class="muted">{{ago .EndedAt}}</p>{{end}}{{end}}</div>{{end}}

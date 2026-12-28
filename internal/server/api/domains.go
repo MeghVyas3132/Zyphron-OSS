@@ -18,6 +18,7 @@ type DomainStore interface {
 	RemoveDomain(ctx context.Context, project, host string) error
 	SetCloudflare(ctx context.Context, project string, on bool) error
 	CloudflareOn(ctx context.Context, project string) (bool, error)
+	SetStatusPage(ctx context.Context, project string, on bool) error
 }
 
 type domainView struct {
@@ -113,4 +114,24 @@ func (s *server) removeDomain(w http.ResponseWriter, r *http.Request) {
 	s.dropRecord(r.Context(), host)
 	s.audit(r, "domain.remove", map[string]any{"project": project, "host": host})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// setStatusPage makes /status/<project> public, or takes it away.
+func (s *server) setStatusPage(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		On *bool `json:"on"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	if b.On == nil {
+		writeError(w, http.StatusBadRequest, "on (true or false) is required")
+		return
+	}
+	if err := s.domains.SetStatusPage(r.Context(), r.PathValue("p"), *b.On); err != nil {
+		s.fail(w, "status page", err)
+		return
+	}
+	s.audit(r, "project.status_page", map[string]any{"project": r.PathValue("p"), "on": *b.On})
+	writeJSON(w, http.StatusOK, map[string]any{"on": *b.On, "path": "/status/" + r.PathValue("p")})
 }

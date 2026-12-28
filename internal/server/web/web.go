@@ -78,6 +78,9 @@ type handler struct {
 	backupMu    sync.Mutex // for the setup guide
 	backupSet   bool
 	backupAsked time.Time
+
+	statusMu   sync.Mutex
+	statusKept map[string]keptStatus
 }
 
 // DefaultURL is where an install's dashboard answers unless told otherwise:
@@ -138,6 +141,7 @@ func New(cfg Config) (http.Handler, error) {
 		_, _ = w.Write([]byte("User-agent: *\nAllow: /$\nDisallow: /\n"))
 	})
 
+	mux.HandleFunc("GET /status/{p}", h.status)
 	mux.HandleFunc("GET /login", h.loginPage)
 	mux.HandleFunc("POST /login/begin", h.loginBegin)
 	mux.HandleFunc("POST /login/finish", h.loginFinish)

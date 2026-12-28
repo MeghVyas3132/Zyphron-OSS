@@ -46,7 +46,7 @@ The older TypeScript architecture is on the deprecated `legacy-typescript` branc
 | Metrics store + Grafana | VictoriaMetrics and Grafana, optional, one switch | for those who want them |
 | Logs | VictoriaLogs, optional | log search |
 | Traces | Jaeger v2, optional | distributed tracing |
-| Load tests *(planned)* | k6 | stress testing from the dashboard |
+| Drills | the agent itself | load tests, and what happens when a copy crashes or hangs |
 | Backups | restic → any S3-compatible store, SFTP or local disk | encrypted, off-server, restore-tested |
 | Outside-in checks | `zyphron watch` on another machine (Gatus was the first idea) | probes public URLs, heartbeats to the server, emails directly when the server is unreachable |
 | DNS / CDN | any `caddy-dns` provider; Cloudflare's API for the wildcard record, custom domains' records and the proxy switch | wildcard certificates by DNS-01; per-project orange cloud, with client IPs trusted only from Cloudflare's ranges |
@@ -153,7 +153,9 @@ closed when it is over, with what was done in between, and remembered across
 restarts of the agent and the server. Rules keep it from doing harm: a service in
 release is left to the release, adopted containers and Zyphron's own components
 are never restarted, and when every app fails at once (Caddy, a network, a shared
-database) nothing is. The same loop reports server errors above 5 % outside
+database) nothing is. While another copy can take its visitors, one that has just
+restarted or fails twice in a row gets none (`internal/agent/warming.go`), at most
+half of them at a time, so that load is not pushed onto ever fewer. The same loop reports server errors above 5 % outside
 releases, Docker being unreachable, disks that fill within three days, inodes,
 failed systemd units, a pending reboot, waiting security updates and an
 unsynchronised clock. It changes nothing on the host.
