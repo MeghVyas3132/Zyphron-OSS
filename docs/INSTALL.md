@@ -252,12 +252,15 @@ kernel kills. Off by default.
 ## Email about releases
 
 Every release decision is in the activity feed (`zyphron events --follow`).
-To also get an email when a release is promoted, rolled back or fails, or an
-incident opens, give Zyphron a mailer and addresses in
-`/etc/zyphron/zyphron.env`, which the server and the agent both read (the
-agent emails a failed release of Zyphron's own server itself, since the
-server it would ask may be the broken one). The SMTP URL can hold a password,
-so it is read from the environment only, never from a flag:
+To also hear of problems, repairs, releases and the week's report by email, give Zyphron
+a mail server or a Resend key: under *Settings*, *Email*, or with
+`zyphron email set --help`. The settings are stored, encrypted, only after a test email
+went out with them. The agent keeps a copy: it emails when the server itself, or its
+database, is down.
+
+An install that is set up by scripts can put them in `/etc/zyphron/zyphron.env` instead,
+which wins over the dashboard. The SMTP URL can hold a password, so it is read from the
+environment only, never from a flag:
 
 ```sh
 # either a mail server

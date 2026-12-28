@@ -5,6 +5,23 @@
   <ul class="rows">{{range .Passkeys}}<li><b class="grow">{{.Name}}</b><span class="muted">Added {{template "when" .CreatedAt}}{{with .LastUsedAt}}, last used {{template "when" .}}{{end}}</span><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/passkeys/{{b64 .ID}}/remove" hx-swap="none" hx-confirm="It stops opening the dashboard, and whoever logged in with it is logged out." data-title="Remove {{.Name}}?" data-yes="Remove passkey">Remove</button></li>{{end}}</ul>
   <button class="btn" data-variant="outline" data-size="sm" hx-post="/app/settings/sessions/close" hx-swap="none" hx-confirm="Every browser but this one has to log in again." data-title="Log out everywhere else?" data-yes="Log out the others">Log out everywhere else</button>
 </section>
+{{if .EmailOn}}<section aria-labelledby="email"><h2 id="email">Email</h2>
+  {{with .Email}}<p><b>{{join .To ", "}}</b> hears of problems, repairs and releases, and gets a report every Monday. Sent from {{.From}} through {{.Via}}.</p>
+  {{if $.Data.EmailHost}}<p class="muted">Set in <code>/etc/zyphron/zyphron.env</code> on the server.</p>{{end}}
+  <div class="actions"><button class="btn" data-variant="outline" data-size="sm" hx-post="/app/settings/email/test" hx-swap="none">Send a test email</button>
+  {{if not $.Data.EmailHost}}<button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/email/remove" hx-swap="none" hx-confirm="You only hear of problems when you look here." data-title="Stop emailing?" data-yes="Stop emailing">Stop emailing</button>{{end}}</div>
+  {{else}}<p>Nobody is emailed. You only hear of a problem when you look here.</p>{{end}}
+  {{if not .EmailHost}}<details class="group"{{if not .Email}} open{{end}}><summary>{{if .Email}}Change it{{else}}Set it up{{end}}</summary>
+  <form hx-post="/app/settings/email" hx-swap="none" class="form-grid">
+    <div class="field"><label for="e-to">Who gets them</label><input class="input" id="e-to" name="to" type="text" inputmode="email" required autocomplete="email" spellcheck="false" autocapitalize="none" placeholder="you@example.com…"></div>
+    <div class="field"><label for="e-from">Sender</label><input class="input" id="e-from" name="from" type="text" inputmode="email" required autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="server@example.com…"></div>
+    <div class="field"><label for="e-server">Mail server</label><input class="input" id="e-server" name="server" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="smtp.example.com:465…"></div>
+    <div class="field"><label for="e-user">User</label><input class="input" id="e-user" name="user" type="text" autocomplete="off" spellcheck="false" autocapitalize="none"></div>
+    <div class="field"><label for="e-pass">Password</label><input class="input" id="e-pass" name="password" type="password" autocomplete="off"></div>
+    <div class="field"><label for="e-key">Or a Resend API key</label><input class="input" id="e-key" name="resend_key" type="password" autocomplete="off" aria-describedby="e-key-help"><p id="e-key-help">Instead of a mail server.</p></div>
+    {{template "error"}}<div class="form-end"><button type="submit" class="btn">Send a test and save</button></div>
+  </form></details>{{end}}
+</section>{{end}}
 <section aria-labelledby="tokens"><div class="section-head"><h2 id="tokens">Tokens</h2><button class="btn" data-variant="outline" data-size="sm" data-open="new-token">Create a token</button></div>
   <p class="muted">For the command line and for other programs. An owner token may do everything this dashboard can.</p>
   <ul class="rows">{{range .Tokens}}<li><b class="grow">{{or .Name (tokenof .Kind)}}</b><span class="muted">Made {{template "when" .CreatedAt}}, {{with .LastUsedAt}}last used {{template "when" .}}{{else}}not used yet{{end}}</span>{{if eq .Kind "owner"}}<button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/settings/tokens/{{.ID}}/revoke" hx-swap="none" hx-confirm="Whatever uses it is refused from then on.{{if not .Name}} It may be the one the installer made, which the zyphron command on the server uses.{{end}}" data-title="Revoke {{or .Name "this token"}}?" data-yes="Revoke token">Revoke</button>{{end}}</li>{{end}}</ul>
@@ -29,7 +46,6 @@
   <div><dt>Dashboard</dt><dd>{{.URL}}</dd></div>
   <div><dt>Projects answer at</dt><dd>{{if .Domain}}&lt;address&gt;.{{.Domain}}{{else}}sslip.io names of this server’s address{{end}}</dd></div>
   <div><dt>Public addresses</dt><dd>{{if .PublicIPs}}{{join .PublicIPs ", "}}{{else}}Not set, so custom domains verify by CNAME only{{end}}</dd></div>
-  <div><dt>Emails go to</dt><dd>{{if .MailTo}}{{.MailTo}}{{else}}Nobody. Set ZYPHRON_MAIL_TO and a sender, or you only hear of incidents here{{end}}</dd></div>
   <div><dt>Agent</dt><dd>{{if .AgentEver}}Reported {{template "when" .AgentSeen}}{{else}}Has not reported yet{{end}}</dd></div>
   <div><dt>Outside monitor</dt><dd>{{if .WatchEver}}Reported {{template "when" .WatchSeen}}{{else}}Not set up{{end}}</dd></div>
   <div><dt>Memory for apps</dt><dd>{{if .OfMB}}{{.OfMB}}&nbsp;MB in all, {{end}}{{.DefaultMB}}&nbsp;MB each unless set</dd></div>

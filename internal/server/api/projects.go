@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/mailconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
@@ -52,11 +53,12 @@ type Config struct {
 	Jobs          JobStore // nil: no job API
 	Runs          Runner   // nil: no pipeline API
 	RunStore      RunStore
-	GitHub        *GitHubConfig // nil: no GitHub routes
-	Domains       DomainStore   // nil: no custom domain API (needs Model)
-	Adopted       AdoptStore    // nil: no adopted containers (needs Model)
-	DNS           *dnsconn.Conn // the connection to Cloudflare; nil: none can be made
-	Ops           OpsStore      // nil: no status, incidents and report (needs Model)
+	GitHub        *GitHubConfig   // nil: no GitHub routes
+	Domains       DomainStore     // nil: no custom domain API (needs Model)
+	Adopted       AdoptStore      // nil: no adopted containers (needs Model)
+	DNS           *dnsconn.Conn   // the connection to Cloudflare; nil: none can be made
+	Email         *mailconf.Store // nil: email cannot be set up here
+	Ops           OpsStore        // nil: no status, incidents and report (needs Model)
 	// PreviewGone runs (in the background) after a preview or service is removed:
 	// deleting its images.
 	PreviewGone func(ctx context.Context, project, service string)

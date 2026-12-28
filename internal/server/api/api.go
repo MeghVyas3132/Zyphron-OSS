@@ -135,6 +135,9 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 	if cfg.GitHub != nil {
 		s.mountGitHub(mux, cfg.GitHub)
 	}
+	if cfg.Email != nil {
+		s.mountEmail(mux, cfg.Email)
+	}
 	if ts, ok := cfg.Store.(TokenStore); ok {
 		s.mountTokens(mux, ts)
 	}

@@ -95,8 +95,8 @@ host upkeep checks, cleanup, the weekly report.
   limits from real use, slow leaks, which fixes work. The release strategy is picked
   by rule and quiet sites get test requests. Outages are left out, hard limits
   always win, every learned value can be seen and reset.
-- [ ] **3.7 Everything in the dashboard.** Backups, restore, import, tokens, cleaning the
-  disk, a planned restart and a guided first setup (built); email settings.
+- [x] **3.7 Everything in the dashboard.** Backups, restore, import, email, tokens, cleaning
+  the disk, a planned restart and a guided first setup.
 - [ ] **3.8 Plain-language summaries (optional).** A language model, such as Groq's,
   explains incidents, logs and reports and answers questions. It is off by default
   and can only read ([D20](DECISIONS.md)).

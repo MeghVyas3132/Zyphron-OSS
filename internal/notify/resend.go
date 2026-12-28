@@ -16,15 +16,19 @@ import (
 // every send, so it can be rotated without a restart.
 type Resend struct {
 	KeyFile string
+	Key     string // used when there is no KeyFile
 	BaseURL string // default https://api.resend.com
 	HTTP    *http.Client
 }
 
 // Send implements Mailer.
 func (r *Resend) Send(ctx context.Context, m Message) error {
-	key, err := os.ReadFile(r.KeyFile)
-	if err != nil {
-		return fmt.Errorf("resend key: %w", err)
+	key := []byte(r.Key)
+	if r.KeyFile != "" {
+		var err error
+		if key, err = os.ReadFile(r.KeyFile); err != nil {
+			return fmt.Errorf("resend key: %w", err)
+		}
 	}
 	body, err := json.Marshal(map[string]any{"from": m.From, "to": m.To, "subject": m.Subject, "text": m.Text})
 	if err != nil {

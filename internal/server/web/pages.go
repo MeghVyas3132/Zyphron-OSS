@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/mailconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
@@ -774,7 +775,9 @@ type settingsData struct {
 	URL        string
 	Domain     string
 	PublicIPs  []string
-	MailTo     string
+	Email      *mailconf.Settings // nil: nobody is emailed
+	EmailHost  bool               // set in the settings file
+	EmailOn    bool               // can be set up here
 	Lite       bool
 	GitHubOn   bool
 	GitHubApp  string // slug, once set up
@@ -791,7 +794,7 @@ type settingsData struct {
 
 func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	d := settingsData{URL: h.URL, Domain: h.Base.Domain, MailTo: h.MailTo, Lite: h.Lite, GitHubOn: h.GitHub != nil,
+	d := settingsData{URL: h.URL, Domain: h.Base.Domain, Lite: h.Lite, GitHubOn: h.GitHub != nil,
 		OfMB: h.AllocatableMB, DefaultMB: h.Base.DefaultMemoryMB}
 	for _, ip := range h.Base.PublicIPs() {
 		d.PublicIPs = append(d.PublicIPs, ip.String())
@@ -800,6 +803,12 @@ func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
 	if d.Passkeys, err = h.DB.Passkeys(ctx); err != nil {
 		h.oops(w, "read the passkeys", err)
 		return
+	}
+	if h.Email != nil {
+		d.EmailOn, d.EmailHost = true, h.Email.OnHost != nil
+		if d.Email, err = h.Email.Get(ctx); err != nil {
+			h.Log.Error("read the email settings", "err", err)
+		}
 	}
 	if d.Tokens, err = h.DB.Tokens(ctx); err != nil {
 		h.oops(w, "read the tokens", err)

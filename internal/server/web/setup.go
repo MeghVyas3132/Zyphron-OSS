@@ -45,7 +45,10 @@ func (h *handler) guide(r *http.Request, snap compile.Snapshot, hasGitHub, watch
 	}
 	add("Put an app online", "A new one, or bring in one that already runs on this server.", "/app/existing", services > 0)
 	add("Set up backups", "If this server is lost, so is the data on it.", "/app/backups", h.backedUp(r))
-	add("Get emails", "Hear of a problem without looking here. The settings file on the server takes a mail server and your address.", "/app/settings#install", h.MailTo != "")
+	if h.Email != nil {
+		c, err := h.Email.Get(ctx)
+		add("Get emails", "Hear of a problem without looking here.", "/app/settings#email", err != nil || c != nil)
+	}
 	keys, err := h.DB.Passkeys(ctx)
 	add("Add a second passkey", "One lost device must not lock you out.", "/app/settings#passkeys", err != nil || len(keys) > 1)
 	add("Watch it from outside", "A server cannot say that it is down; zyphron watch on another machine can.", "/app/settings#install", watched)
