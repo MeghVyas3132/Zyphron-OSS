@@ -198,6 +198,12 @@ func TestInitWritesSettings(t *testing.T) {
 	if b, _ := os.ReadFile(f); string(b) != "ZYPHRON_PROFILE=lite\nZYPHRON_PUBLIC_IP=203.0.113.7\n" {
 		t.Fatalf("env file %q", b)
 	}
+	// As the installer's next steps say it, without --profile: its choice stays.
+	_, _ = run(t, "server", "init", "--db", "postgres://zyphron@127.0.0.1:1/zyphron?sslmode=disable&connect_timeout=1",
+		"--base-domain", "zyphron.example", "--env-file", f)
+	if b, _ := os.ReadFile(f); string(b) != "ZYPHRON_PROFILE=lite\nZYPHRON_PUBLIC_IP=203.0.113.7\nZYPHRON_DOMAIN=zyphron.example\n" {
+		t.Fatalf("env file %q", b)
+	}
 	if _, err := run(t, "server", "init", "--quick-start", "--env-file", f); err == nil || !strings.Contains(err.Error(), "--public-ip") {
 		t.Fatalf("quick start without ip: %v", err)
 	}
