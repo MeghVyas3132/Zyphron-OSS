@@ -29,6 +29,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/mailconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/registry"
@@ -161,16 +162,12 @@ func newServerCmd() *cobra.Command {
 				return err
 			}
 			defer d.Close()
-			notifier, err := notifierFrom(mail)
+			emails, kinds, err := emailStore(mail, keyFile, d)
 			if err != nil {
 				return err
 			}
-			if notifier != nil {
-				notifier.Feed, notifier.Timeline, notifier.Log = d, d.ReleaseTimeline, log
-				go notifier.Run(ctx)
-			} else {
-				log.Info("no mail settings: release events go to the activity feed only")
-			}
+			notifier := &notify.Notifier{Dest: emails.Dest, Kinds: kinds, Feed: d, Timeline: d.ReleaseTimeline, Log: log}
+			go notifier.Run(ctx)
 			base, err := baseFrom(domain, cmd.Flags().Changed("domain") || os.Getenv("ZYPHRON_DOMAIN") != "", publicIP)
 			if err != nil {
 				return err
@@ -205,7 +202,7 @@ func newServerCmd() *cobra.Command {
 				runs = nil
 			}
 			handler, releaser := api.NewServer(api.Config{Done: ctx.Done(), Store: d, Model: d, Jobs: d, Runs: runs, RunStore: d, GitHub: ghCfg, Log: log,
-				Base: base, Domains: d, Adopted: d, Ops: d, DNS: dns,
+				Base: base, Domains: d, Adopted: d, Ops: d, DNS: dns, Email: emails,
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
 			runner.Releaser, runner.Preview, runner.SetDetected = releaser, releaser.Preview, d.SetDetected
@@ -219,10 +216,7 @@ func newServerCmd() *cobra.Command {
 				hook.PRs = releaser // a closed pull request's preview is removed
 			}
 			cfg := web.Config{DB: d, API: handler, Base: base, URL: dashboardURL, NoLanding: noLanding, Lite: lite, GitHub: gh, DNS: dns,
-				MailTo: mail.to, AllocatableMB: allocatable(allocMB), Done: ctx.Done(), Log: log}
-			if notifier == nil {
-				cfg.MailTo = ""
-			}
+				Email: emails, AllocatableMB: allocatable(allocMB), Done: ctx.Done(), Log: log}
 			if cfg.URL == "" {
 				cfg.URL = web.DefaultURL(base, listen)
 				if base.Domain != "" && base.Domain != "localhost" {
@@ -606,6 +600,27 @@ func notifierFrom(m mailSettings) (*notify.Notifier, error) {
 		return nil, errors.New("email needs --mail-from and --mail-to")
 	}
 	return n, nil
+}
+
+// emailStore holds the email settings: the settings file's when it has a
+// mailer, or the ones made in the dashboard.
+func emailStore(m mailSettings, keyFile string, d *db.DB) (*mailconf.Store, []string, error) {
+	st := &mailconf.Store{Secrets: d}
+	if box, err := secret.Load(keyFile); err == nil {
+		st.Box = box
+	}
+	var kinds []string
+	for _, k := range strings.Split(m.events, ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			kinds = append(kinds, k)
+		}
+	}
+	n, err := notifierFrom(m)
+	if err != nil || n == nil {
+		return st, kinds, err
+	}
+	st.OnHost = &mailconf.Settings{From: n.From, To: n.To, SMTPURL: m.smtpURL, ResendKeyFile: m.resendKeyFile}
+	return st, kinds, nil
 }
 
 type pipelineSettings struct {

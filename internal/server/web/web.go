@@ -27,6 +27,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/mailconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
@@ -55,7 +56,7 @@ type Config struct {
 	Lite      bool             // no builds: image deploys only
 	GitHub    *github.Settings // nil: GitHub is off
 	DNS       *dnsconn.Conn    // nil: Cloudflare cannot be connected
-	MailTo    string           // who is emailed ("" for nobody)
+	Email     *mailconf.Store  // nil: email cannot be set up here
 	// AllocatableMB is the memory apps may be given in all (0: unknown).
 	AllocatableMB int
 	// Done ends open streams, so a stopping server does not wait for them.

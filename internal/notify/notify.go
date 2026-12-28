@@ -52,9 +52,12 @@ type Feed interface {
 // Notifier emails the events that change a release's or an incident's state,
 // retrying with backoff; a delivery that never succeeds is recorded in the feed.
 type Notifier struct {
-	Mailer   Mailer
-	From     string
-	To       []string
+	Mailer Mailer
+	From   string
+	To     []string
+	// Dest, when set, is asked for the three above with every email: settings
+	// that change while it runs. A nil Mailer means nobody is emailed.
+	Dest     func(ctx context.Context) (Mailer, string, []string)
 	Kinds    []string                                                                    // nil: DefaultKinds
 	Feed     Feed                                                                        // optional
 	Timeline func(ctx context.Context, service, release string) ([]release.Event, error) // optional
@@ -91,7 +94,7 @@ func (n *Notifier) Emails(kind string) bool {
 // Notify queues the events that email; it never blocks. Call it only with
 // events stored for the first time, so a retried delivery does not email twice.
 func (n *Notifier) Notify(evs []release.Event) {
-	if n == nil || n.Mailer == nil || len(n.To) == 0 {
+	if n == nil || n.Dest == nil && (n.Mailer == nil || len(n.To) == 0) {
 		return
 	}
 	n.init()
@@ -162,7 +165,17 @@ func (n *Notifier) Send(ctx context.Context, e release.Event) error {
 	return n.Mailer.Send(ctx, m)
 }
 
+func (n *Notifier) dest(ctx context.Context) (Mailer, string, []string) {
+	if n.Dest != nil {
+		return n.Dest(ctx)
+	}
+	return n.Mailer, n.From, n.To
+}
+
 func (n *Notifier) deliver(ctx context.Context, e release.Event) {
+	if m, _, _ := n.dest(ctx); m == nil {
+		return
+	}
 	var timeline []release.Event
 	if n.Timeline != nil && e.Release != "" {
 		var err error
@@ -171,15 +184,19 @@ func (n *Notifier) deliver(ctx context.Context, e release.Event) {
 		}
 	}
 	m := Render(e, timeline)
-	m.ID, m.From, m.To = e.ID, n.From, n.To
+	m.ID = e.ID
 	backoff := n.Backoff
 	if backoff == nil {
 		backoff = []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 30 * time.Minute}
 	}
 	var err error
 	for attempt := 0; ; attempt++ {
+		var mailer Mailer
+		if mailer, m.From, m.To = n.dest(ctx); mailer == nil {
+			return // removed meanwhile
+		}
 		sendCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		err = n.Mailer.Send(sendCtx, m)
+		err = mailer.Send(sendCtx, m)
 		cancel()
 		if err == nil {
 			return

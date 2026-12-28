@@ -39,15 +39,15 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 	if err != nil {
 		return fmt.Errorf("from %q: %w", m.From, err)
 	}
-	var to []string
+	var to, toHeader []string
 	for _, t := range m.To {
 		a, err := mail.ParseAddress(t)
 		if err != nil {
 			return fmt.Errorf("to %q: %w", t, err)
 		}
-		to = append(to, a.Address)
+		to, toHeader = append(to, a.Address), append(toHeader, a.String())
 	}
-	msg, err := build(m)
+	msg, err := build(m, from.String(), strings.Join(toHeader, ", "))
 	if err != nil {
 		return err
 	}
@@ -107,13 +107,14 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 }
 
 // build writes the RFC 5322 message: UTF-8 subject, quoted-printable body.
-func build(m Message) ([]byte, error) {
+// from and to are parsed addresses written out again: encoded, on one line.
+func build(m Message, from, to string) ([]byte, error) {
 	clean := func(s string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(s) }
 	id := make([]byte, 12)
 	_, _ = rand.Read(id)
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "From: %s\r\n", clean(m.From))
-	fmt.Fprintf(&b, "To: %s\r\n", clean(strings.Join(m.To, ", ")))
+	fmt.Fprintf(&b, "From: %s\r\n", clean(from))
+	fmt.Fprintf(&b, "To: %s\r\n", clean(to))
 	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", clean(m.Subject)))
 	fmt.Fprintf(&b, "Date: %s\r\n", time.Now().UTC().Format(time.RFC1123Z))
 	fmt.Fprintf(&b, "Message-ID: <%s@zyphron>\r\n", hex.EncodeToString(id))

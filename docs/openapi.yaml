@@ -592,6 +592,75 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
         '504': {$ref: '#/components/responses/Error'}
+  /v1/email:
+    get:
+      operationId: emailStatus
+      summary: 'Who is emailed, and through what'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Email'}
+        '401': {$ref: '#/components/responses/Error'}
+    put:
+      operationId: setEmail
+      summary: 'Set email up; stored only after a test email went out with it'
+      x-token: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to]
+              properties:
+                from: {type: string}
+                to: {type: string, description: Comma-separated}
+                server: {type: string, description: 'A mail server as host or host:port; 465 speaks TLS at once'}
+                user: {type: string}
+                password: {type: string}
+                resend_key: {type: string, description: Instead of a mail server}
+      responses:
+        '200':
+          description: Set up
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Email'}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: removeEmail
+      summary: 'Stop emailing'
+      x-token: owner
+      responses:
+        '204': {description: Removed}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /v1/email/test:
+    post:
+      operationId: testEmail
+      summary: 'Send a test email'
+      x-token: owner
+      responses:
+        '204': {description: Sent}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /v1/agent/email:
+    get:
+      operationId: agentEmail
+      summary: 'The email settings for the agent, which emails when the server cannot'
+      x-token: agent
+      responses:
+        '200':
+          description: Done; empty when none are made in the dashboard
+          content:
+            application/json:
+              schema: {type: object}
+        '401': {$ref: '#/components/responses/Error'}
   /v1/tokens:
     get:
       operationId: listTokens
@@ -1239,6 +1308,14 @@ components:
         application/json:
           schema: {type: object, properties: {error: {type: string}}}
   schemas:
+    Email:
+      type: object
+      properties:
+        set: {type: boolean}
+        on_host: {type: boolean, description: 'Set in the settings file on the server, which wins'}
+        from: {type: string}
+        to: {type: array, items: {type: string}}
+        via: {type: string, description: 'The mail server, or Resend'}
     Reboot:
       type: object
       properties:

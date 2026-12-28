@@ -19,6 +19,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/usage"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/mailconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/proxy"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
@@ -81,6 +82,9 @@ type Config struct {
 	// Care restarts live copies that stop answering and reports what it cannot
 	// fix; its runtime, probe, stats and state file are set by Run. Nil: off.
 	Care *Caretaker
+	// Email follows the email settings made in the dashboard. Nil: Mail is set
+	// up on the host.
+	Email *mailconf.Keeper
 	// Reboot restarts the machine when the owner planned it. Nil: never.
 	Reboot *Rebooter
 	// Clean removes old images this agent pulled. Nil: off.
@@ -175,6 +179,9 @@ func Run(ctx context.Context, cfg Config) error {
 
 	incoming := make(chan plan.Plan, 1)
 	polled := &pollRecord{}
+	if cfg.Email != nil {
+		go followEmail(ctx, cfg.Email, client, emailEvery, log)
+	}
 	go fetchLoop(ctx, cfg, client, &lastRev, polled, incoming)
 
 	rec := NewReconciler(cfg.Runtime, cfg.Reconcile)

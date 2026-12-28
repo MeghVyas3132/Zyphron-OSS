@@ -131,6 +131,16 @@ func (h *handler) mountActions(app *http.ServeMux) {
 		h.done(w, "Logged out "+plural(int(n), "other session"), "")
 	})
 	app.HandleFunc("POST /app/settings/github", h.connectGitHub)
+	app.HandleFunc("POST /app/settings/email", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPut, "/v1/email", map[string]string{"from": field(r, "from"), "to": field(r, "to"), "server": field(r, "server"),
+			"user": field(r, "user"), "password": r.PostFormValue("password"), "resend_key": field(r, "resend_key")}, "A test email is on its way", "")
+	})
+	app.HandleFunc("POST /app/settings/email/test", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPost, "/v1/email/test", nil, "A test email is on its way", "")
+	})
+	app.HandleFunc("POST /app/settings/email/remove", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodDelete, "/v1/email", nil, "Nobody is emailed any more", "")
+	})
 	app.HandleFunc("POST /app/settings/tokens", h.createToken)
 	app.HandleFunc("POST /app/settings/tokens/{id}/revoke", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodDelete, "/v1/tokens/"+url.PathEscape(r.PathValue("id")), nil, "Token revoked", "")

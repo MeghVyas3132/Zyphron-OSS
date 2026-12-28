@@ -18,6 +18,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/mailconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/proxy"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
@@ -93,6 +94,9 @@ func newAgentCmd() *cobra.Command {
 			}
 			if n != nil {
 				cfg.Mail = n.Send
+			} else {
+				cfg.Email = &mailconf.Keeper{Path: filepath.Join(filepath.Dir(state), "email"), Key: masterKeyPath}
+				cfg.Mail = cfg.Email.Send
 			}
 			if ballastFloor < 0 || ballastFloor > 90 {
 				return fmt.Errorf("--ballast-floor-percent %d: want 0 (off) to 90", ballastFloor)
