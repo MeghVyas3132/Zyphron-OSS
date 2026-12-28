@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/deploy/caddy"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
@@ -88,7 +90,40 @@ func newUpdateHostCmd() *cobra.Command {
 		return upgrade.StartUnit(cmd.Context(), *dir)
 	}}, &cobra.Command{Use: "run", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		return updateHost(cmd.Context(), *dir)
-	}})
+	}}, &cobra.Command{Use: "caddy-tag", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), caddy.Tag())
+		return err
+	}}, newUpdateEdgeCmd(dir))
+	return cmd
+}
+
+// newUpdateEdgeCmd replaces Caddy by the one this version was made with. The
+// updater is the version before, which does not know it.
+func newUpdateEdgeCmd(dir *string) *cobra.Command {
+	var tag, system string
+	cmd := &cobra.Command{Use: "edge", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		ctx, log := cmd.Context(), slog.New(slog.NewTextHandler(os.Stderr, nil))
+		set, err := upgradeSettings(defaultEnvFile, false)
+		if err != nil {
+			return err
+		}
+		host := &upgrade.Systemd{Server: "http://127.0.0.1:7800", TokenFile: "/etc/zyphron/agent.token", Patience: time.Hour, Log: log} //nolint:gosec // G101: the path of a credential
+		e := &upgrade.Edge{Dir: *dir, System: system, Tag: tag, Log: log, Idle: host.Idle,
+			Hosts: upgrade.CaddyHosts(strings.TrimPrefix(defaultCaddyAdmin, "unix://"))}
+		if !set.unsigned {
+			e.Verify = func(ctx context.Context, ref string) error {
+				cosign, done, err := upgrade.Cosign(ctx, *dir)
+				if err != nil {
+					return err
+				}
+				defer done()
+				return upgrade.VerifyImage(cosign, set.releaseURL)(ctx, ref)
+			}
+		}
+		return e.Update(ctx)
+	}}
+	cmd.Flags().StringVar(&tag, "tag", caddy.Tag(), "of the image")
+	cmd.Flags().StringVar(&system, "system", "/etc/zyphron/system.yaml", "the file that names the image")
 	return cmd
 }
 
@@ -138,6 +173,20 @@ func updateHost(ctx context.Context, dir string) error {
 		log.Error("not updated", "version", j.Build.Version, "err", rerr)
 	} else {
 		log.Info("updated", "version", j.Build.Version)
+	}
+	// From here on a restart must not install the same build again.
+	if err := upgrade.ForgetRequest(dir); err != nil {
+		return err
+	}
+	if j.Step == upgrade.StepDone {
+		cmd := exec.CommandContext(ctx, installedBinary, "update-host", "edge", "--dir", dir) //nolint:gosec // fixed arguments
+		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+		if err := cmd.Run(); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err() // told to stop: the next run goes on from here
+			}
+			log.Error("Caddy was not replaced", "err", err) // the agent tells the owner
+		}
 	}
 	return upgrade.RemoveUnit(ctx, dir)
 }

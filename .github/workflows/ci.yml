@@ -278,7 +278,7 @@ jobs:
           echo "LAST=${tag#v}" >>"$GITHUB_ENV"
           gh release download "$tag" --pattern "zyphron_*_linux_$(go env GOARCH).tar.gz" --dir last
       - name: its signature is good, and another repository's is not
-        run: ZYPHRON_TEST_RELEASE=$LAST go test -count=1 -run TestRealSignature -v ./internal/upgrade
+        run: ZYPHRON_TEST_RELEASE=$LAST go test -count=1 -run TestReal -v ./internal/upgrade
       - run: sudo bash test/rehearsal/install.sh "$PWD/r" install.sh
       - run: test/rehearsal/update-builds.sh "$PWD/u"
       - name: good, broken and cut-off updates, under load

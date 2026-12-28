@@ -41,11 +41,10 @@ jobs:
         run: |
           mkdir r
           archive=$(ls dist/zyphron_*_linux_"$(go env GOARCH)".tar.gz)
-          version=$(basename "$archive" | sed 's/^zyphron_//; s/_linux_.*//')
           cp install.sh dist/checksums.txt "$archive" r/
           CGO_ENABLED=0 go build -o r/shop ./test/rehearsal/shop
           (cd test/rehearsal/visitor && CGO_ENABLED=0 go build -o ../../../r/visitor .)
-          docker build -t "ghcr.io/meghvyas3132/zyphron-caddy:$version" deploy/caddy
+          docker build -t "ghcr.io/meghvyas3132/zyphron-caddy:$(scripts/caddy-tag.sh)" deploy/caddy
       - name: install.sh to the last archived project, under load
         run: sudo bash test/rehearsal/migration.sh "$PWD/r"
 

@@ -113,6 +113,9 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   0 of 20 with the patch.
 - **Cost:** a release must publish the image where servers can pull it without
   logging in, and the patch must be carried until Caddy does this itself.
+- **Name (2026-12-28):** the image's tag is a checksum of `deploy/caddy`, so an
+  update of Zyphron replaces Caddy only when Caddy changed. The price: Alpine's fixes
+  alone need the date in the Dockerfile changed.
 
 ## D16. One owner, passkeys only, no sign-up (2026-12-27)
 - **Decided:** strangers see the landing page and a login page, nothing else. The
