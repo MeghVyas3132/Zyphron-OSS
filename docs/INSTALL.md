@@ -13,6 +13,7 @@ curl -fsSLO https://raw.githubusercontent.com/MeghVyas3132/Zyphron-OSS/main/inst
 sh install.sh --dry-run        # see every step first
 sh install.sh
 sh install.sh --profile lite   # deploys images only (no BuildKit, no registry)
+sh install.sh --version main   # the newest change that passed every check, instead of a release
 ```
 
 Two profiles: **full** (default) builds from your repositories (rootless
