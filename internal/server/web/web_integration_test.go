@@ -29,9 +29,11 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare/cftest"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/secret"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
@@ -550,5 +552,94 @@ func TestDashboardNewApp(t *testing.T) {
 	}
 	if code := b.form("/app/apps", url.Values{"repo": {"acme/old"}, "subdomain": {"blog"}}); code != http.StatusConflict {
 		t.Fatalf("an address in use: %d", code)
+	}
+}
+
+// The machine, a container and an app's output, with an agent that answers.
+func TestDashboardServerAndLogs(t *testing.T) {
+	s := newSite(t)
+	ctx := t.Context()
+	tok, _ := s.d.CreatePasskeyLink(ctx, time.Minute)
+	b, key := s.browser(), newDevice(t, s.url)
+	if code, body, _ := b.do("POST", "/passkey/"+tok+"/finish", key.create(t, "localhost", b.challenge("/passkey/"+tok))); code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	b.form("/app/projects", url.Values{"name": {"shop"}})
+	b.form("/app/projects/shop/services", url.Values{"name": {"web"}, "port": {"8080"}})
+	at := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
+	if err := s.d.PutMetrics(ctx, []plan.MetricPoint{
+		{At: at, Subject: "host", CPU: 0.7, Mem: 3 << 30, MemLimit: 8 << 30, DiskUsed: 20 << 30, DiskTotal: 40 << 30},
+		{At: at, Subject: "s/shop-web", CPU: 0.25, Mem: 200 << 20, MemLimit: 256 << 20, Requests: 120, Errors: 3, Latency: []int{0, 120}},
+		{At: at, Subject: "c/db", CPU: 0.1, Mem: 50 << 20}}); err != nil {
+		t.Fatal(err)
+	}
+	// Without an agent the pages come anyway, and say so.
+	_, body, _ := b.do("GET", "/app/server", "")
+	for _, want := range []string{"What runs now could not be read", "3 GB of 8 GB", "/app/containers/db", "shop/web"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the server page without an agent lacks %q", want)
+		}
+	}
+
+	agentToken, err := s.d.CreateToken(ctx, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := agent.Client{BaseURL: s.url, Token: agentToken}
+	line := time.Now().UTC()
+	go func() {
+		for ctx.Err() == nil {
+			q, ok, err := c.NextAsk(ctx, time.Second)
+			if err != nil || !ok {
+				continue
+			}
+			a := plan.Answer{Containers: []plan.ContainerInfo{{Name: "db", Subject: "c/db", Image: "postgres:17", State: "running", Status: "Up 3 days (healthy)"},
+				{Name: "shop-web-1", Subject: "s/shop-web", Image: "shop:1", State: "running", Status: "Up 1 hour", Managed: true}}}
+			switch {
+			case q.Logs != nil && q.Logs.Since.After(line):
+				a = plan.Answer{Logs: &plan.LogAnswer{Lines: []plan.LogLine{{At: line.Add(time.Second), Container: "db", Text: "and later"}}}}
+			case q.Logs != nil:
+				a = plan.Answer{Logs: &plan.LogAnswer{Lines: []plan.LogLine{{At: line, Container: "db", Text: "<b>ready</b> " + q.Logs.Search}}}}
+			}
+			_ = c.SendAnswer(ctx, q.ID, a)
+		}
+	}()
+	for path, wants := range map[string][]string{
+		"/app/server":              {"Up 3 days (healthy)", "Up 1 hour", "Fullest disk"},
+		"/app/server?last=30d":     {"Nothing measured in this time"}, // hours are added up later
+		"/app/containers/db":       {"postgres:17", "50 MB", "/app/logs?of=container:db"},
+		"/app/projects/shop/web":   {"Server errors", "2.5%", "Use over time", "/app/logs?of=shop/web"},
+		"/app/logs?of=shop/web":    {"/app/logs/stream?", "Follow"},
+		"/app/logs?of=container:x": {"/app/containers/x"},
+	} {
+		code, body, _ := b.do("GET", path, "")
+		for _, want := range wants {
+			if code != http.StatusOK || !strings.Contains(body, want) {
+				t.Errorf("%s (%d) lacks %q", path, code, want)
+			}
+		}
+	}
+	for _, p := range []string{"/app/containers/nope", "/app/logs?of=host", "/app/logs"} {
+		if code, _, _ := b.do("GET", p, ""); code != http.StatusNotFound {
+			t.Errorf("%s: %d", p, code)
+		}
+	}
+	// What is there, then what comes.
+	req, _ := http.NewRequestWithContext(ctx, "GET", s.url+"/app/logs/stream?of=container:db&search=abc", nil)
+	resp, err := b.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	buf, got := make([]byte, 4096), ""
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(got, "and later") && time.Now().Before(deadline); {
+		n, err := resp.Body.Read(buf)
+		got += string(buf[:n])
+		if err != nil {
+			break
+		}
+	}
+	if !strings.Contains(got, "ready") || !strings.Contains(got, "abc") || !strings.Contains(got, "and later") || strings.Contains(got, "<b>") {
+		t.Errorf("streamed %q", got)
 	}
 }

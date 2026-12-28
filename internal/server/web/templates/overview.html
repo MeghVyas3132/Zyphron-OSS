@@ -50,6 +50,7 @@
       {{end}}
       {{if .OfMB}}<div><dt>Memory promised to apps</dt><dd><meter min="0" max="{{.OfMB}}" value="{{.GivenMB}}"></meter><span>{{.GivenMB}} of {{.OfMB}}&nbsp;MB</span></dd></div>{{end}}
     </dl>
+    <p><a href="/app/server">Everything on this server</a></p>
     <h2>Seen from outside</h2>
     {{if .Probes}}<ul class="probes">{{range .Probes}}<li>{{template "lamp" (or (and .OK "go") "stop")}}<span class="grow">{{.URL}}</span><span class="num muted">{{if .OK}}{{.MS}}&nbsp;ms{{else}}Down{{end}}</span></li>{{end}}</ul>
     <p class="muted">Checked {{template "when" .WatchSeen}}</p>

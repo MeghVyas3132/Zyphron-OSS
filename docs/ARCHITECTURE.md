@@ -75,6 +75,12 @@ is a histogram with fixed buckets: minutes, copies and hours add up exactly, and
 percentiles are read from the sum. The server adds minutes up to hours every ten
 minutes; doing it twice changes nothing.
 
+**Questions.** The server cannot reach the agent, so the agent waits with a long
+poll for questions: which containers there are, or the latest lines one wrote.
+It answers within 12 seconds. Following a log repeats the question with the time
+of the last line seen. Terminal escape codes are removed before a line leaves the
+agent.
+
 **Custom domain.** Owner adds a hostname → Zyphron shows the DNS record → polls
 DNS (A/AAAA at the server's addresses, or a CNAME to the project's name) → the
 host is routed → Caddy on-demand TLS issues the certificate, allowed only for

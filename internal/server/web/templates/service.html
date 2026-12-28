@@ -2,7 +2,7 @@
 <nav class="crumbs" aria-label="Where you are"><a href="/app/">Overview</a> <span aria-hidden="true">/</span> <a href="/app/projects/{{.Project}}">{{.Project}}</a></nav>
 <div class="page-head">
   <div><h1>{{.Name}}</h1><p>{{template "lamp" .Mode}} {{.State}}{{if .Hosts}} at {{range $i, $h := .Hosts}}{{if $i}}, {{end}}<a href="https://{{$h}}" rel="noreferrer" target="_blank">{{$h}}</a>{{end}}{{end}}</p></div>
-  {{if not .Preview}}<div class="actions">{{if and .GitHub .Repo (not .Lite)}}<button class="btn" data-variant="outline" data-open="run">{{icon "hammer"}}Build and release</button>{{end}}<button class="btn" data-open="deploy">{{icon "rocket"}}Deploy an image</button></div>{{end}}
+  <div class="actions"><a class="btn" data-variant="outline" href="/app/logs?of={{.Project}}/{{.Name}}">{{icon "scroll-text"}}Logs</a>{{if not .Preview}}{{if and .GitHub .Repo (not .Lite)}}<button class="btn" data-variant="outline" data-open="run">{{icon "hammer"}}Build and release</button>{{end}}<button class="btn" data-open="deploy">{{icon "rocket"}}Deploy an image</button>{{end}}</div>
 </div>
 
 <div class="panel"><section class="panel-project"><h2 class="sr-only">Route</h2>
@@ -21,6 +21,8 @@
     </div>
   </div>{{end}}
 </section></div>
+
+{{template "history" .History}}
 
 <div class="columns">
 <section aria-labelledby="releases"><h2 id="releases">Releases</h2>

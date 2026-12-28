@@ -84,6 +84,10 @@ Updated at the end of every work session.
 - 2026-12-28: v0.2.1 was published. Installing it from GitHub on a fresh machine showed that its `install.sh` stops half
   way with the full profile on Ubuntu 22.04 and Debian 12: their AppArmor cannot read the BuildKit profile. Fixed on
   `main`; CI now installs the archives with every part on Ubuntu 22.04 and 24.04, builds an image and serves an app.
+- 2026-12-28, branch `see-everything` (3.3): the dashboard has charts for every service, container and the server (an hour
+  to a year, also as a table), a Server page with everything that runs, and logs with search that follow live; `zyphron ps`
+  and `zyphron logs <project>/<service>|container:<name>`. The server asks, the agent reads Docker's own logs and answers;
+  nothing more is stored, so the logs of a removed container are gone. Not built: log search across apps (3.9).
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   a real server's apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner

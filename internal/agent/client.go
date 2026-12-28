@@ -187,3 +187,35 @@ func (c Client) PostMetrics(ctx context.Context, ps []plan.MetricPoint) error {
 	}
 	return fmt.Errorf("post metrics: %s", resp.Status)
 }
+
+// NextAsk long-polls for a question from the owner. ok is false when none came within wait.
+func (c Client) NextAsk(ctx context.Context, wait time.Duration) (q plan.Ask, ok bool, err error) {
+	resp, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/v1/agent/asks?wait=%d", int(wait.Seconds())), nil, wait+10*time.Second)
+	if err != nil {
+		return q, false, fmt.Errorf("next question: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusNoContent:
+		return q, false, nil
+	case http.StatusOK:
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&q); err != nil {
+			return q, false, fmt.Errorf("next question: %w", err)
+		}
+		return q, true, nil
+	}
+	return q, false, fmt.Errorf("next question: %s", resp.Status)
+}
+
+// SendAnswer answers question id.
+func (c Client) SendAnswer(ctx context.Context, id string, a plan.Answer) error {
+	resp, err := c.do(ctx, http.MethodPost, "/v1/agent/asks/"+id, a, 20*time.Second)
+	if err != nil {
+		return fmt.Errorf("answer: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound { // 404: nobody waits any more
+		return fmt.Errorf("answer: %s", resp.Status)
+	}
+	return nil
+}

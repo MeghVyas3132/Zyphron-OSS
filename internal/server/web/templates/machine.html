@@ -1,0 +1,9 @@
+{{define "body"}}{{with .Data}}
+<div class="page-head"><div><h1>This server</h1><p>{{with .Now}}{{cores .CPU}} cores busy, {{bytes .Mem}} of {{bytes .MemLimit}} memory in use{{if .DiskTotal}}, {{bytes .DiskUsed}} of {{bytes .DiskTotal}} on the fullest disk{{end}}.{{else}}No measurement in the last minutes.{{end}}</p></div></div>
+{{if .Silent}}<p class="form-error" role="status">What runs now could not be read: {{.Silent}}.</p>{{end}}
+{{template "history" .History}}
+{{if .Apps}}<section aria-labelledby="apps"><h2 id="apps">Your services</h2><div class="table-container"><table class="table"><thead><tr>{{template "machine-head"}}<th scope="col" class="num">Requests a minute</th></tr></thead><tbody>{{range .Apps}}<tr>{{template "machine-row" .}}<td class="num">{{with .Use}}{{.Requests}}{{end}}</td></tr>{{end}}</tbody></table></div></section>{{end}}
+{{if .Others}}<section aria-labelledby="others"><h2 id="others">Other containers</h2><div class="table-container"><table class="table"><thead><tr>{{template "machine-head"}}</tr></thead><tbody>{{range .Others}}<tr>{{template "machine-row" .}}</tr>{{end}}</tbody></table></div></section>{{end}}
+{{end}}{{end}}
+{{define "machine-head"}}<th scope="col">Name</th><th scope="col">State</th><th scope="col" class="num">CPU, cores</th><th scope="col" class="num">Memory</th><th scope="col" class="num">Limit</th>{{end}}
+{{define "machine-row"}}<td><a href="{{.URL}}">{{.Name}}</a></td><td>{{template "lamp" .Mode}} {{.Status}}</td>{{with .Use}}<td class="num">{{cores .CPU}}</td><td class="num">{{bytes .Mem}}</td><td class="num">{{if .MemLimit}}{{bytes .MemLimit}}{{else}}None{{end}}</td>{{else}}<td></td><td></td><td></td>{{end}}{{end}}

@@ -18,7 +18,7 @@ import (
 )
 
 func opsCommands() []*cobra.Command {
-	return []*cobra.Command{newStatusCmd(), newTopCmd(), newMetricsCmd(), newIncidentsCmd(), newReportCmd()}
+	return []*cobra.Command{newStatusCmd(), newTopCmd(), newPsCmd(), newMetricsCmd(), newIncidentsCmd(), newReportCmd()}
 }
 
 func newStatusCmd() *cobra.Command {

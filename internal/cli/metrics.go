@@ -20,13 +20,13 @@ type metricValue struct {
 	P95 float64 `json:"p95_ms"`
 }
 
-// size prints bytes the way people say them.
+// size prints bytes in the units limits are set in: 1 MB is 1024 times 1024.
 func size(b float64) string {
 	for _, u := range []string{"B", "kB", "MB"} {
 		if b < 1000 {
 			return fmt.Sprintf("%.3g %s", b, u)
 		}
-		b /= 1000
+		b /= 1024
 	}
 	return fmt.Sprintf("%.1f GB", b)
 }

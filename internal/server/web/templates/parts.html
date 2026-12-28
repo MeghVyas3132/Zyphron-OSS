@@ -25,7 +25,7 @@
 </li>{{end}}
 
 {{define "adopted-line"}}<li class="line">
-  <span class="line-name">{{template "lamp" .Mode}}<span><b>{{.Name}}</b><span class="line-state">{{if .Problem}}{{.Problem}}{{else}}Adopted, never restarted{{end}}</span></span></span>
+  <a class="line-name" href="/app/containers/{{.Name}}">{{template "lamp" .Mode}}<span><b>{{.Name}}</b><span class="line-state">{{if .Problem}}{{.Problem}}{{else}}Adopted, never restarted{{end}}</span></span></a>
   <span class="line-host">{{if .Hosts}}<a href="https://{{index .Hosts 0}}" rel="noreferrer" target="_blank">{{index .Hosts 0}}</a>{{else}}<span class="muted">Reached inside the project only</span>{{end}}</span>
   <svg class="track" viewBox="0 0 240 26" preserveAspectRatio="none" aria-hidden="true"><path class="bed" d="M0 13H240"/><path class="lamps" data-mode="{{if .Problem}}stop{{else}}lit{{end}}" d="M4 13H240"/></svg>
   <span class="plates"><span class="plate">{{if .Spec}}<span>{{image .Spec.Image}}</span>{{else}}Waiting for the agent’s first report{{end}}</span></span>
@@ -52,3 +52,15 @@
 
 {{define "error"}}<p class="form-error" role="alert" hidden></p>{{end}}
 {{define "cancel"}}<button type="button" class="btn" data-variant="outline" data-close>Cancel</button>{{end}}
+
+{{define "history"}}<section aria-labelledby="history">
+  <div class="section-head"><h2 id="history">Use over time</h2><nav class="filter" aria-label="Range">{{range .Spans}}<a href="{{.URL}}"{{if .Now}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</nav></div>
+  {{if .Rows}}{{if or .Restarts .OOM}}<p>In this time: {{.Restarts}} restart{{if ne .Restarts 1}}s{{end}}{{if .OOM}}, {{.OOM}} process{{if ne .OOM 1}}es{{end}} killed for want of memory{{end}}.</p>{{end}}
+  <div class="charts">{{$h := .}}{{range .Charts}}<figure class="chart"{{if .Bad}} data-bad{{end}}{{if not .Empty}} tabindex="0" data-points="{{.Points}}"{{end}}>
+    <figcaption><b>{{.Title}}</b>{{if .Empty}}<span class="muted">Nothing measured</span>{{else}}<span class="chart-read" data-rest="{{.Average}} on average, at most {{.Highest}}{{if .LimitAt}}, of {{.LimitAt}}{{end}}">{{.Average}} on average, at most {{.Highest}}{{if .LimitAt}}, of {{.LimitAt}}{{end}}</span>{{end}}</figcaption>
+    <div class="plot">{{if not .Empty}}<span class="plot-top">{{.Top}}</span>{{end}}<svg viewBox="0 0 600 96" preserveAspectRatio="none" aria-hidden="true"><path class="grid" d="M0 0H600M0 48H600M0 96H600"/>{{if not .Empty}}<path class="fill" d="{{.Fill}}"/><path class="limit" {{if .Limit}}d="M0 {{.Limit}}H600"{{end}}/><path class="trace" d="{{.Line}}"/><path class="cross" d=""/>{{end}}</svg></div>
+    <div class="plot-x"><time datetime="{{stamp $h.From}}" data-clock>{{clock $h.From}}</time><time datetime="{{stamp $h.To}}" data-clock>{{clock $h.To}}</time></div>
+  </figure>{{end}}</div>
+  <details class="group numbers"><summary>The same as a table</summary><div class="table-container"><table class="table"><thead><tr><th scope="col">From</th>{{range .Heads}}<th scope="col" class="num">{{.}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr><th scope="row"><time datetime="{{stamp .At}}" data-clock>{{clock .At}}</time></th>{{range .Cells}}<td class="num">{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div></details>
+  {{else}}<p class="muted">Nothing measured in this time. The agent writes down a point every minute while it runs.</p>{{end}}
+</section>{{end}}

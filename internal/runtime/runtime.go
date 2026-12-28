@@ -16,6 +16,8 @@ type Observed struct {
 	Image   string
 	Labels  map[string]string
 	Running bool
+	State   string // running, exited, restarting, ...
+	Status  string // the same in Docker's words, with since when and health
 	// Networks it is attached to, also while stopped (sorted).
 	Networks []string
 }

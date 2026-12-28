@@ -212,3 +212,85 @@ if (log) {
   })
   addEventListener('pagehide', () => source.close())
 }
+
+// ---- charts ----
+
+const short = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+function localTimes() {
+  for (const t of document.querySelectorAll('time[data-clock]')) t.textContent = short.format(new Date(t.dateTime))
+}
+localTimes()
+document.addEventListener('htmx:afterSettle', localTimes)
+
+// The reading nearest to the pointer, or stepped through with the arrow keys.
+function read(fig, i) {
+  const points = JSON.parse(fig.dataset.points), out = $('.chart-read', fig), cross = $('.cross', fig)
+  if (i === null) {
+    out.textContent = out.dataset.rest
+    delete out.dataset.at
+    cross.setAttribute('d', '')
+    return
+  }
+  i = Math.max(0, Math.min(points.length - 1, i))
+  const [x, at, value] = points[i]
+  out.dataset.at = i
+  out.textContent = `${value} at ${short.format(at)}`
+  cross.setAttribute('d', `M${x * 600} 0V96`)
+}
+document.addEventListener('pointermove', (e) => {
+  const fig = e.target.closest?.('.chart[data-points]')
+  for (const other of document.querySelectorAll('.chart-read[data-at]')) if (!fig?.contains(other)) read(other.closest('.chart'), null)
+  if (!fig) return
+  const box = $('svg', fig).getBoundingClientRect(), x = (e.clientX - box.left) / box.width
+  const points = JSON.parse(fig.dataset.points)
+  let best = 0
+  points.forEach((p, i) => { if (Math.abs(p[0] - x) < Math.abs(points[best][0] - x)) best = i })
+  read(fig, best)
+})
+document.addEventListener('keydown', (e) => {
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+  if (!step || !e.target.matches?.('.chart[data-points]')) return
+  e.preventDefault()
+  const at = $('.chart-read', e.target).dataset.at
+  read(e.target, at === undefined ? (step < 0 ? Infinity : 0) : +at + step)
+})
+document.addEventListener('focusout', (e) => { if (e.target.matches?.('.chart[data-points]')) read(e.target, null) })
+// A new point comes every minute; nobody looking, nothing asked.
+setInterval(() => { if ($('.chart') && !document.hidden && !$('.chart-read[data-at]')) refresh() }, 60000)
+
+// ---- an app's output ----
+
+const out = $('[data-app-logs]')
+if (out) {
+  const source = new EventSource(out.dataset.appLogs), note = $('#log-note'), clock = new Intl.DateTimeFormat('en-GB', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const most = 5000
+  source.addEventListener('lines', (e) => {
+    const { lines, more, unread } = JSON.parse(e.data)
+    const empty = $('.log-empty', out)
+    if (empty) {
+      note.textContent = unread ? 'The log is long: only its latest 50,000 lines were searched.' : more ? 'Only the latest lines are shown. Search, or choose a shorter time, to see others.' : ''
+      if (lines.length) empty.remove()
+      else empty.textContent = 'Nothing in this time. New lines appear here.'
+    } else if (note.dataset.trouble) note.textContent = ''
+    delete note.dataset.trouble
+    out.append(...lines.map((l) => {
+      const p = document.createElement('p'), t = document.createElement('time'), s = document.createElement('span')
+      p.className = 'line-out'
+      t.dateTime = l.at
+      t.textContent = clock.format(new Date(l.at))
+      t.title = l.container
+      s.textContent = l.text
+      p.append(t, s)
+      return p
+    }))
+    while (out.childElementCount > most) out.firstElementChild.remove()
+    if ($('#follow').checked) out.scrollTop = out.scrollHeight
+  })
+  source.addEventListener('trouble', (e) => {
+    note.dataset.trouble = 'yes'
+    note.textContent = `The logs could not be read: ${JSON.parse(e.data)}`
+    const empty = $('.log-empty', out)
+    if (empty) empty.textContent = 'Trying again…'
+  })
+  addEventListener('pagehide', () => source.close())
+}

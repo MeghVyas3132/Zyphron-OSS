@@ -1,0 +1,6 @@
+{{define "body"}}{{with .Data}}
+<nav class="crumbs" aria-label="Where you are"><a href="/app/server">This server</a></nav>
+<div class="page-head"><div><h1 translate="no">{{.Info.Name}}</h1><p>{{template "lamp" .Mode}} {{if .Info.Status}}{{.Info.Status}}, from <code>{{image .Info.Image}}</code>.{{else if .Silent}}Its state could not be read: {{.Silent}}.{{else}}It is no longer on this server.{{end}}</p></div>
+<div class="actions"><a class="btn" data-variant="outline" href="/app/logs?of=container:{{.Info.Name}}">{{icon "scroll-text"}}Logs</a></div></div>
+{{template "history" .History}}
+{{end}}{{end}}

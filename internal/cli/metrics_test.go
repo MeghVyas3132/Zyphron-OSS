@@ -24,8 +24,8 @@ func TestPrintMetrics(t *testing.T) {
 	var b strings.Builder
 	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
 	printMetrics(&b, "shop/web", at, at.Add(time.Hour), 15*time.Minute, []metricValue{
-		{MetricPoint: plan.MetricPoint{At: at, CPU: 0.5, CPUMax: 1, Mem: 200e6, MemMax: 300e6, Requests: 30, Errors: 3, Restarts: 1}, P95: 80},
-		{MetricPoint: plan.MetricPoint{At: at.Add(30 * time.Minute), CPU: 0.1, CPUMax: 0.2, Mem: 100e6, MemMax: 1e8}}})
+		{MetricPoint: plan.MetricPoint{At: at, CPU: 0.5, CPUMax: 1, Mem: 200 << 20, MemMax: 300 << 20, Requests: 30, Errors: 3, Restarts: 1}, P95: 80},
+		{MetricPoint: plan.MetricPoint{At: at.Add(30 * time.Minute), CPU: 0.1, CPUMax: 0.2, Mem: 100 << 20, MemMax: 100 << 20}}})
 	for _, want := range []string{"0.30 cores", "1.00 cores", "150 MB", "300 MB", "2/min", "80 ms", "Restarts: 1"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("no %q in\n%s", want, b.String())
