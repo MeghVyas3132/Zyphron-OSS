@@ -66,6 +66,7 @@ type State struct {
 	PhaseSince   time.Time `json:"phase_since,omitzero"`
 	StepSince    time.Time `json:"step_since,omitzero"`
 	StableDown   bool      `json:"stable_down,omitempty"`
+	TestFails    int       `json:"test_fails,omitempty"`       // passes in a row whose test requests only the candidate failed
 	Pending      string    `json:"pending_rollback,omitempty"` // breach seen while stable was down
 	Seq          int       `json:"seq"`
 	ActionRev    int64     `json:"action_revision,omitempty"`

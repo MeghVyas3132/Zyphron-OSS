@@ -18,7 +18,10 @@ func TestAutoscaling(t *testing.T) {
 	e := newEnv(t, 2000)
 	e.setup()
 	ctx := context.Background()
-	put := func(svc, body string, want int) { t.Helper(); e.call("PUT", "/v1/projects/demo/services/"+svc, body, want) }
+	put := func(svc, body string, want int) {
+		t.Helper()
+		e.call("PUT", "/v1/projects/demo/services/"+svc, body, want)
+	}
 	put("job", `{"max_replicas":3}`, http.StatusBadRequest) // a worker
 	put("db", `{"port":1,"max_replicas":3,"volumes":[{"source":"d","target":"/d"}]}`, http.StatusBadRequest)
 	put("web", `{"replicas":2,"max_replicas":1}`, http.StatusBadRequest)

@@ -379,6 +379,54 @@ func (p *pass) answers(release string, i int) bool {
 	return err == nil && code > 0 && code < 500
 }
 
+// testFailures is how many passes in a row test requests must fail.
+const testFailures = 3
+
+// testRequests stands in for visitors a quiet site does not have: it asks the
+// candidate for the front page and the health path, and returns why the release
+// is bad once it failed several times in a row where the old version answers.
+func (p *pass) testRequests(cand metrics.Stats) string {
+	if p.m.Probe == nil || p.s.Port == 0 || p.st.Stable == "" || cand.Requests >= p.pol.MinSamples {
+		p.st.TestFails = 0
+		return ""
+	}
+	ask := func(release, path string) (bool, string) {
+		ctx, cancel := context.WithTimeout(p.ctx, 3*time.Second)
+		defer cancel()
+		// Any copy: with a rolling release each version may lack some.
+		for i := 1; i <= p.s.ReplicaCount(); i++ {
+			if o, ok := p.have[fmt.Sprintf("%s-%s-%d", p.s.ID(), release, i)]; !ok || !o.Running {
+				continue
+			}
+			code, err := p.m.Probe.Probe(ctx, fmt.Sprintf("%s-%s-%d:%d", p.s.ID(), release, i, p.s.Port), path)
+			if err != nil {
+				return false, "no answer"
+			}
+			return code > 0 && code < 500, fmt.Sprintf("status %d", code)
+		}
+		return true, "" // nothing to ask
+	}
+	paths := []string{"/"}
+	if h := p.s.HealthPath; h != "" && h != "/" {
+		paths = append(paths, h)
+	}
+	for _, path := range paths {
+		ok, got := ask(p.st.Release, path)
+		if ok {
+			continue
+		}
+		if old, _ := ask(p.st.Stable, path); !old {
+			continue // the old version fails too: the release did not break it
+		}
+		if p.st.TestFails++; p.st.TestFails < testFailures {
+			return ""
+		}
+		return fmt.Sprintf("%d test requests in a row to %s failed (%s), and the old version answers them", testFailures, path, got)
+	}
+	p.st.TestFails = 0
+	return ""
+}
+
 // anyHealthy reports whether at least one of replicas from..to of release serves.
 func (p *pass) anyHealthy(release string, from, to int) bool {
 	for i := from; i <= to; i++ {
@@ -958,6 +1006,9 @@ func (p *pass) releasing() error {
 	if v.Decision == Breach {
 		return p.rollback(PhaseRolledBack, v.Reason, numbers(stable, cand, map[string]float64{"weight": float64(st.Weights[st.Release])}))
 	}
+	if why := p.testRequests(cand); why != "" {
+		return p.rollback(PhaseRolledBack, why, numbers(stable, cand, nil))
+	}
 	if p.s.EffectiveStrategy() == plan.StrategyRolling {
 		return p.rolling()
 	}
@@ -1059,6 +1110,9 @@ func (p *pass) watching() error {
 	cand := p.m.Metrics.Stats(Upstreams(p.s, st.Release), since)
 	if v := Judge(p.pol, stable, cand, p.now.Sub(since)); v.Decision == Breach {
 		return p.rollback(PhaseRolledBack, "post-release watch: "+v.Reason, numbers(stable, cand, map[string]float64{"weight": 100}))
+	}
+	if why := p.testRequests(cand); why != "" {
+		return p.rollback(PhaseRolledBack, "post-release watch: "+why, numbers(stable, cand, map[string]float64{"weight": 100}))
 	}
 	if p.now.Sub(st.PhaseSince) < p.pol.Watch.D() {
 		return p.keepWatching()

@@ -112,6 +112,7 @@ type Service struct {
 	MaxReplicas    int       // the most the load may ask for; 0: it does not scale
 	Scaled         int       // what the load asks for now
 	ScaledAt       time.Time // since when
+	LearnSince     time.Time // what it taught before is forgotten
 	Strategy       string
 	Policy         *plan.ReleasePolicy // nil: the spec defaults
 	Env            map[string]string

@@ -60,6 +60,9 @@ func (h *handler) mountActions(app *http.ServeMux) {
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/container", h.saveContainer)
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/http", h.saveHTTP)
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/deploy", h.deploy)
+	app.HandleFunc("POST /app/projects/{p}/services/{s}/forget", func(w http.ResponseWriter, r *http.Request) {
+		h.act(w, r, http.MethodPost, servicePath(r)+"/forget", nil, "Forgotten: it learns anew", "")
+	})
 	app.HandleFunc("POST /app/projects/{p}/services/{s}/rollback", func(w http.ResponseWriter, r *http.Request) {
 		h.act(w, r, http.MethodPost, servicePath(r)+"/rollback", map[string]string{"release": r.FormValue("release")}, "Rolling back", "")
 	})

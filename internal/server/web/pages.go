@@ -165,6 +165,7 @@ var kindNames = map[string]string{
 	"host.unit_failed": "System unit failed", "host.clock_unsynced": "Clock not synchronised", "host.security_updates": "Security updates waiting",
 	"service.deleted": "Service deleted", ops.KindReport: "Weekly report",
 	ops.KindScaleUp: "More copies", ops.KindScaleDown: "Fewer copies", ops.KindOverloaded: "Out of CPU",
+	ops.KindLeak: "Memory keeps growing", ops.KindTrafficLow: "Visitors stay away",
 	ops.KindBurn: "Error budget going fast", ops.KindHeld: "Release waits", ops.KindOverridden: "Released without budget",
 	"notify.email_failed": "Email not sent", "github.report_failed": "GitHub not updated",
 }
@@ -562,6 +563,7 @@ type serviceData struct {
 	line
 	Service     compile.Service
 	History     charts
+	Learned     *ops.Learned
 	SLO         *ops.SLO // nil: nothing serves yet, or visitors do not reach it
 	SLOMode     string
 	Held        bool // a release needs a reason
@@ -654,6 +656,14 @@ func (h *handler) service(w http.ResponseWriter, r *http.Request) {
 	if d.History, err = h.history(r, plan.ServiceSubject(project+"-"+name), project+"/"+name); err != nil {
 		h.oops(w, "read the measurements", err)
 		return
+	}
+	learned, err := api.LearnAll(ctx, h.DB, time.Now())
+	if err != nil {
+		h.oops(w, "read what was learned", err)
+		return
+	}
+	if i := slices.IndexFunc(learned, func(l ops.Learned) bool { return l.Service == project+"-"+name }); i >= 0 {
+		d.Learned = &learned[i]
 	}
 	slos, err := api.SLOs(ctx, h.DB, ops.SLOWindow, time.Now())
 	if err != nil {

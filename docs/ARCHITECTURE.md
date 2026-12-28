@@ -94,6 +94,27 @@ the caretaker is at work. A new copy gets visitors once it has answered its heal
 check. Workers and services with volumes are never scaled. An app that uses up its
 CPU for ten minutes and cannot grow is an incident, with the reason.
 
+**Learning.** Every hour the server works out, from up to eight weeks of stored
+hours, what is usual for each service: requests for each hour of the week, how many
+one core serves, the memory a copy needs, and whether the least memory of each day
+only grows. These are medians and quantiles, not a model. Nothing learned is stored,
+so it cannot go stale; `zyphron learned x/y --forget` stores the date from which
+hours count. Hours with an incident are left out, for at most three days: what lasts
+longer is how things are now. It is used for four things: copies are added a quarter
+of an hour before the usual rush (up to `max_replicas`), a service without a strategy
+is released as a canary when its usual visitors are enough to judge the first step,
+and two incidents: visitors stay away, and memory keeps growing. Memory advice is
+shown, never applied.
+
+**Quiet sites.** While a release has too few visitors to judge, the agent asks the
+new version for the front page and the health path at every pass. Three failures in
+a row that the old version does not share roll it back.
+
+**Too many visitors.** An app may have 1000 requests open in Caddy at once, over all
+of its copies, websockets included. More are refused with a 503, at once with
+Zyphron's build of Caddy. Without the limit they pile up until Caddy runs out of
+memory, and every site goes down.
+
 **Questions.** The server cannot reach the agent, so the agent waits with a long
 poll for questions: which containers there are, or the latest lines one wrote.
 It answers within 12 seconds. Following a log repeats the question with the time

@@ -99,6 +99,10 @@ Updated at the end of every work session.
   it shrank, none lost. They also found that one overloaded app took every site down: requests waiting for it used
   up Caddy's memory. An app may now have 1000 requests open and is refused more at once (a patch in our Caddy). Two
   apps with 300 requests a second each, for three minutes: the site next to them answered 1000 of 1000.
+- 2026-12-28, branch `learning` (3.6): what is usual per hour of the week, what a core serves, the memory a copy needs
+  and slow leaks, worked out hourly from the stored history; copies ahead of the usual rush; a canary when there are
+  enough visitors to judge one; incidents for missing visitors and leaks; test requests on quiet sites. Not built:
+  which restarts help. Tested with made-up weeks of history, not with real ones.
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   a real server's apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner
