@@ -6,7 +6,7 @@ The requirements for the older TypeScript version are on the deprecated `legacy-
 
 ## 1. Product
 
-Zyphron is a self-hosted platform that turns one (later two) Linux servers into a
+Zyphron is a self-hosted platform that turns one Linux server (later up to five) into a
 personal cloud: Vercel-style deploys, AWS-style managed services, and the
 production operations an SRE team would do, automated by rules (no AI).
 
@@ -17,6 +17,9 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 
 ## 2. Users
 
+- **First of all, owners of one to five servers who cannot hire an SRE:** small
+  projects and small teams that need HTTPS, safe releases, scaling and repair to
+  just work.
 - **Anyone who runs their own server.** Zyphron is open source and installs on
   Linux amd64 or arm64 with any domain and DNS provider.
 - **Each install has one owner.** No sign-ups and no other people's code inside

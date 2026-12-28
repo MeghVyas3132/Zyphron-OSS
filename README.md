@@ -56,7 +56,7 @@ running the same image, env and networks; databases and other stateful
 containers are adopted as they are, then backed up, monitored and routed by
 Zyphron, without ever being restarted. [Runbook](docs/MIGRATION.md).
 
-**Your own AWS on your own server** *(planned, phase 3)*.
+**Your own AWS on your own server** *(planned, phase 5)*.
 
 | You know it as | In Zyphron |
 |---|---|
@@ -77,14 +77,14 @@ help. Incidents with timelines, a weekly report, memory raised after OOM kills,
 warnings before a disk fills or a certificate expires, for failed system units,
 pending reboots and security updates, old images cleaned up, and `zyphron watch`, an
 outside-in watcher on a second machine. It works by rules, not by a language
-model, and says what it did each time. Planned (phase 4): uptime and SLOs with error budgets,
+model, and says what it did each time. Planned (phase 3): autoscaling, uptime and SLOs with error budgets,
 a public status page, outside-in monitoring, stress testing with generated traffic
 (k6) and chaos testing. Every automatic decision, from a rollback to raising a
 memory limit, is emailed and shown in the dashboard.
 
 **Disaster-proof.** Encrypted off-server backups (restic, to any S3-compatible
 store, SFTP or a local disk) of Zyphron's database and adopted databases, each
-with automated restore tests. Planned (phase 5): `zyphron restore` to rebuild a
+with automated restore tests. Planned (phase 4): `zyphron restore` to rebuild a
 whole server from them.
 
 **Zyphron deploys Zyphron.** It runs as its own project (on the reference install,
@@ -151,9 +151,9 @@ Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-
 | 0. Foundation | Go agent and server, desired state, Caddy integration, backups | built |
 | 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, CLI, self-deploy | built |
 | 2. Migration | move the reference server's apps into Zyphron with zero downtime, adopting its databases without restarts | tools built and rehearsed on a VM; the migration itself is next |
-| 3. Own AWS | managed databases, buckets, functions, queues | planned |
-| 4. SRE layer | self-healing, incidents, upkeep, reports; SLOs, status page, tracing, stress, chaos | first four built, the rest planned |
-| 5. High availability | second node, rebuild-from-scratch drill | planned |
+| 3. Autopilot | self-healing, incidents, upkeep, reports; autoscaling, release strategy picked by itself, limits sized from use, error budgets, logs, status page | first four built, the rest planned |
+| 4. Up to five servers | one-command rebuild, several servers in one dashboard, a standby | planned |
+| 5. Own AWS | managed databases, buckets, functions, queues | planned |
 
 Version 1 is phases 0–2. See [ROADMAP](docs/ROADMAP.md).
 

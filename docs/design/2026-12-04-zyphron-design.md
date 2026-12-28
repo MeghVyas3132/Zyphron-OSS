@@ -129,7 +129,7 @@ Pitch line: *Your own cloud, on your own server, with an SRE team built in.*
   (a) host reboots / provider maintenance; (b) restarting a single-instance stateful
   service. On the reference install the owner has ruled (b) out entirely for the
   existing stateful containers: they are adopted and never restarted by Zyphron
-  (§7.17). The second node (Phase 5) is the path beyond this.
+  (§7.17). The second node (Phase 4) is the path beyond this.
 - **No provider lock-in**: DNS providers are used only for DNS records
   (wildcard certificate via DNS-01, optional proxy switch). The reference install
   uses Cloudflare with a token scoped to its one zone, DNS edit only.
@@ -480,7 +480,7 @@ existing stateful containers).
 - **Disaster recovery**: a rebuilt server has no original container, so
   `zyphron restore` recreates it from the recorded spec and restores its data from
   backup (DR is downtime anyway).
-- **Later zero-downtime exit** (optional, Phase 5): logical replication into a
+- **Later zero-downtime exit** (optional, Phase 4): logical replication into a
   Zyphron-managed database on the second node, then a switchover.
 
 ### 7.18 Open-source distribution **(owner: support everyone; details call)**
@@ -552,9 +552,9 @@ server (Ubuntu 22.04 arm64 VM with the same Compose projects and dummy data).
 | **0. Foundation** | Licence and project hygiene; Go module and repo layout; Go CI (GitHub Actions, amd64 + arm64) with tests; release pipeline (GoReleaser) and installer skeleton; local replica VM; agent reconcile loop; system components; Postgres state; Caddy integration; owner login; off-server backups + restore test; edge handover rehearsed | on the replica: agent reconciles a hand-written plan, survives server down, restores from backup; edge handover gap-free under k6 |
 | **1. Deploy + release + CI/CD** | GitHub App, pipelines, tests, builds, previews, zot, strategies, analysis + auto-rollback, domains + TLS, notifications (email + feed), resource rules, dashboard core, CLI, self-deploy + keeper; staging on the reference server behind the existing edge (§8); a minimal outside-in check | a push deploys via canary; a deliberately broken push is auto-rolled back with an email showing why; Zyphron deploys itself at `zyphron.zyphron.art` |
 | **2. Migration** | §8 on the real server, including adopted containers (§7.17) | every existing hostname served via Zyphron with zero failed requests during cutovers; host crontab empty; no hand-managed Compose project left |
-| 3. Own AWS | managed DBs, Garage buckets (existing object store → Garage), functions, queues, cron UI, DB branching | — |
-| 4. SRE layer | full incidents, SLOs, status page, Gatus, tracing, stress, chaos | — |
-| 5. High availability | second free A1 node, multi-node agent, rebuild-from-scratch drill | — |
+| 3. Autopilot | autoscaling, strategy picked by rule, test requests during a release, limits sized from use, SLOs and error budgets, logs, status page, Gatus, tracing, stress, chaos | — |
+| 4. Up to five servers | one-command rebuild, multi-node agent, one dashboard, standby | — |
+| 5. Own AWS | managed DBs, Garage buckets (existing object store → Garage), functions, queues, cron UI, DB branching | — |
 
 **Version 1 = Phases 0–2.** **(call)**
 
