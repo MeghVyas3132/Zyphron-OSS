@@ -3,6 +3,10 @@ package agent
 import (
 	"context"
 	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -240,4 +244,28 @@ type freezer struct {
 func (f *freezer) Signal(ctx context.Context, id, sig string) error {
 	f.frozen.Store(sig == "STOP")
 	return f.Fake.Signal(ctx, id, sig)
+}
+
+// It reaches Caddy whatever the host's name leads to, and trusts what a browser
+// would.
+func TestVisitor(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "shop.example" || r.URL.Path != "/x" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		http.Redirect(w, r, "https://elsewhere.example/", http.StatusFound)
+	})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	if code, err := Visitor(srv.Listener.Addr().String(), false)(t.Context(), "shop.example", "/x"); err != nil || code != http.StatusFound {
+		t.Fatal(code, err)
+	}
+	sec := httptest.NewUnstartedServer(h)
+	sec.Config.ErrorLog = log.New(io.Discard, "", 0)
+	sec.StartTLS()
+	defer sec.Close()
+	if _, err := Visitor(sec.Listener.Addr().String(), true)(t.Context(), "shop.example", "/x"); err == nil {
+		t.Fatal("a certificate nobody trusts was accepted")
+	}
 }

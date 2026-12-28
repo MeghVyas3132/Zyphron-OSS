@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -493,7 +492,7 @@ func (d *Drills) lose(ctx context.Context, q plan.Drill, s plan.Service, host st
 	took := time.Since(gone)
 	asked, failed := v.end()
 	nums["asked"], nums["failed"] = float64(asked), float64(failed)
-	seen := "no address leads to it alone, so what visitors saw was not measured"
+	seen := "what visitors saw was not measured: no address of its own answers a trusted request from here"
 	switch {
 	case asked > 0 && failed == 0:
 		seen = fmt.Sprintf("visitors noticed nothing: all %d requests meanwhile were answered", asked)
@@ -589,13 +588,13 @@ func (d *Drills) visitors(ctx context.Context, host, path string) *visits {
 }
 
 // Visitor asks Caddy on this machine for a page of any host, the way a browser
-// would. Whether the certificate is trusted is not its question.
+// would: a certificate that is not trusted is a failure.
 func Visitor(addr string, https bool) func(ctx context.Context, host, path string) (int, error) {
 	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	}
 	c := &http.Client{
-		Transport:     &http.Transport{DialContext: dial, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second}, //nolint:gosec // our own Caddy, on this machine
+		Transport:     &http.Transport{DialContext: dial, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	scheme := "http://"
