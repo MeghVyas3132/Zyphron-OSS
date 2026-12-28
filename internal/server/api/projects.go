@@ -35,6 +35,7 @@ type Model interface {
 	EventsAfter(ctx context.Context, after int64, limit int) ([]compile.StoredEvent, error)
 	LatestPlan(ctx context.Context) (plan.Plan, error)
 	SetScaled(ctx context.Context, project, service string, copies int, at time.Time) error
+	ForgetLearned(ctx context.Context, project, service string, at time.Time) error
 	SetMemory(ctx context.Context, project, service string, mb, ceilingMB int) error
 	// LastEventAt is when service last had an event of kind (ok false: never).
 	LastEventAt(ctx context.Context, service, kind string) (at time.Time, ok bool, err error)
@@ -404,6 +405,11 @@ func (s *server) startRelease(ctx context.Context, req releaseReq) (string, int6
 	strategy, err := s.pace(ctx, project, *svc, req)
 	if err != nil {
 		return "", 0, err
+	}
+	// Enough visitors to tell a bad release by: a few of them meet it first.
+	if strategy == "" && svc.Strategy == "" && !req.back && svc.PreviewPR == 0 && svc.Stable != nil && svc.Port != 0 && project != compile.SelfProject &&
+		(plan.Service{Replicas: svc.Replicas}).EffectiveStrategy() == plan.StrategyBlueGreen && canJudge(s.knows(project+"-"+name), *svc, time.Now()) {
+		strategy = plan.StrategyCanary
 	}
 	if err := s.pub.check(ctx, func(snap *compile.Snapshot) {
 		if cur, ok := findService(*snap, project, name); ok {

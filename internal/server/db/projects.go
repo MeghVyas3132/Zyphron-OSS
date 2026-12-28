@@ -254,7 +254,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	rows, err := d.pool.Query(ctx, `
 		select p.name, coalesce(p.subdomain, ''), p.cloudflare_proxied, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
 			s.env_sealed is not null, s.memory_mb, s.cpus, s.max_memory_mb, s.stack,
-			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks, s.cron, s.http, s.no_heal, s.slo, s.max_replicas, s.scaled, s.scaled_at,
+			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks, s.cron, s.http, s.no_heal, s.slo, s.max_replicas, s.scaled, s.scaled_at, s.learn_since,
 			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id
 				and r.status in ('verified', 'failing')), '{}'),
 			st.id, st.image, c.id, c.image, c.strategy
@@ -278,7 +278,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			port, replicas, memory                                           *int
 			cpus, slo                                                        *float64
 			maxMemory, maxReplicas, scaled                                   *int
-			scaledAt                                                         *time.Time
+			scaledAt, learnSince                                             *time.Time
 			stack                                                            *string
 			policy, env, cmd, volumes, command, networks, cronJSON, httpJSON []byte
 			envSealed                                                        bool
@@ -290,7 +290,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			stableID, stableImage, candID, candImage, candStrategy           *string
 		)
 		if err := rows.Scan(&proj, &subdomain, &cloudflare, &sid, &name, &port, &replicas, &strategy, &policy, &env, &envSealed, &memory, &cpus, &maxMemory, &stack,
-			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &cronJSON, &httpJSON, &noHeal, &slo, &maxReplicas, &scaled, &scaledAt, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
+			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &cronJSON, &httpJSON, &noHeal, &slo, &maxReplicas, &scaled, &scaledAt, &learnSince, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
 			return snap, err
 		}
 		if n := len(snap.Projects); n == 0 || snap.Projects[n-1].Name != proj {
@@ -303,6 +303,9 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			CPUs: *cpus, MaxMemoryMB: *maxMemory, Stack: *stack, HealthPath: *health, Action: *action, ActionRevision: *actionRev, RequireTests: *requireTests, NoHeal: *noHeal, SLO: *slo, MaxReplicas: *maxReplicas, Scaled: *scaled}
 		if scaledAt != nil {
 			s.ScaledAt = *scaledAt
+		}
+		if learnSince != nil {
+			s.LearnSince = *learnSince
 		}
 		if previewPR != nil {
 			s.PreviewPR, s.PreviewOf = *previewPR, *previewOf
@@ -511,6 +514,12 @@ func (d *DB) SetMemory(ctx context.Context, project, service string, mb, ceiling
 func (d *DB) SetScaled(ctx context.Context, project, service string, copies int, at time.Time) error {
 	return d.execOne(ctx, `update services s set scaled = $3, scaled_at = $4 from projects p
 		where s.project_id = p.id and p.name = $1 and s.name = $2`, project, service, copies, at)
+}
+
+// ForgetLearned makes what a service taught before at count no longer.
+func (d *DB) ForgetLearned(ctx context.Context, project, service string, at time.Time) error {
+	return d.execOne(ctx, `update services s set learn_since = $3 from projects p
+		where s.project_id = p.id and p.name = $1 and s.name = $2`, project, service, at)
 }
 
 // LastEventAt is when service last had an event of kind (ok false: never).

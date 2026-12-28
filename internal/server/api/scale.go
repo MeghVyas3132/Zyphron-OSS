@@ -74,6 +74,12 @@ func (s *server) scale(ctx context.Context, now time.Time) error {
 			}
 			l := ops.Load{Copies: svc.Copies(), Min: max(svc.Replicas, 1), Max: svc.MaxReplicas, CPUs: compile.CPUs(*svc), Minutes: ps, Changed: svc.ScaledAt, Now: now}
 			to, why := l.Want()
+			// Ready before the usual rush, not two minutes into it.
+			if ahead := min(s.knows(id).Ahead(now, l.CPUs), svc.MaxReplicas); ahead > l.Copies && to <= l.Copies {
+				to, why = ahead, "its usual visitors at this hour need them soon"
+			} else if ahead == l.Copies && to < l.Copies {
+				to, why = l.Copies, ""
+			}
 			stuck := "" // why it cannot grow
 			switch {
 			case svc.Candidate != nil || is(id, "incident.service_down"):

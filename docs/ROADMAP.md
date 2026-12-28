@@ -91,7 +91,7 @@ host upkeep checks, cleanup, the weekly report.
   that slow down or wait when the budget is low, recorded overrides, SLA reports.
 - [x] **3.5 Autoscaling.** More copies under load, fewer when quiet, never with memory
   another app needs, never for databases or apps with volumes.
-- [ ] **3.6 Learning.** What is normal per hour of the week, what one copy can carry,
+- [x] **3.6 Learning.** What is normal per hour of the week, what one copy can carry,
   limits from real use, slow leaks, which fixes work. The release strategy is picked
   by rule and quiet sites get test requests. Outages are left out, hard limits
   always win, every learned value can be seen and reset.

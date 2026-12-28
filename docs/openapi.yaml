@@ -640,6 +640,30 @@ paths:
               schema: {$ref: "#/components/schemas/Report"}
         '401': {$ref: '#/components/responses/Error'}
         '400': {$ref: '#/components/responses/Error'}
+  /v1/learned:
+    get:
+      operationId: learned
+      summary: 'What each service has taught Zyphron about itself, worked out from its stored history'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Learned"}}
+        '401': {$ref: '#/components/responses/Error'}
+  /v1/projects/{p}/services/{s}/forget:
+    parameters:
+      - {name: p, in: path, required: true, schema: {type: string}}
+      - {name: s, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: forget
+      summary: 'Start learning a service anew from now'
+      x-token: owner
+      responses:
+        '204': {description: Done}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /v1/slo:
     get:
       operationId: slo
@@ -1139,6 +1163,15 @@ components:
         slo: {type: array, items: {$ref: '#/components/schemas/SLO'}}
         host: {$ref: '#/components/schemas/Host'}
         text: {type: string, description: The report as it is emailed}
+    Learned:
+      type: object
+      properties:
+        service: {type: string}
+        hours: {type: integer, description: Hours without trouble it was learned from}
+        usual: {type: array, items: {type: number}, description: "Requests a minute for each hour of the week in UTC, Monday 0:00 first; -1 is not known yet"}
+        per_core: {type: number, description: Requests a minute one CPU core serves}
+        memory_mb: {type: integer, description: What a copy needs}
+        leak_full: {type: string, format: date-time, description: When memory that only grows reaches the limit}
     SLO:
       type: object
       properties:

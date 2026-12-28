@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -18,7 +19,7 @@ import (
 )
 
 func opsCommands() []*cobra.Command {
-	return []*cobra.Command{newStatusCmd(), newTopCmd(), newPsCmd(), newMetricsCmd(), newIncidentsCmd(), newSLOCmd(), newReportCmd()}
+	return []*cobra.Command{newStatusCmd(), newTopCmd(), newPsCmd(), newMetricsCmd(), newIncidentsCmd(), newSLOCmd(), newLearnedCmd(), newReportCmd()}
 }
 
 func newStatusCmd() *cobra.Command {
@@ -158,6 +159,50 @@ left of its error budget. Set a target with: zyphron services set shop/web --slo
 				ops.Span(time.Duration(s.Down)*time.Second), 100*s.Left)
 		}
 		return tw.Flush()
+	}
+	return cmd
+}
+
+func newLearnedCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "learned [project/service]", Short: "Show what Zyphron learned from how each app is used", Args: cobra.MaximumNArgs(1),
+		Long: `Show what is usual for each app: its visitors by the hour, what one core serves,
+the memory it needs and whether that only grows. Hours with an incident do not
+count. Your own settings and limits always win.`}
+	c := ownerFlags(cmd)
+	var forget bool
+	cmd.Flags().BoolVar(&forget, "forget", false, "start learning project/service anew from now")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		id := ""
+		if len(args) == 1 {
+			project, service, ok := strings.Cut(args[0], "/")
+			if !ok {
+				return fmt.Errorf("%q is not project/service", args[0])
+			}
+			if id = project + "-" + service; forget {
+				return c.call(cmd.Context(), "POST", "/v1/projects/"+url.PathEscape(project)+"/services/"+url.PathEscape(service)+"/forget", nil, nil)
+			}
+		} else if forget {
+			return errors.New("say what to forget: zyphron learned project/service --forget")
+		}
+		var list []ops.Learned
+		if err := c.call(cmd.Context(), "GET", "/v1/learned", nil, &list); err != nil {
+			return err
+		}
+		w, found := cmd.OutOrStdout(), false
+		for _, l := range list {
+			if id != "" && l.Service != id {
+				continue
+			}
+			found = true
+			_, _ = fmt.Fprintf(w, "%s, from %s\n", l.Service, l.From())
+			for _, line := range l.Lines() {
+				_, _ = fmt.Fprintf(w, "  %s\n", line)
+			}
+		}
+		if id != "" && !found {
+			return fmt.Errorf("%s has nothing deployed, or does not exist", args[0])
+		}
+		return nil
 	}
 	return cmd
 }

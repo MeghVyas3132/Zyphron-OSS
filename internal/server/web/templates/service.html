@@ -26,6 +26,11 @@
 <p>{{template "lamp" $.Data.SLOMode}} {{.String}}{{if not .Own}}, the default{{end}}.</p>
 <p class="muted">{{if $.Data.Held}}Releases wait until some of the budget is back, unless you give a reason. Rolling back always works.{{else if .Own}}With less than a quarter left, releases go in steps. With none left they wait, unless you give a reason or an incident is open.{{else}}Set your own target under How it runs, and releases slow down or wait when the budget is low.{{end}}</p></section>{{end}}
 
+{{with .Learned}}<section aria-labelledby="learned"><h2 id="learned">What Zyphron learned</h2>
+{{if .Hours}}<ul>{{range .Lines}}<li>{{.}}</li>{{end}}</ul>
+<p class="muted">From {{.From}}. Your own settings and limits always win.
+<button class="btn" data-variant="ghost" data-size="sm" hx-post="{{$base}}/forget" hx-swap="none" hx-confirm="It starts learning again from now. Nothing else changes." data-title="Forget what was learned?" data-yes="Forget" data-tone="primary">Forget it</button></p>{{else}}<p class="muted">Nothing yet. It needs a few days of normal use.</p>{{end}}</section>{{end}}
+
 {{template "history" .History}}
 
 <div class="columns">

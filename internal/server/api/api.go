@@ -13,12 +13,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/ops"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/version"
 )
 
@@ -85,6 +87,8 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			mux.Handle("GET /v1/incidents", s.auth("owner", s.incidents))
 			mux.Handle("GET /v1/report", s.auth("owner", s.report))
 			mux.Handle("GET /v1/slo", s.auth("owner", s.slo))
+			mux.Handle("GET /v1/learned", s.auth("owner", s.listLearned))
+			mux.Handle("POST /v1/projects/{p}/services/{s}/forget", s.auth("owner", s.forget))
 		}
 		if cfg.Adopted != nil {
 			s.adopted = cfg.Adopted
@@ -167,6 +171,7 @@ type server struct {
 	states          *setupStates
 	after           func(context.Context) // after a promotion (retention)
 	afterMu         sync.Mutex
+	learned         atomic.Pointer[map[string]ops.Learned] // by service, renewed every hour
 }
 
 type ownerKey struct{}
