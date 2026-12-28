@@ -14,7 +14,7 @@ guesswork: canary releases that promote or roll themselves back based on real
 error rates and latency, zero-downtime deploys, incidents with timelines, and
 off-server backups that are actually restore-tested.
 
-> **Status (2026-12-28): v0.2.0 is the first public release of the Go version.**
+> **Status (2026-12-28): v0.2.1 is the first public release of the Go version.**
 > Deploys, CI/CD, self-judging releases, domains and HTTPS, backups, the dashboard, self-deploy and
 > the tools to move a running server in (phases 0–2) are built and tested on amd64
 > and arm64 against real Docker, Postgres and Caddy. It has not run in
@@ -77,8 +77,7 @@ store, SFTP or a local disk) of Zyphron's database and adopted databases, each
 with automated restore tests. Planned (phase 4): `zyphron restore` to rebuild a
 whole server from them.
 
-**Zyphron deploys Zyphron.** It runs as its own project (on the reference install,
-at `zyphron.zyphron.art`).
+**Zyphron deploys Zyphron.** It can run as its own project.
 If a self-update goes bad, its agent reverts it automatically.
 
 ## How it is different

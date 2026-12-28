@@ -1,7 +1,7 @@
 # Zyphron — Roadmap
 
 Version 1 = phases 0–2. Status as of 2026-12-27: **Phases 0 and 1 done; Phase 2's tools built
-(the migration on the reference server is next). First public release: v0.2.0**.
+(the migration on the reference server is next). First public release: v0.2.1**.
 
 ## Phase 0 — Foundation ✅ (2026-12-04)
 - Licence and project hygiene (CONTRIBUTING, CODE_OF_CONDUCT, SECURITY).
@@ -69,24 +69,50 @@ decided and the runbook passes on a replica VM (2026-12-26). Left: the migration
 stateful containers are adopted without a restart, nothing is managed by hand,
 and a fresh amd64 and arm64 server can be installed with one command.
 
-## Later
-Ordered by one question: would the owner of a small server otherwise need an
-SRE for this?
+## Next, in this order (decided 2026-12-28)
+Goal: after the install, the owner pushes code and reads the dashboard. No SSH, no
+`htop`, no `docker logs`. Each step is its own pull request with tests and docs.
+Status lives here: a step is ticked when it is on `main` and tested end to end.
 
-- **Phase 3 — Autopilot:** rules, no AI, and every decision explained. Built
-  early (2026-12-27): live health checks that restart hung copies, incidents
-  with timelines, host upkeep checks, cleanup, the weekly report. In this order:
-  1. autoscaling: more copies under load, fewer when quiet, never with memory
-     another app needs;
-  2. the release strategy picked from the app's traffic and setup;
-  3. test requests during a release, so a site with few visitors is judged too;
-  4. memory and CPU limits sized from real use;
-  5. SLOs and error budgets that slow or hold releases;
-  6. app logs in the dashboard and CLI, a guided first setup, a status page,
-     tracing, stress and chaos testing.
-- **Phase 4 — Up to five servers:** rebuild a server from its backups with one
-  command, several servers in one dashboard, apps placed and moved between
-  them, a standby that takes over.
+**Phase 3 — Autopilot.** Rules, no AI, every decision explained. Built early
+(2026-12-27): health checks that restart hung copies, incidents with timelines,
+host upkeep checks, cleanup, the weekly report.
+
+- [ ] **3.1 Addresses.** Cloudflare is connected once, in the dashboard, with a token
+  that may only edit the base domain's DNS. Zyphron makes the wildcard record and
+  certificate. A new app asks for its subdomain and suggests the repository's name;
+  names in use are refused. Custom domains get their record made when the token
+  covers them, and are shown the record otherwise.
+- [ ] **3.2 Metrics history.** CPU, memory, disk, network and restarts per container
+  and host; requests, errors and latency per app. Fine detail for a short time,
+  hourly summaries for a year, in Zyphron's Postgres.
+- [ ] **3.3 See everything.** Live host and container pages, charts, app logs with
+  search, for adopted containers too; the same in the CLI.
+- [ ] **3.4 SLOs and error budgets.** Targets per app, burn-rate incidents, releases
+  that slow down or wait when the budget is low, recorded overrides, SLA reports.
+- [ ] **3.5 Autoscaling.** More copies under load, fewer when quiet, never with memory
+  another app needs, never for databases or apps with volumes.
+- [ ] **3.6 Learning.** What is normal per hour of the week, what one copy can carry,
+  limits from real use, slow leaks, which fixes work. The release strategy is picked
+  by rule and quiet sites get test requests. Outages are left out, hard limits
+  always win, every learned value can be seen and reset.
+- [ ] **3.7 Everything in the dashboard.** Backups, restore, import, tokens, upgrades,
+  cleanup, a planned reboot, a guided first setup.
+- [ ] **3.8 Plain-language summaries (optional).** A language model, such as Groq's,
+  explains incidents, logs and reports and answers questions. It is off by default
+  and can only read ([D20](DECISIONS.md)).
+- [ ] **3.9 Full monitoring, one switch.** OpenTelemetry, metrics storage,
+  VictoriaLogs, Jaeger and Grafana, installed, connected and limited by Zyphron.
+- [ ] **3.10 Outside view.** Status page, stress and chaos testing.
+
+**Go-live on the reference server** (finishes phase 2): a full simulation first, then
+stage by stage, each with the owner's yes. Needs 3.1 to 3.3; the rest can follow on
+the running server.
+
+**Phase 4 — Up to five servers**
+- [ ] Rebuild a server from its backups with one command.
+- [ ] Several servers in one dashboard; apps placed and moved between them.
+- [ ] A standby that takes over.
 
 Dropped (2026-12-28, [D19](DECISIONS.md)): "own AWS", that is managed databases,
 buckets, functions and queues.

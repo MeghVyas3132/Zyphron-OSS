@@ -1,6 +1,6 @@
 # Zyphron — Product Requirements
 
-Status: **locked** (2026-12-04). Implementation: Go; version 1 (phases 0–2) built, first released as v0.2.0.
+Status: **locked** (2026-12-04). Implementation: Go; version 1 (phases 0–2) built, first released as v0.2.1.
 Full design: [design/2026-12-04-zyphron-design.md](design/2026-12-04-zyphron-design.md).
 The requirements for the older TypeScript version are on the deprecated `legacy-typescript` branch.
 
@@ -67,7 +67,8 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 - The last N release images per service are always kept.
 
 ### 4.4 Domains and HTTPS
-- Default `<project>.<base-domain>` (the reference install uses `zyphron.art`)
+- Default `<subdomain>.<base-domain>`; a new app is asked for its subdomain, with the
+  repository's name suggested (the reference install uses `zyphron.art`)
   with a wildcard certificate via the DNS provider's API, or per-host
   certificates without one. `sslip.io` names work before any DNS exists.
 - Any number of custom domains per project on any domain the owner holds.
@@ -108,15 +109,19 @@ server from backups with one command, second node later.
 - Backups to any S3-compatible store, SFTP or a local disk.
 
 ### 4.11 Self-hosting
-Zyphron deploys itself (`zyphron.zyphron.art`); its agent reverts a bad self-update.
+Zyphron deploys itself as an ordinary project; its agent reverts a bad self-update.
+On the reference install the base domain, `zyphron.art`, is the public page and the
+login; `zyphron.zyphron.art` stays free until the self-deploy is shown live.
 
 ## 5. Non-goals
 - Multi-tenancy or running other people's code.
-- AI making operational decisions.
+- AI making operational decisions. A language model may explain what happened, when the
+  owner turns it on; it can only read ([D20](DECISIONS.md)).
 - Kubernetes, Swarm or Nomad.
 - A large one-click app catalog (any Dockerfile/Compose app is the catalog).
 - Git providers other than GitHub in v1 (GitLab and Gitea/Forgejo later).
-- Telemetry or phoning home of any kind.
+- Telemetry or phoning home of any kind. (The optional summaries send what they
+  explain to the provider the owner chose.)
 - Lock-in to any DNS or cloud provider.
 
 ## 6. Anti-goals

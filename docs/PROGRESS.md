@@ -65,7 +65,11 @@ Updated at the end of every work session.
   - one failed request in a canary's first 100 rolled a good release back; a single error now never does
   - apps that failed together were all restarted in the same moment; now one at a time, 15 s apart
   - `handover.sh drain` did not wait for requests still being answered: stopping the old edge cut them
-- 2026-12-28: v0.2.0 is the first public release (v0.1.0 stayed an unpublished draft).
+- 2026-12-28: v0.2.1 is the first public release (v0.1.0 stayed an unpublished draft; v0.2.0 is a tag only: its
+  checks found that a visitor who used a port again could be refused once during a handover. Fixed: such a
+  connection is dropped while the edge drains, so the visitor asks again by itself; the rehearsal now plants one).
+- 2026-12-28: what Zyphron is and what comes next were decided: [D19](DECISIONS.md) to [D21](DECISIONS.md) and the
+  steps 3.1 to 3.10 in the [roadmap](ROADMAP.md).
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   the reference server's real apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner

@@ -3,7 +3,7 @@
 #
 #   curl -fsSLO https://raw.githubusercontent.com/MeghVyas3132/Zyphron-OSS/main/install.sh && sh install.sh
 #   sh install.sh --dry-run            # print every step, change nothing
-#   sh install.sh --version v0.2.0     # a specific release
+#   sh install.sh --version v0.2.1     # a specific release
 #   sh install.sh --profile lite       # deploys images only: no BuildKit, no registry (default: full)
 #   sh install.sh --require-signature  # refuse unsigned releases now and on every agent upgrade (needs cosign)
 #   sh install.sh --release-url <url>  # a mirror: releases at <url>/<version>/<file>, also used by upgrades

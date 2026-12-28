@@ -152,3 +152,21 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   makes an app that already runs more reliable. The databases an owner already has
   are still adopted, backed up and watched.
 - **Considered:** keeping it as a late phase (it still blurs what Zyphron is).
+
+## D20. AI explains, it never acts (2026-12-28)
+- **Decided:** an optional language model (Groq first, any OpenAI-compatible API)
+  may summarise incidents, logs and reports and answer questions about them. It is
+  off until the owner adds a key, gets read-only data with secrets removed, and has
+  no way to call an action. Nothing Zyphron does waits for it or depends on it.
+- **Why:** reading a timeline is work a model does well; deciding on a production
+  server must be testable, bounded and the same every time (D18).
+- **Limits:** what it explains is sent to the provider the owner chose. The page
+  says so, and marks its text as written by a model.
+
+## D21. The dashboard lives on the base domain (2026-12-28)
+- **Decided:** the base domain shows the public page and the login. Apps get one
+  label under it, asked for when they are created, with the repository's name
+  suggested. Zyphron's own project is an ordinary app and is not needed for the
+  dashboard to work.
+- **Why:** the owner's passkeys belong to one address, which must not change when
+  Zyphron starts to deploy itself.
