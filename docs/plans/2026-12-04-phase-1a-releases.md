@@ -13,7 +13,7 @@
 **Phase 1 is split into three plans** (each produces working software):
 - **1a (this plan):** projects, releases, analysis, rollback, notifications, CLI.
 - **1b:** zot registry with retention, BuildKit builds, framework detector, Railpack fallback, GitHub App and webhooks, pipelines (test → build → release), PR previews, Check Runs and Deployments.
-- **1c:** domains and TLS (wildcard DNS-01, custom domains, on-demand `ask`), dashboard core and passkey login (design with the owner first), self-deploy and keeper, resource rules (OOM), minimal outside-in check, profiles and first-run wizard, the staging site file on the reference server (owner gate).
+- **1c:** domains and TLS (wildcard DNS-01, custom domains, on-demand `ask`), dashboard core and passkey login (design with the owner first), self-deploy and keeper, resource rules (OOM), minimal outside-in check, profiles and first-run wizard, the staging site file on the production server (owner gate).
 
 ## Global Constraints
 

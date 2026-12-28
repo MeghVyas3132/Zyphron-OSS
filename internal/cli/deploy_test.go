@@ -192,13 +192,13 @@ func TestServicesSetVolumesNetworksCommandCron(t *testing.T) {
 func TestDomainsCommands(t *testing.T) {
 	var rc recorder
 	added := rc.server(t, http.StatusCreated, `{"host":"shop.example.com","status":"pending","why":"waiting for DNS",`+
-		`"record":{"type":"CNAME","name":"shop.example.com","value":"shop.zyphron.art"}}`)
+		`"record":{"type":"CNAME","name":"shop.example.com","value":"shop.zyphron.example"}}`)
 	out, err := run(t, "domains", "add", "shop/web", "Shop.Example.com", "--server", added.URL, "--token", "t")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rc.reqs[0] != `POST /v1/projects/shop/domains Bearer t {"host":"Shop.Example.com","service":"web"}` ||
-		!strings.Contains(out, "CNAME") || !strings.Contains(out, "shop.zyphron.art") || !strings.Contains(out, "pending") {
+		!strings.Contains(out, "CNAME") || !strings.Contains(out, "shop.zyphron.example") || !strings.Contains(out, "pending") {
 		t.Fatalf("request %q, output:\n%s", rc.reqs[0], out)
 	}
 	if _, err := run(t, "domains", "add", "shop", "a.example.com", "--server", added.URL, "--token", "t"); err != nil {
@@ -208,7 +208,7 @@ func TestDomainsCommands(t *testing.T) {
 		t.Fatalf("project-level add %q", rc.reqs[1])
 	}
 	listed := rc.server(t, http.StatusOK, `[{"host":"shop.example.com","project":"shop","service":"web","status":"verified",`+
-		`"why":"CNAME to shop.zyphron.art","record":{"type":"CNAME","name":"shop.example.com","value":"shop.zyphron.art"}}]`)
+		`"why":"CNAME to shop.zyphron.example","record":{"type":"CNAME","name":"shop.example.com","value":"shop.zyphron.example"}}]`)
 	out, err = run(t, "domains", "list", "shop", "--server", listed.URL, "--token", "t")
 	if err != nil || !strings.Contains(out, "shop.example.com") || !strings.Contains(out, "verified") {
 		t.Fatalf("list: %v\n%s", err, out)
@@ -225,7 +225,7 @@ func TestDomainsCommands(t *testing.T) {
 func TestProjectsCloudflare(t *testing.T) {
 	var rc recorder
 	srv := rc.server(t, http.StatusOK, `{"proxied":true,"changed":["shop.example.com"],`+
-		`"skipped":[{"name":"shop.zyphron.art","why":"no Cloudflare DNS record: covered by a wildcard"}]}`)
+		`"skipped":[{"name":"shop.zyphron.example","why":"no Cloudflare DNS record: covered by a wildcard"}]}`)
 	out, err := run(t, "projects", "cloudflare", "shop", "on", "--server", srv.URL, "--token", "t")
 	if err != nil {
 		t.Fatal(err)

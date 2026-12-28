@@ -7,7 +7,7 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
 - **Decided:** one Go binary with three roles: `server`, `agent` and the CLI.
 - **Considered:** (A) keep the TypeScript stack and let the API drive Docker;
   (B) TypeScript control plane plus a Go node agent.
-- **Why:** one language and one artifact; low memory on a 2-CPU / 11 GB ARM
+- **Why:** one language and one artifact; low memory on a small ARM
   server; the same language as Docker, Caddy, Prometheus and OpenTelemetry. Most of
   the TypeScript services described features without executing them (only the
   builder, deployer and stress-test services touched Docker), so less is lost
@@ -41,13 +41,13 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   reported with the numbers that triggered it.
 - **Why:** predictable, explainable, testable.
 
-## D6. Own domain: `zyphron.art` (2026-12-04)
-- **Decided:** on the reference install, projects default to `<project>.zyphron.art`; the dashboard is at
-  `zyphron.art`; Zyphron's self-deployed project answers at `zyphron.zyphron.art`.
+## D6. One base domain per install (2026-12-04)
+- **Decided:** projects default to `<project>.<base domain>`; the dashboard is at
+  the base domain itself.
 - **Why:** one wildcard DNS record and one wildcard certificate cover every
   project and preview; the owner's other domains are untouched and mapped per project.
 - **Consequence:** project and preview names stay one label deep
-  (`pr-42-app.zyphron.art`) so that Cloudflare's free certificate still covers
+  (`pr-42-app.<base domain>`) so that Cloudflare's free certificate still covers
   them when the proxy is on.
 
 ## D7. DNS providers for DNS only; Cloudflare proxy off by default (2026-12-04)
@@ -62,7 +62,7 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
 - **Why:** one place for the whole path from commit to production, which is
   also what lets the release analysis connect a bad version to its commit.
 
-## D9. Garage instead of MinIO for buckets (2026-12-04)
+## D9. Garage instead of MinIO for buckets (2026-12-04; superseded by D19)
 - **Why:** MinIO stopped publishing free binaries and container images in
   October 2025 and moved community features to its enterprise product. Garage is
   actively released, small, S3-compatible and ships arm64 images.
@@ -99,7 +99,7 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
 
 ## D14. Phase 1 staging behind the existing edge (2026-12-04)
 - **Decided:** with no second server available, Zyphron's own hostnames are
-  served on the reference server through one added site file in the existing
+  served on the same server through one added site file in the existing
   Caddy (graceful reload, other sites untouched, removable), until the edge
   handover in Phase 2. Zyphron runs under strict CPU and memory caps.
 - **Considered:** handing over the edge at the end of Phase 0 (riskier, earlier);
@@ -143,3 +143,30 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   on one server, so the owner picks the moment).
 - **Limits:** it runs on the server it looks after. When that server is gone,
   only `zyphron watch` on another machine can say so.
+
+## D19. A smart SRE, not a small AWS (2026-12-28)
+- **Decided:** Zyphron is for owners of one to five servers who have no SRE. It
+  does what an SRE would do for their apps, from HTTPS and releases to scaling and
+  repair. "Own AWS" (managed databases, buckets, functions, queues) is dropped.
+- **Why:** each of those is a product of its own, others do them well, and none
+  makes an app that already runs more reliable. The databases an owner already has
+  are still adopted, backed up and watched.
+- **Considered:** keeping it as a late phase (it still blurs what Zyphron is).
+
+## D20. AI explains, it never acts (2026-12-28)
+- **Decided:** an optional language model (Groq first, any OpenAI-compatible API)
+  may summarise incidents, logs and reports and answer questions about them. It is
+  off until the owner adds a key, gets read-only data with secrets removed, and has
+  no way to call an action. Nothing Zyphron does waits for it or depends on it.
+- **Why:** reading a timeline is work a model does well; deciding on a production
+  server must be testable, bounded and the same every time (D18).
+- **Limits:** what it explains is sent to the provider the owner chose. The page
+  says so, and marks its text as written by a model.
+
+## D21. The dashboard lives on the base domain (2026-12-28)
+- **Decided:** the base domain shows the public page and the login. Apps get one
+  label under it, asked for when they are created, with the repository's name
+  suggested. Zyphron's own project is an ordinary app and is not needed for the
+  dashboard to work.
+- **Why:** the owner's passkeys belong to one address, which must not change when
+  Zyphron starts to deploy itself.

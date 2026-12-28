@@ -18,7 +18,7 @@ Research notes, 2026-12-04. Check the live sources before acting on any of this.
 | Requirement | Zyphron today |
 |---|---|
 | Apache-2.0 (or CNCF-allowlisted) licence before applying; no "will convert later" | ✅ Apache-2.0 since 2026-12-04 |
-| Dependencies compatible with the CNCF IP policy | to check: Garage (AGPL) is run as a separate container, not linked; verify that is acceptable or keep it optional |
+| Dependencies compatible with the CNCF IP policy | to check |
 | A `MAINTAINERS` file with Name, GitHub ID and Company/Organization | ❌ to add |
 | A reusable project, not a reference architecture or implementation | ✅ |
 | Fits the cloud-native landscape | partly: Zyphron targets Docker hosts, not Kubernetes; it builds on CNCF projects (OpenTelemetry, Prometheus, Jaeger, zot, containerd via Docker) |
@@ -31,7 +31,7 @@ for a single-company maintainer base, no adopters and early maturity.
 
 ## Honest assessment
 
-- **Landscape listing: realistic** now that the Go version has a first release (v0.2.0).
+- **Landscape listing: realistic** now that the Go version has a first release (v0.2.1).
   Zyphron fits the PaaS / application platform area next to other self-hosted
   platforms.
 - **Sandbox: possible later, not now.** The TOC looks for real adopters, more
@@ -45,7 +45,7 @@ for a single-company maintainer base, no adopters and early maturity.
    `SECURITY.md`, `CONTRIBUTING.md`, DCO sign-off on commits, a public roadmap ✅.
 2. **First release** (end of Phase 1–2): signed releases, docs site, install
    guide → open the CNCF Landscape PR.
-3. **Adoption**: real installs beyond the reference server, issues and PRs from
+3. **Adoption**: real installs beyond the first, issues and PRs from
    other people, at least one co-maintainer from another organization; an
    `ADOPTERS.md`; an OpenSSF Scorecard and Best Practices badge.
 4. **Sandbox application** when the repo is mature (well past six months of

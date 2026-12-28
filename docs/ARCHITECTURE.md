@@ -1,7 +1,7 @@
 # Zyphron — Architecture
 
 Status (2026-12-27): phases 0–2 are built, the dashboard included, and released as
-v0.2.0; the components of phases 3–5 (marked *planned* below) are not. This is the
+v0.2.1; the components of phases 3–5 (marked *planned* below) are not. This is the
 overview; the full reasoning is in [design/2026-12-04-zyphron-design.md](design/2026-12-04-zyphron-design.md).
 The older TypeScript architecture is on the deprecated `legacy-typescript` branch.
 
@@ -10,7 +10,7 @@ The older TypeScript architecture is on the deprecated `legacy-typescript` branc
 ```
                  GitHub ──webhooks──┐
                                     ▼
-   owner ──► zyphron.art ──► zyphron server  ──(node plan)──►  zyphron agent
+   owner ──► <domain>    ──► zyphron server  ──(node plan)──►  zyphron agent
              (dashboard,      · API, dashboard, CI/CD          · reconciles Docker + Caddy
               CLI)            · scheduler, rules, alerts       · health checks, traffic shifts
                               · Postgres (desired state)       · rollbacks, ballast, keeper
@@ -45,9 +45,6 @@ The older TypeScript architecture is on the deprecated `legacy-typescript` branc
 | Metrics *(planned)* | Prometheus + Grafana | per-app and per-release metrics |
 | Logs *(planned)* | VictoriaLogs | log search |
 | Traces *(planned)* | Jaeger v2 | distributed tracing |
-| Object storage *(planned)* | Garage | S3-compatible buckets |
-| Queues / cache *(planned)* | NATS JetStream / Valkey | managed services |
-| Databases *(planned)* | Postgres, MySQL/MariaDB, MongoDB, Valkey | managed services |
 | Load tests *(planned)* | k6 | stress testing from the dashboard |
 | Backups | restic → any S3-compatible store, SFTP or local disk | encrypted, off-server, restore-tested |
 | Outside-in checks | `zyphron watch` on another machine (Gatus was the first idea) | probes public URLs, heartbeats to the server, emails directly when the server is unreachable |
@@ -159,7 +156,7 @@ Planned: one command for all of it.
 
 The `full` profile's platform components should total roughly 1–1.5 GB of RAM
 at idle; the `lite` profile targets servers with 2 GB in total.
-The reference install has 2 OCPU and 11 GB on arm64. Builds and CI
+Builds and CI
 are capped (default 1 CPU, 2 GB) and run one at a time below live apps' CPU
 weight. An optional ballast manager (for providers that reclaim idle free-tier servers)
 keeps memory use above the threshold and gives it back as real usage grows.

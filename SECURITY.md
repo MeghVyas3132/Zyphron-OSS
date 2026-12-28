@@ -12,8 +12,7 @@ reporter unless they prefer otherwise.
 
 ## Supported versions
 
-Zyphron is being rewritten in Go and has no stable release yet. Once releases
-exist, the latest minor release receives security fixes.
+The latest minor release receives security fixes. The first public release is v0.2.1.
 
 ## Design notes
 

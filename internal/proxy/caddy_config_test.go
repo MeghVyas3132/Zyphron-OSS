@@ -25,7 +25,7 @@ func dockerDNS(service string, port int) string { return service + ":" + itoa(po
 
 func basicRoutes() []plan.Route {
 	return []plan.Route{{
-		Hosts: []string{"app.zyphron.art"},
+		Hosts: []string{"app.zyphron.example"},
 		Upstreams: []plan.Upstream{
 			{Service: "web-blue", Port: 3000, Weight: 90},
 			{Service: "web-green", Port: 3000, Weight: 10},
@@ -360,8 +360,8 @@ func TestConfigRedirectsHTTP(t *testing.T) {
 // gets a certificate, and the list changes with each config load.
 func TestAskAllowsOnlyServedHosts(t *testing.T) {
 	routes := []plan.Route{
-		{Hosts: []string{"shop.zyphron.art", "www.shop.example"}, Upstreams: []plan.Upstream{{Service: "shop-web", Port: 8080, Weight: 1}}},
-		{Hosts: []string{"api.zyphron.art", "shop.zyphron.art"}, Upstreams: []plan.Upstream{{Service: "shop-api", Port: 3000, Weight: 1}}},
+		{Hosts: []string{"shop.zyphron.example", "www.shop.example"}, Upstreams: []plan.Upstream{{Service: "shop-web", Port: 8080, Weight: 1}}},
+		{Hosts: []string{"api.zyphron.example", "shop.zyphron.example"}, Upstreams: []plan.Upstream{{Service: "shop-api", Port: 3000, Weight: 1}}},
 	}
 	c := buildTLS(t, routes, Options{AutoHTTPS: true})
 	ask, ok := c.Apps.HTTP.Servers["zyphron_ask"]
@@ -369,7 +369,7 @@ func TestAskAllowsOnlyServedHosts(t *testing.T) {
 		t.Fatalf("ask server %+v", ask)
 	}
 	b, _ := json.Marshal(ask.Routes[0])
-	want := `"domain":["api.zyphron.art","shop.zyphron.art","www.shop.example"]`
+	want := `"domain":["api.zyphron.example","shop.zyphron.example","www.shop.example"]`
 	if !strings.Contains(string(b), want) || !strings.Contains(string(b), `"path":["/ask"]`) || !strings.Contains(string(b), `"status_code":200`) {
 		t.Fatalf("allow route %s, want %s", b, want)
 	}
@@ -424,7 +424,7 @@ func TestTrustedProxiesOnlyWhenProxied(t *testing.T) {
 // The agent reaches Zyphron's own server through Caddy's internal listener,
 // which follows the server's route (and so the blue-green switch).
 func TestInternalListenerFollowsTheServerRoute(t *testing.T) {
-	routes := append(basicRoutes(), plan.Route{Hosts: []string{"zyphron.zyphron.art"}, Internal: true,
+	routes := append(basicRoutes(), plan.Route{Hosts: []string{"zyphron.zyphron.example"}, Internal: true,
 		Upstreams: []plan.Upstream{{Service: "zyphron-server", Port: 7800, Weight: 1}}})
 	b, err := BuildConfig(routes, dockerDNS, Options{AutoHTTPS: true, InternalListen: ":7800"})
 	if err != nil {

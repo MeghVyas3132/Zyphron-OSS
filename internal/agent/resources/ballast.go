@@ -31,7 +31,7 @@ type BallastRuntime interface {
 
 // Ballast keeps host memory use above a floor (FloorPercent of total) by
 // holding the difference in one container, for hosts that reclaim idle
-// machines (Oracle's Always Free). Off at 0, the default. It shrinks as real
+// machines (some free tiers). Off at 0, the default. It shrinks as real
 // use grows and goes away under memory pressure; the kernel kills it first.
 type Ballast struct {
 	Runtime      BallastRuntime

@@ -1,29 +1,31 @@
 # Zyphron — Product Requirements
 
-Status: **locked** (2026-12-04). Implementation: Go; version 1 (phases 0–2) built, first released as v0.2.0.
+Status: **locked** (2026-12-04). Implementation: Go; version 1 (phases 0–2) built, first released as v0.2.1.
 Full design: [design/2026-12-04-zyphron-design.md](design/2026-12-04-zyphron-design.md).
 The requirements for the older TypeScript version are on the deprecated `legacy-typescript` branch.
 
 ## 1. Product
 
-Zyphron is a self-hosted platform that turns one (later two) Linux servers into a
-personal cloud: Vercel-style deploys, AWS-style managed services, and the
-production operations an SRE team would do, automated by rules (no AI).
+Zyphron is a self-hosted system for one Linux server (later up to five) that does
+what an SRE would: it builds and releases apps, sets up HTTPS and routing, gives
+them resources, watches them and repairs them, by rules (no AI).
 
-Pitch: *Your own cloud, on your own server, with an SRE team built in.*
+Pitch: *The smart SRE for people who don’t have one.*
 
 It is the **single source of truth** for the server it runs on: every app,
 domain, job and setting is created and changed through Zyphron, never by hand.
 
 ## 2. Users
 
+- **First of all, owners of one to five servers who cannot hire an SRE:** small
+  projects and small teams that need HTTPS, safe releases, scaling and repair to
+  just work.
 - **Anyone who runs their own server.** Zyphron is open source and installs on
   Linux amd64 or arm64 with any domain and DNS provider.
 - **Each install has one owner.** No sign-ups and no other people's code inside
   an install.
-- **Reference install:** the maintainer's own production server (Oracle Cloud
-  Always Free ARM) with live apps, one of them with paying users. It is the first
-  and hardest user, and version 1 is measured against it.
+- **First production install:** the maintainer's own, with live apps. Version 1 is
+  measured against it. Nothing in Zyphron is specific to it.
 
 ## 3. Jobs to be done
 
@@ -32,7 +34,7 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 3. Give a project any domain, with HTTPS, without touching a proxy config.
 4. Know when something is wrong, and what Zyphron already did about it, without
    watching dashboards.
-5. Get databases, buckets, queues, functions and cron without a cloud bill.
+5. Have the app stay fast when it gets busy, without choosing copies, memory or CPU by hand.
 6. Survive the loss of the server.
 7. Bring an existing, hand-built Docker server under Zyphron without restarting anything.
 
@@ -49,7 +51,7 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 ### 4.2 CI/CD run by Zyphron
 - GitHub App created from the dashboard; per-repo access.
 - Push to the deploy branch → test → build → release.
-- Pull request → test → build → preview at `pr-<n>-<project>.zyphron.art`; torn
+- Pull request → test → build → preview at `pr-<n>-<project>.zyphron.example`; torn
   down on close.
 - Results reported to GitHub as Check Runs and Deployments.
 - Failing tests block the deploy. Runs are resource-capped so they never starve live apps.
@@ -64,7 +66,8 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 - The last N release images per service are always kept.
 
 ### 4.4 Domains and HTTPS
-- Default `<project>.<base-domain>` (the reference install uses `zyphron.art`)
+- Default `<subdomain>.<base-domain>`; a new app is asked for its subdomain, with the
+  repository's name suggested
   with a wildcard certificate via the DNS provider's API, or per-host
   certificates without one. `sslip.io` names work before any DNS exists.
 - Any number of custom domains per project on any domain the owner holds.
@@ -72,13 +75,14 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 - Optional per-project Cloudflare proxy switch on installs whose DNS is on Cloudflare.
 
 ### 4.5 Dashboard, CLI, notifications
-- Everything is doable from the dashboard at `zyphron.art` and from the CLI.
+- Everything is doable from the dashboard at `zyphron.example` and from the CLI.
 - Every automatic decision and every server-level event is emailed and shown in
   the dashboard.
 
-### 4.6 Managed services ("own AWS")
-Postgres, MySQL/MariaDB, MongoDB, Valkey, S3-compatible buckets, scale-to-zero
-functions, queues and pub/sub, cron, encrypted secrets, image registry.
+### 4.6 Around the app
+Cron, encrypted secrets, image registry; backups and monitoring of the databases
+the owner already runs. Zyphron does not offer managed databases, buckets,
+functions or queues ([D19](DECISIONS.md)).
 
 ### 4.7 SRE
 Incidents with timelines, uptime and SLOs with error budgets, a status page,
@@ -104,15 +108,19 @@ server from backups with one command, second node later.
 - Backups to any S3-compatible store, SFTP or a local disk.
 
 ### 4.11 Self-hosting
-Zyphron deploys itself (`zyphron.zyphron.art`); its agent reverts a bad self-update.
+Zyphron deploys itself as an ordinary project; its agent reverts a bad self-update.
+The base domain shows the public page and the login; the project is an ordinary app
+under it.
 
 ## 5. Non-goals
 - Multi-tenancy or running other people's code.
-- AI making operational decisions.
+- AI making operational decisions. A language model may explain what happened, when the
+  owner turns it on; it can only read ([D20](DECISIONS.md)).
 - Kubernetes, Swarm or Nomad.
 - A large one-click app catalog (any Dockerfile/Compose app is the catalog).
 - Git providers other than GitHub in v1 (GitLab and Gitea/Forgejo later).
-- Telemetry or phoning home of any kind.
+- Telemetry or phoning home of any kind. (The optional summaries send what they
+  explain to the provider the owner chose.)
 - Lock-in to any DNS or cloud provider.
 
 ## 6. Anti-goals
@@ -133,8 +141,8 @@ measured and reported per service. The second node is the path beyond this.
 ## 8. Version 1 is done when
 - A push deploys through a canary, and a deliberately broken push is rolled back
   automatically with an email showing why.
-- Zyphron deploys itself at `zyphron.zyphron.art`.
-- Every app on the reference install is served through Zyphron, cut over with
+- Zyphron deploys itself.
+- Every app on the first production install is served through Zyphron, cut over with
   zero failed requests measured from outside, and its stateful containers are
   adopted without a restart.
 - Off-server backups run and the restore test passes.

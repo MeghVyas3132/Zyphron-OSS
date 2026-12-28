@@ -2,7 +2,7 @@
 
 Date: 2026-12-04
 Status: product locked by the owner; design under review
-Repo: `Zyphron-OSS` (this repo). Domain: `zyphron.art`.
+Repo: `Zyphron-OSS` (this repo). Domain: `zyphron.example`.
 
 Marks used below: **(owner)** = decided by the owner. **(call)** = decided while
 designing, may be overridden. **(builder)** = left to whoever builds it.
@@ -11,19 +11,18 @@ designing, may be overridden. **(builder)** = left to whoever builds it.
 
 ## 1. Intent
 
-Zyphron is the owner's personal cloud: a self-hosted platform, written in Go,
-that turns one (later two) Linux servers into something like Vercel + AWS with
-an SRE team built in. It is the **single source of truth** for everything that
-runs on the owner's Oracle Cloud server. **(owner)**
+Zyphron is a self-hosted system, written in Go, that does an SRE's work for one
+Linux server (later up to five), from HTTPS and releases to repair (D19). It is the **single source of truth** for everything that
+runs on the server. **(owner)**
 
 Why:
-- Run the owner's live, paying projects reliably without hand-edited Compose
+- Run live projects reliably without hand-edited Compose
   files, Caddy files and crontabs. **(owner)**
 - A portfolio piece that shows real infrastructure and SRE engineering, positioned
   as a "final boss" Coolify/Dokploy: their ease of deploying, plus automatic,
   rule-based production operations they do not have. **(owner)**
 
-Pitch line: *Your own cloud, on your own server, with an SRE team built in.*
+Pitch line: *The smart SRE for people who don’t have one.* (D19)
 
 ## 2. Who and where
 
@@ -31,29 +30,11 @@ Pitch line: *Your own cloud, on your own server, with an SRE team built in.*
   arm64, with their own domain and DNS provider. **(owner)**
 - **Each install has one owner.** No sign-ups and no other people's code inside an
   install; anyone can run their own install. **(owner for "one user"; per-install reading is a call)**
-- **The reference install** is the owner's own production server, described
-  below. It is the first and hardest user of Zyphron, not the only one.
-- **Target server**: Oracle Cloud Always Free A1, Ubuntu 22.04, **aarch64**,
-  2 OCPU, 11 GB RAM, a small root disk plus a large data disk (Docker's data root
-  is already on the data disk), Docker 29.x, host firewall allowing only 22/80/443.
-  The exact inventory (IP, containers, cron jobs, DNS) is kept privately by the
-  owner, not in this public repo.
-- **It already serves live production traffic with paying users.** Today it runs
-  several hand-managed Docker Compose projects behind a Caddy 2 edge container
-  that owns :80/:443:
-  - a Next.js app with its own Postgres 17 and several cron jobs (the paying app),
-  - two smaller web/API services (one image built by GitHub Actions and pulled by a cron job),
-  - an S3-compatible object store,
-  - a Prometheus + Grafana + node-exporter + cAdvisor monitoring stack,
-  - a memory "ballast" container that keeps the instance from being reclaimed as idle.
-
-  Their public hostnames live on `aexiz.in` and `shriemlabs.com` and must not change.
-  Host cron jobs include a weekly `docker system prune -af`, which would break
-  image-based rollback once Zyphron manages releases.
-- **DNS**: `megh.tech` stays on its current provider, untouched. `aexiz.in` and
-  `shriemlabs.com` are on Cloudflare (proxied). `zyphron.art` (bought 2026-12-04)
-  is moving to Cloudflare. **(owner)**
-- **Development machine:** owner's Mac, arm64 — same CPU architecture as the server.
+- **The first production install** is the maintainer's own. What it runs and where
+  is kept out of this repository; nothing in Zyphron is specific to it. What it
+  asks of the design: a small arm64 server that already serves live apps, some
+  with databases that must not restart, behind a Caddy that owns ports 80 and 443,
+  with cron jobs of its own.
 
 ## 3. Goals, non-goals, anti-goals
 
@@ -65,22 +46,21 @@ Pitch line: *Your own cloud, on your own server, with an SRE team built in.*
    workflow files. **(owner)**
 3. **Rule-based release safety**: blue-green, canary, rolling, load balancing,
    automatic rollback on health / error-rate / latency. No AI. **(owner)**
-4. **Domains**: every project at `<project>.zyphron.art` by default; any number of
-   extra domains on any domain the owner holds (megh.tech, aexiz.in,
-   shriemlabs.com, …), owner adds the DNS record, Zyphron verifies and issues
+4. **Domains**: every project at `<project>.zyphron.example` by default; any number of
+   extra domains on any domain the owner holds, owner adds the DNS record, Zyphron verifies and issues
    HTTPS. Existing apps keep their exact hostnames. **(owner)**
-5. **Never leave the dashboard** (`zyphron.art`): deploys, domains, logs, metrics,
+5. **Never leave the dashboard** (`zyphron.example`): deploys, domains, logs, metrics,
    rollbacks, tests. Server-level events and every automatic decision are
    **emailed and shown in the dashboard**. **(owner)**
 6. **Zero downtime for everything Zyphron does**: deploys, rollbacks, config and
    domain changes, scaling, migrating the existing apps in. **(owner + call on wording, see §4)**
-7. **"Own AWS"**: managed databases, S3-compatible buckets, scale-to-zero
+7. *Dropped 2026-12-28 (D19).* **"Own AWS"**: managed databases, S3-compatible buckets, scale-to-zero
    functions, queues, cache, cron, secrets, registry, logs/metrics/traces. **(owner)**
 8. **SRE layer**: incidents, uptime and SLOs, status page, outside-in monitoring,
    stress testing with generated traffic, chaos testing. **(owner)**
 9. **Resilience**: off-server encrypted backups with automated restore tests;
    rebuild the whole server from backups with one command; second free node later. **(owner accepted proposals)**
-10. **Zyphron deploys Zyphron**, reachable at `zyphron.zyphron.art`. **(owner)**
+10. **Zyphron deploys Zyphron**, reachable at `zyphron.zyphron.example`. **(owner)**
 11. **Everything in Go**, one binary. **(owner)**
 12. **Open source for everyone**: Linux amd64 and arm64, a one-command installer,
     any base domain, the common DNS providers, any S3-compatible or SFTP/local
@@ -112,27 +92,24 @@ Pitch line: *Your own cloud, on your own server, with an SRE team built in.*
 ## 4. Constraints
 
 - **Hardware**: every component must exist for linux/amd64 and linux/arm64 and
-  stay small. Reference install: 2 OCPU / 11 GB / ARM. Minimum supported
+  stay small. Minimum supported
   install: 1 vCPU / 2 GB with the "lite" profile (§7.10); 4 GB recommended.
   Builds and CI must never starve live apps.
 - **Supported hosts (v1)**: Ubuntu 22.04 / 24.04 and Debian 12 / 13 with Docker
   Engine; others best effort. **(call)**
-- **Always Free idle reclamation** (reference install only): Oracle may reclaim A1 instances whose CPU,
-  network and memory utilisation stay low over 7 days. Today a 2.6 GB memory ballast
-  container handles this. Zyphron must keep the instance above the threshold
-  (see §7.12).
+- **Idle reclamation**: some free tiers take back a machine that looks idle.
+  Zyphron can keep memory use above such a threshold (see §7.12).
 - **Live paying traffic**: all migration steps are reversible and rehearsed on a
   local replica first. Nothing touches the server until Phase 0 is done and tested.
 - **Uptime honesty**: "zero downtime" applies to changes Zyphron makes to
   stateless serving paths. Two things are explicitly *not* zero-downtime on a
   single node and must be scheduled and announced instead of hidden:
   (a) host reboots / provider maintenance; (b) restarting a single-instance stateful
-  service. On the reference install the owner has ruled (b) out entirely for the
-  existing stateful containers: they are adopted and never restarted by Zyphron
-  (§7.17). The second node (Phase 5) is the path beyond this.
+  service. (b) is ruled out entirely for existing
+  stateful containers: they are adopted and never restarted by Zyphron
+  (§7.17). The second node (Phase 4) is the path beyond this.
 - **No provider lock-in**: DNS providers are used only for DNS records
-  (wildcard certificate via DNS-01, optional proxy switch). The reference install
-  uses Cloudflare with a token scoped to its one zone, DNS edit only.
+  (wildcard certificate via DNS-01, optional proxy switch), with a token scoped to one zone, DNS edit only.
 - **Owner's attribution rule**: nothing Zyphron generates (commits, PR comments,
   check runs, docs) carries AI-tool attribution.
 
@@ -264,12 +241,12 @@ Release flow (executed by the agent, driven by the plan):
 - **GitHub App**, created from the dashboard with GitHub's app-manifest flow (owner
   clicks through on GitHub; Zyphron stores the app's private key encrypted).
   Fine-grained per-repo access; no personal access tokens.
-- Webhooks → `https://zyphron.art/api/github/webhook`, HMAC-verified, deduplicated
+- Webhooks → `https://zyphron.example/api/github/webhook`, HMAC-verified, deduplicated
   by delivery ID.
 - **Push to the deploy branch** (default: repo default branch) → pipeline:
   `checkout → test → build → push to zot → release (§7.4)`.
 - **Pull request opened/updated** → `checkout → test → build → preview environment`
-  at `pr-<n>-<project>.zyphron.art`; Zyphron posts the URL as a PR comment and a
+  at `pr-<n>-<project>.zyphron.example`; Zyphron posts the URL as a PR comment and a
   GitHub Deployment. **PR closed/merged** → preview torn down. A merge to the
   deploy branch is a push and deploys normally.
 - **Status reporting**: GitHub Check Runs for test and build (with summary and a
@@ -302,7 +279,7 @@ early with a clear message. Multi-arch builds (via QEMU) are an option, off by d
 
 ### 7.7 Domains and TLS **(owner)**
 
-- **Base domain is configurable** per install (`zyphron.art` on the reference
+- **Base domain is configurable** per install (`zyphron.example` on the reference
   install). Two DNS records: the base domain and `*.<base>` → server IP.
 - **Wildcard certificate** via DNS-01 when the DNS provider has an API. The custom
   Caddy build includes the common providers' modules (Cloudflare, Route 53,
@@ -312,10 +289,10 @@ early with a clear message. Multi-arch builds (via QEMU) are an option, off by d
   50 new certificates per domain per week, shown in the dashboard).
 - **Quick start without a domain**: `<project>.<ip>.sslip.io` names, so a fresh
   install works before any DNS is set up.
-  Names stay one level deep (`pr-42-app.zyphron.art`, not `pr-42.app.zyphron.art`).
-- `zyphron.art` = dashboard; project `zyphron` also answers at `zyphron.zyphron.art`.
+  Names stay one level deep (`pr-42-app.zyphron.example`, not `pr-42.app.zyphron.example`).
+- `zyphron.example` = dashboard; project `zyphron` also answers at `zyphron.zyphron.example`.
 - **Custom domains**: owner adds a hostname to a project; Zyphron shows the exact
-  record (CNAME to `<project>.zyphron.art`, or A to the IP for apex domains),
+  record (CNAME to `<project>.zyphron.example`, or A to the IP for apex domains),
   polls DNS until it resolves to the server (or to Cloudflare's proxy, detected),
   then issues a certificate (HTTP-01/TLS-ALPN via Caddy on-demand TLS with an
   `ask` endpoint that only allows registered hostnames). Several domains per project.
@@ -335,6 +312,8 @@ early with a clear message. Multi-arch builds (via QEMU) are an option, off by d
 - Public API documented (OpenAPI), used by dashboard and CLI alike.
 
 ### 7.9 Managed services ("own AWS") **(owner; engines are calls)**
+
+**Dropped 2026-12-28 (D19); kept for the record.**
 
 Each is a service template (image, volumes, health, backup hook, connection info
 injected into linked projects as env vars):
@@ -381,8 +360,8 @@ Database branching (copy a DB for testing) is a later item. **(call)**
   automatically when signals recover; one email per state change, not per signal.
 - **Uptime / SLOs**: per-service availability and latency SLOs, error budgets,
   monthly report.
-- **Status page**: `status.zyphron.art` (public, opt-in per project).
-- **Outside-in**: **Gatus** on a free OCI AMD micro instance probes public
+- **Status page**: `status.zyphron.example` (public, opt-in per project).
+- **Outside-in**: **Gatus** on a second small machine probes public
   endpoints and reports into Zyphron (and emails directly if the main server is
   unreachable).
 - **Stress testing**: **k6** runs from the dashboard (target, rate, duration),
@@ -399,15 +378,10 @@ Database branching (copy a DB for testing) is a later item. **(call)**
 - **OOM rule**: if a service is OOM-killed ≥ 3 times in 30 min and the host has
   headroom, raise its limit by one step (up to a per-service max) and notify;
   otherwise open an incident.
-- **Ballast manager** (optional, off by default; on for the reference install,
-  where it replaces the ballast container): keeps host memory utilisation above
-  Oracle's idle threshold by holding `max(0, floor − real usage)`; shrinks
-  automatically as real usage grows; released immediately under memory pressure.
-  Oracle's docs (checked 2026-12-04) deem an Always Free instance idle when, over
-  7 days, CPU p95 is below 20%; the docs also list network and, for A1, memory
-  below 20%, and an instance is idle only when all apply — so holding memory
-  above 20% is enough. **(builder: re-read the current Always Free doc before
-  replacing the existing ballast container.)**
+- **Ballast manager** (optional, off by default): keeps host memory utilisation
+  above a provider's idle threshold by holding `max(0, floor − real usage)`;
+  shrinks automatically as real usage grows; released immediately under memory
+  pressure.
 
 ### 7.13 Self-deploy and the keeper **(owner idea; mechanics call)**
 
@@ -424,8 +398,7 @@ Database branching (copy a DB for testing) is a later item. **(call)**
 ### 7.14 Backups and disaster recovery **(owner accepted)**
 
 - **restic** to any S3-compatible store (AWS S3, Cloudflare R2, Backblaze B2,
-  OCI Object Storage, Garage, MinIO), SFTP, or a local disk; encrypted. The
-  reference install uses OCI Object Storage (Always Free 20 GB). What: Zyphron Postgres dump, `/etc/zyphron`, agent plan, Caddy cert
+  Garage, MinIO), SFTP, or a local disk; encrypted. What: Zyphron Postgres dump, `/etc/zyphron`, agent plan, Caddy cert
   storage, managed-database logical dumps, named volumes marked for backup.
   Schedules and retention per item; usage vs any configured quota is shown and alerted.
 - **Weekly automated restore test**: restore the latest DB dumps into throwaway
@@ -445,7 +418,7 @@ Database branching (copy a DB for testing) is a later item. **(call)**
   Docker networks; per-project networks, opt-in links between projects.
 - Webhook HMAC, CSRF protection, rate-limited login, audit log of every action
   (owner and automatic).
-- Cloudflare token scoped to `zyphron.art` DNS only; GitHub App per-repo; all
+- Cloudflare token scoped to `zyphron.example` DNS only; GitHub App per-repo; all
   credentials encrypted at rest.
 - No default passwords anywhere (the old repo had `zyphron_secret` /
   `admin@example.com` defaults).
@@ -459,8 +432,7 @@ to secrets), preview settings. Compose files are imported into the same model.
 ### 7.17 Adopted containers **(owner: never restart them; mechanics call)**
 
 A first-class resource type for containers Zyphron did not create and must not
-recreate (the reference install's Postgres and object store; any user's
-existing stateful containers).
+recreate: a user's existing databases and object stores.
 
 - **Identity**: container ID, plus Compose project/service labels and name to
   recognise it. Zyphron records its full spec (image digest, env, mounts,
@@ -480,7 +452,7 @@ existing stateful containers).
 - **Disaster recovery**: a rebuilt server has no original container, so
   `zyphron restore` recreates it from the recorded spec and restores its data from
   backup (DR is downtime anyway).
-- **Later zero-downtime exit** (optional, Phase 5): logical replication into a
+- **Later zero-downtime exit** (optional, Phase 4): logical replication into a
   Zyphron-managed database on the second node, then a switchover.
 
 ### 7.18 Open-source distribution **(owner: support everyone; details call)**
@@ -488,7 +460,7 @@ existing stateful containers).
 - **Releases**: GoReleaser builds for linux amd64/arm64 (server + agent) and
   macOS/Linux/Windows (CLI); signed checksums (cosign); container images on GHCR;
   a custom Caddy image per release.
-- **Installer**: `curl -fsSL https://zyphron.art/install.sh | sh` checks the OS,
+- **Installer**: `curl -fsSL https://zyphron.example/install.sh | sh` checks the OS,
   offers to install Docker Engine, installs the binary and systemd unit, starts the
   system components with the chosen profile, and prints the setup URL and a
   one-time token. The same steps are documented for people who don't pipe to a shell.
@@ -496,7 +468,7 @@ existing stateful containers).
   (SMTP or Resend), backup target, GitHub App.
 - **Profiles**: `lite` (≥ 2 GB RAM: no Jaeger, smaller retention, VictoriaLogs only
   for logs+metrics where possible) and `full`. Existing Prometheus/Grafana can be
-  adopted instead of bundled ones (reference install).
+  adopted instead of bundled ones.
 - **Upgrades**: `zyphron upgrade` (stable/beta channels), using the keeper path.
 - **Project hygiene**: licence, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY (private
   vulnerability reporting), docs site, issue templates.
@@ -505,8 +477,8 @@ existing stateful containers).
 
 ## 8. Migrating the existing apps in (zero downtime)
 
-Order **(call)**: edge handover → monitoring stack → object store → the two
-smaller services → **the paying app last**. Every step is rehearsed on a local replica of the
+Order **(call)**: edge handover → stateless apps → **apps with databases
+and customers last**. Every step is rehearsed on a local replica of the
 server (Ubuntu 22.04 arm64 VM with the same Compose projects and dummy data).
 
 1. **Edge handover.** Start Zyphron's Caddy with the existing site configs
@@ -515,29 +487,24 @@ server (Ubuntu 22.04 arm64 VM with the same Compose projects and dummy data).
    ports 80/443 atomically with a firewall redirect rule (nftables/iptables
    PREROUTING to the new Caddy), verify, then stop the old edge container and
    normalise. Existing connections finish on the old Caddy. Rollback = delete the
-   redirect rule. **(call; builder verifies this is gap-free under load, with OCI's
-   host firewall, and documents the exact commands. The host's nat PREROUTING
-   chain currently holds only Docker's jump, so a redirect inserted before it wins;
-   the alternate ports are not reachable from outside because the INPUT chain
-   rejects everything but 22/80/443.)**
-2. **Stateless apps** (Grafana and the two smaller services): Zyphron creates the project
+   redirect rule. **(call; builder verifies this is gap-free under load, with a
+   host firewall in place, and documents the exact commands.)**
+2. **Stateless apps** : Zyphron creates the project
    with the same image, env and volumes, starts the new container on the edge
    network, Caddy shifts the hostname's upstream from old to new (blue-green),
    watch period, then the old Compose project is stopped and its directory archived.
-3. **Stateful services** (the paying app's Postgres, the object store): **adopted
+3. **Stateful services** (databases, object stores): **adopted
    permanently, never restarted by Zyphron** (owner decision, §7.17). Moving the
    object store to Garage later is not a restart: it is a new Garage service, a
    data sync and a blue-green switch of the hostname, then the adopted container
    is retired.
-4. **The paying app**: app via step 2, DB via step 3, its cron jobs become
+4. **Apps with a database**: app via step 2, DB via step 3, its cron jobs become
    Zyphron cron jobs, its backup becomes a Zyphron off-server backup.
-5. **Host cleanup**: host crontab emptied (the prune job and the image-pull job
-   removed only once their replacements run), the ballast container replaced by
-   the ballast manager.
-- **Before the handover (Phase 1 staging)**: there is no second server, so Phase 1
-  runs on the reference server behind the existing edge. One new site file is
+5. **Host cleanup**: host crontab emptied once the replacements run.
+- **Before the handover (Phase 1 staging)**: without a second server, Phase 1
+  runs on the same server behind the existing edge. One new site file is
   added to the current Caddy (graceful reload, other sites untouched) that
-  terminates TLS for `zyphron.art` and `*.zyphron.art` with on-demand certificates
+  terminates TLS for `zyphron.example` and `*.zyphron.example` with on-demand certificates
   (allowed only for names Zyphron registers, via an `ask` endpoint) and proxies
   them to Zyphron's Caddy on a loopback port. Zyphron runs under strict CPU and
   memory caps. Removing the file undoes it. During development, GitHub webhooks
@@ -550,11 +517,10 @@ server (Ubuntu 22.04 arm64 VM with the same Compose projects and dummy data).
 | Phase | Scope | Done when |
 |---|---|---|
 | **0. Foundation** | Licence and project hygiene; Go module and repo layout; Go CI (GitHub Actions, amd64 + arm64) with tests; release pipeline (GoReleaser) and installer skeleton; local replica VM; agent reconcile loop; system components; Postgres state; Caddy integration; owner login; off-server backups + restore test; edge handover rehearsed | on the replica: agent reconciles a hand-written plan, survives server down, restores from backup; edge handover gap-free under k6 |
-| **1. Deploy + release + CI/CD** | GitHub App, pipelines, tests, builds, previews, zot, strategies, analysis + auto-rollback, domains + TLS, notifications (email + feed), resource rules, dashboard core, CLI, self-deploy + keeper; staging on the reference server behind the existing edge (§8); a minimal outside-in check | a push deploys via canary; a deliberately broken push is auto-rolled back with an email showing why; Zyphron deploys itself at `zyphron.zyphron.art` |
+| **1. Deploy + release + CI/CD** | GitHub App, pipelines, tests, builds, previews, zot, strategies, analysis + auto-rollback, domains + TLS, notifications (email + feed), resource rules, dashboard core, CLI, self-deploy + keeper; staging behind the existing edge (§8); a minimal outside-in check | a push deploys via canary; a deliberately broken push is auto-rolled back with an email showing why; Zyphron deploys itself at `zyphron.zyphron.example` |
 | **2. Migration** | §8 on the real server, including adopted containers (§7.17) | every existing hostname served via Zyphron with zero failed requests during cutovers; host crontab empty; no hand-managed Compose project left |
-| 3. Own AWS | managed DBs, Garage buckets (existing object store → Garage), functions, queues, cron UI, DB branching | — |
-| 4. SRE layer | full incidents, SLOs, status page, Gatus, tracing, stress, chaos | — |
-| 5. High availability | second free A1 node, multi-node agent, rebuild-from-scratch drill | — |
+| 3. Autopilot | autoscaling, strategy picked by rule, test requests during a release, limits sized from use, SLOs and error budgets, logs, status page, Gatus, tracing, stress, chaos | — |
+| 4. Up to five servers | one-command rebuild, multi-node agent, one dashboard, standby | — |
 
 **Version 1 = Phases 0–2.** **(call)**
 
@@ -585,18 +551,15 @@ integration tests on the replica VM), plan wire format.
 - **Edge handover** is the riskiest single step; it is rehearsed and reversible.
 - **Garage, VictoriaLogs, zot** are younger projects than their famous
   counterparts; each is replaceable behind Zyphron's own interfaces.
-- **Oracle idle reclamation** rules can change; the ballast manager is configurable.
+- **Idle reclamation** rules can change; the ballast manager is configurable.
 
 ## 13. Review notes (2026-12-04)
 
 A builder read this design cold. Their questions, sorted:
 
 **Settled by facts or by the designer (calls):**
-- *Off-server backup size vs the 20 GB free tier*: measured 2026-12-04, the paying
-  app's database is ~41 MB and the object store ~0.5 MB, so restic to OCI Object
-  Storage fits the free tier with large margin. No paid storage needed.
-- *Outside-in alerting in v1*: a minimal external check (Gatus on a separate free
-  instance, probing `zyphron.art` and each public hostname, emailing directly)
+- *Outside-in alerting in v1*: a minimal external check (Gatus on a separate
+  machine, probing the dashboard and each public hostname, emailing directly)
   moves into Phase 1, so a whole-server outage is noticed from v1 on. **(call)**
 - *Builds of the migrated apps*: Phase 2 only requires that existing apps are
   served and released through Zyphron. Each app starts from its current image
@@ -604,11 +567,9 @@ A builder read this design cold. Their questions, sorted:
   Zyphron's own pipeline happens per app afterwards. **(call)**
 
 **Answered by the owner (2026-12-04):**
-1. *Where Phase 1 runs*: there is no second large free server. Phase 1 runs on
-   the reference server behind the existing edge (§8, "Before the handover").
+1. *Where Phase 1 runs*: on the same server, behind the existing edge (§8, "Before the handover").
 2. *Restart of stateful containers*: **no**. They are adopted permanently and
    never restarted by Zyphron (§7.17).
 3. *Owner-only or installable by others*: **open source, installable by anyone**,
    all supported platforms (§7.18). The licence is still to be chosen.
-4. *Which app has paying traffic*: the Next.js app with its own Postgres
-   (confirmed). It migrates last.
+4. *Order*: apps with customers and databases move last.

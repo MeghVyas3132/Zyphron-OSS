@@ -108,7 +108,7 @@ func canaryPlan() plan.Plan {
 		Services: []plan.Service{{Project: "demo", Name: "web", Port: 8080, Strategy: plan.StrategyCanary, Release: &pol,
 			Stable:    &plan.Version{ReleaseID: "r1", Container: plan.Container{Image: "web:1", Networks: []string{"zyphron"}}},
 			Candidate: &plan.Version{ReleaseID: "r2", Container: plan.Container{Image: "web:2", Networks: []string{"zyphron"}}}}},
-		Routes: []plan.Route{{Hosts: []string{"demo.zyphron.art"}, Upstreams: []plan.Upstream{{Service: "demo-web", Port: 8080, Weight: 1}}}},
+		Routes: []plan.Route{{Hosts: []string{"demo.zyphron.example"}, Upstreams: []plan.Upstream{{Service: "demo-web", Port: 8080, Weight: 1}}}},
 	}
 }
 

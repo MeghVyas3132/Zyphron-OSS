@@ -58,5 +58,5 @@ and spec) and the findings fixed. Where the build differs from the text below:
 
 ## Not in this plan (gates or later)
 
-- Running any step on the reference server; reading its Caddyfile or Compose files.
-- Garage (Phase 3).
+- Running any step on the production server; reading its Caddyfile or Compose files.
+- Garage (since dropped, D19).

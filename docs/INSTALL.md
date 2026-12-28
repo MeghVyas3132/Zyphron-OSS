@@ -1,6 +1,6 @@
 # Installing Zyphron
 
-> Status (2026-12-28): v0.2.0 is the first public release. It has not run in production
+> Status (2026-12-28): v0.2.1 is the first public release. It has not run in production
 > yet, so try it on a server you can afford to rebuild.
 
 Servers: Linux amd64 or arm64 with Docker Engine and systemd; 2 GB RAM minimum
@@ -208,8 +208,8 @@ they are back.
 
 ### Ballast (hosts that reclaim idle machines)
 
-Some free tiers reclaim a machine that looks idle (Oracle's Always Free: CPU,
-network and memory use all under 20 % over a week). With
+Some free tiers reclaim a machine that looks idle (CPU,
+network and memory use all under some percentage for a week). With
 `ZYPHRON_BALLAST_FLOOR_PERCENT=25` in `/etc/zyphron/agent.env`, the agent holds memory up to
 25 % of the total in one container, `zyphron-ballast`, which shrinks as your
 apps use more, goes away below 10 % available, and is the first thing the
@@ -275,7 +275,7 @@ stored encrypted with the master key (`/etc/zyphron/secrets/master.key`).
 
 ```sh
 sudo zyphron agent upgrade                    # to the version the server runs
-sudo zyphron agent upgrade --version v0.2.0
+sudo zyphron agent upgrade --version v0.2.1
 ```
 
 It downloads the release from where the install did (GitHub, or the mirror

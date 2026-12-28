@@ -26,7 +26,7 @@ var (
 
 // Base is install-wide configuration.
 type Base struct {
-	Domain          string       // base domain, e.g. zyphron.art; "" uses sslip.io names under PublicIP
+	Domain          string       // base domain, e.g. zyphron.example; "" uses sslip.io names under PublicIP
 	PublicIP        netip.Addr   // the server's public address (quick start without a domain)
 	OtherIPs        []netip.Addr // its further public addresses (dual stack): custom domains may point at any
 	Network         string       // Caddy's network; each project gets its own next to it (ProjectNetwork)

@@ -75,7 +75,7 @@ The roadmap put "dashboard" in 1c. The dashboard's look is an owner gate (it is 
   - the Cloudflare token;
   - the machine the watcher runs on;
   - pushing the Caddy and server images to a public registry, which happens on a tag;
-  - the staging site file on the reference server;
+  - the staging site file on the production server;
   - every step on the production server.
 
 ## Review Focus
@@ -441,7 +441,7 @@ The Phase 1a ruling deferred this. A rollback during `BlueGreenHold`, while the 
   - `deploy/system.yaml` (profile tags on components)
   - `docs/INSTALL.md`, `docs/DEVELOPMENT.md`, `docs/ROADMAP.md`, `docs/PROGRESS.md`
 - Create:
-  - `deploy/staging/README.md` and `deploy/staging/zyphron-staging.caddy` (the one site file for the reference server's existing edge; applying it is an owner gate)
+  - `deploy/staging/README.md` and `deploy/staging/zyphron-staging.caddy` (the one site file for the production server's existing edge; applying it is an owner gate)
   - `test/e2e/selfdeploy_integration_test.go`
   - `test/e2e/tls_integration_test.go`
 - Test: the two end-to-end tests.

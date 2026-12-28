@@ -12,7 +12,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
-var base = Base{Domain: "zyphron.art", Network: "zyphron", DefaultMemoryMB: 256}
+var base = Base{Domain: "zyphron.example", Network: "zyphron", DefaultMemoryMB: 256}
 
 func web(stable, candidate string) Service {
 	s := Service{Name: "web", Port: 8080, Env: map[string]string{"A": "1"}, MemoryMB: 512, HealthPath: "/healthz"}
@@ -53,7 +53,7 @@ func TestCompileFirstDeploy(t *testing.T) {
 	if !slices.Equal(p.ProjectNetworks, []string{"zyphron-app-demo"}) {
 		t.Fatalf("project networks = %v", p.ProjectNetworks)
 	}
-	if len(p.Routes) != 1 || p.Routes[0].Hosts[0] != "demo.zyphron.art" || p.Routes[0].HealthPath != "/healthz" ||
+	if len(p.Routes) != 1 || p.Routes[0].Hosts[0] != "demo.zyphron.example" || p.Routes[0].HealthPath != "/healthz" ||
 		p.Routes[0].Upstreams[0] != (plan.Upstream{Service: "demo-web", Port: 8080, Weight: 1}) {
 		t.Fatalf("routes = %+v", p.Routes)
 	}
@@ -96,9 +96,9 @@ func TestCompileHostnamesOneLabelDeep(t *testing.T) {
 		hosts[r.Upstreams[0].Service] = r.Hosts
 	}
 	want := map[string][]string{
-		"demo-web":    {"demo.zyphron.art"},
-		"demo-api":    {"api-demo.zyphron.art", "api.example.com"},
-		"zyphron-web": {"zyphron.zyphron.art"},
+		"demo-web":    {"demo.zyphron.example"},
+		"demo-api":    {"api-demo.zyphron.example", "api.example.com"},
+		"zyphron-web": {"zyphron.zyphron.example"},
 	}
 	if len(hosts) != len(want) {
 		t.Fatalf("routes = %v", hosts)
@@ -108,7 +108,7 @@ func TestCompileHostnamesOneLabelDeep(t *testing.T) {
 			t.Fatalf("%s hosts = %v, want %v", svc, hosts[svc], h)
 		}
 		for _, name := range h {
-			if strings.HasSuffix(name, ".zyphron.art") && strings.Count(strings.TrimSuffix(name, ".zyphron.art"), ".") != 0 {
+			if strings.HasSuffix(name, ".zyphron.example") && strings.Count(strings.TrimSuffix(name, ".zyphron.example"), ".") != 0 {
 				t.Fatalf("%s is more than one label under the base domain", name)
 			}
 		}
@@ -183,11 +183,11 @@ func TestPreviewHostOneLabelDeep(t *testing.T) {
 		hosts[r.Upstreams[0].Service] = r.Hosts
 	}
 	want := map[string][]string{
-		"shop-web":      {"shop.zyphron.art"},
-		"shop-api":      {"api-shop.zyphron.art"},
-		"shop-pr12-web": {"pr-12-shop.zyphron.art"},
-		"shop-pr12-api": {"pr-12-api-shop.zyphron.art"},
-		"shop-pr7-web":  {"pr-7-shop.zyphron.art"},
+		"shop-web":      {"shop.zyphron.example"},
+		"shop-api":      {"api-shop.zyphron.example"},
+		"shop-pr12-web": {"pr-12-shop.zyphron.example"},
+		"shop-pr12-api": {"pr-12-api-shop.zyphron.example"},
+		"shop-pr7-web":  {"pr-7-shop.zyphron.example"},
 	}
 	if len(hosts) != len(want) {
 		t.Fatalf("routes = %v", hosts)
@@ -196,11 +196,11 @@ func TestPreviewHostOneLabelDeep(t *testing.T) {
 		if !slices.Equal(hosts[svc], h) {
 			t.Fatalf("%s hosts = %v, want %v", svc, hosts[svc], h)
 		}
-		if strings.Count(strings.TrimSuffix(h[0], ".zyphron.art"), ".") != 0 {
+		if strings.Count(strings.TrimSuffix(h[0], ".zyphron.example"), ".") != 0 {
 			t.Fatalf("%s is more than one label under the base domain", h[0])
 		}
 	}
-	if got := PreviewHost(Project{Name: "shop", Services: []Service{w, api}}, api, 12, base); got != "pr-12-api-shop.zyphron.art" {
+	if got := PreviewHost(Project{Name: "shop", Services: []Service{w, api}}, api, 12, base); got != "pr-12-api-shop.zyphron.example" {
 		t.Fatalf("PreviewHost = %q", got)
 	}
 }
@@ -262,7 +262,7 @@ func TestHostQuickStartUsesSSLIP(t *testing.T) {
 	if got := (Base{PublicIP: netip.MustParseAddr("2001:db8::7")}).Host("shop"); got != "shop.2001-db8--7.sslip.io" {
 		t.Fatalf("v6: %q", got)
 	}
-	if got := (Base{Domain: "zyphron.art", PublicIP: netip.MustParseAddr("203.0.113.7")}).Host("shop"); got != "shop.zyphron.art" {
+	if got := (Base{Domain: "zyphron.example", PublicIP: netip.MustParseAddr("203.0.113.7")}).Host("shop"); got != "shop.zyphron.example" {
 		t.Fatalf("with a domain: %q", got)
 	}
 	proj := Project{Name: "shop", Services: []Service{{Name: "web", Port: 80, Stable: &Release{ID: "r1", Image: "web:1"}}}}
@@ -364,7 +364,7 @@ func TestServerProjectAlwaysBlueGreen(t *testing.T) {
 	if len(p.Services) != 1 || !p.Services[0].SelfDeploy || p.Services[0].EffectiveStrategy() != plan.StrategyBlueGreen {
 		t.Fatalf("service %+v", p.Services)
 	}
-	if hosts := p.Routes[0].Hosts; !slices.Contains(hosts, "zyphron.art") || !slices.Contains(hosts, "zyphron.zyphron.art") {
+	if hosts := p.Routes[0].Hosts; !slices.Contains(hosts, "zyphron.example") || !slices.Contains(hosts, "zyphron.zyphron.example") {
 		t.Fatalf("hosts %v", hosts)
 	}
 }
@@ -443,11 +443,11 @@ func TestHostClashes(t *testing.T) {
 			owners[h] = append(owners[h], r.Upstreams[0].Service)
 		}
 	}
-	if got := owners["api-x.zyphron.art"]; len(got) != 1 || got[0] != "x-api" {
-		t.Fatalf("api-x.zyphron.art routed to %v", got)
+	if got := owners["api-x.zyphron.example"]; len(got) != 1 || got[0] != "x-api" {
+		t.Fatalf("api-x.zyphron.example routed to %v", got)
 	}
 	c := HostClashes(snap, base)
-	if len(c) != 1 || c[0].Host != "api-x.zyphron.art" || c[0].Kept != "x-api" || c[0].Dropped != "api-x-web" {
+	if len(c) != 1 || c[0].Host != "api-x.zyphron.example" || c[0].Kept != "x-api" || c[0].Dropped != "api-x-web" {
 		t.Fatalf("clashes %+v", c)
 	}
 }

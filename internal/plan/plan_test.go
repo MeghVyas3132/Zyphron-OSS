@@ -83,7 +83,7 @@ func TestValidateRejects(t *testing.T) {
 
 func TestValidateAcceptsLeadingWildcardAndAllowedRestarts(t *testing.T) {
 	p := minimal()
-	p.Routes[0].Hosts = []string{"*.zyphron.art", "zyphron.art"}
+	p.Routes[0].Hosts = []string{"*.zyphron.example", "zyphron.example"}
 	for _, r := range []string{"", "no", "unless-stopped", "always", "on-failure"} {
 		p.Containers[0].Restart = r
 		if err := p.Validate(); err != nil {

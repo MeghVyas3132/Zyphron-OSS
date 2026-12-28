@@ -4,7 +4,7 @@
 #   edge.sh <handover.sh> <visitor binary>
 #
 # For a throwaway machine only (a VM, Docker-in-Docker): it takes ports 80 and
-# 443 and replaces the firewall's INPUT chain with the reference server's
+# 443 and replaces the firewall's INPUT chain with a strict cloud image's
 # (22, 80 and 443 open). Visitors live in a network namespace with addresses of
 # their own, so they arrive from outside, through the firewall.
 set -euo pipefail
@@ -110,6 +110,26 @@ slow_answered() { # what
   echo "ok: $1: slow requests are answered"
 }
 
+# A visitor whose port the kernel still takes for an open connection to a Caddy
+# that let go of its sites (it misses a reset now and then): not refused.
+remembered() { # NAME: the Caddy
+  local ip
+  ip=$(docker inspect -f '{{range $n, $e := .NetworkSettings.Networks}}{{if ne $n "zy-reh-app"}}{{$e.IPAddress}}{{end}}{{end}}' "$1")
+  conntrack -D -p tcp -s $C4 --sport 30443 >/dev/null 2>&1 || true
+  conntrack -I -p tcp -s $C4 -d $V4 --sport 30443 --dport 443 --dst-nat "$ip" \
+    --state ESTABLISHED -u ASSURED,SEEN_REPLY -t 300 >/dev/null 2>&1 || fail "cannot plant a connection to $1"
+  (
+    until [[ $(docker exec "$1" wget -q -T 1 -O /dev/null http://127.0.0.1/ 2>&1) == *refused* ]]; do sleep 0.1; done
+    ip netns exec visitor curl -skS -m 15 --local-port 30443 --resolve "edge.test:443:$V4" -w ' %{http_code} after %{time_total}s' https://edge.test/ >"$work/reused" 2>&1
+  ) &
+  reused=$!
+}
+remembered_answered() { # what
+  wait "$reused" || true
+  grep -q ' 200 after' "$work/reused" || fail "$1: a visitor who used a port again was refused: $(cat "$work/reused")"
+  echo "ok: $1: a port used again is answered:$(sed 's/.* 200//' "$work/reused")"
+}
+
 ip netns exec visitor "$VISITOR" -host edge.test -v4 $V4 -v6 $V6 -from4 $C4 -from6 $C6 -live "$work/live" >"$work/result" 2>&1 &
 load=$!
 everyone() { # who: every client was last answered by it, and nobody failed
@@ -166,12 +186,16 @@ everyone new "finished: Zyphron's Caddy owns 80 and 443"
 # killed one does not tell HTTP/3 visitors to reconnect.)
 slow_visitors
 "$HANDOVER" switch
+remembered zyphron-caddy
 "$HANDOVER" drain
 docker stop -t 20 zyphron-caddy >/dev/null && docker rm zyphron-caddy >/dev/null && zyphron_caddy "${beside[@]}"
+remembered_answered "drain"
 slow_answered "drain"
 docker start old-edge >/dev/null
 slow_visitors
+remembered zyphron-caddy-handover
 "$HANDOVER" finish
+remembered_answered "finish"
 slow_answered "finish"
 no_rules || fail "the undo left rules"
 everyone old "undone: the old edge serves again"
