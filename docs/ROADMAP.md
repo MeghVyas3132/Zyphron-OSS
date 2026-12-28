@@ -1,7 +1,7 @@
 # Zyphron — Roadmap
 
 Version 1 = phases 0–2. Status as of 2026-12-27: **Phases 0 and 1 done; Phase 2's tools built
-(the migration on the reference server is next). First public release: v0.2.1**.
+(the first migration of a production server is next). First public release: v0.2.1**.
 
 ## Phase 0 — Foundation ✅ (2026-12-04)
 - Licence and project hygiene (CONTRIBUTING, CODE_OF_CONDUCT, SECURITY).
@@ -37,17 +37,16 @@ update themselves, OpenAPI document).
   Check Runs and Deployments on GitHub.
 - BuildKit builds, framework detection, Railpack fallback, zot registry with retention.
 - Blue-green, canary, rolling; per-version analysis; automatic rollback; post-release watch.
-- Domains: wildcard `*.zyphron.art`, custom domains with verification.
+- Domains: wildcard `*.zyphron.example`, custom domains with verification.
 - Email + dashboard notifications; resource rules; dashboard and CLI core.
 - Self-deploy with the agent as keeper.
 - A minimal outside-in check, so a whole-server outage is noticed from v1 on.
-- Staging on the reference server behind its existing edge (one added site file,
+- Staging on a server behind its existing edge (one added site file,
   removable), since there is no second server.
 - DNS providers, `sslip.io` quick start, `lite`/`full` profiles, first-run wizard.
 
 **Done when:** a push deploys through a canary; a deliberately broken push is
-rolled back automatically with an email showing why; Zyphron deploys itself at
-`zyphron.zyphron.art`.
+rolled back automatically with an email showing why; Zyphron deploys itself.
 
 ## Phase 2 — Migration
 Tools ✅ 2026-12-08 ([plan](plans/2026-12-08-phase-2-migration.md), [runbook](MIGRATION.md)): adopted
@@ -65,7 +64,7 @@ decided and the runbook passes on a replica VM (2026-12-26). Left: the migration
 - Its cron jobs and backups moved into Zyphron; host cron and hand-managed
   Compose projects retired.
 
-**Done when:** every app on the reference server is served through Zyphron, its
+**Done when:** every app on the first production server is served through Zyphron, its
 stateful containers are adopted without a restart, nothing is managed by hand,
 and a fresh amd64 and arm64 server can be installed with one command.
 
@@ -105,7 +104,7 @@ host upkeep checks, cleanup, the weekly report.
   VictoriaLogs, Jaeger and Grafana, installed, connected and limited by Zyphron.
 - [ ] **3.10 Outside view.** Status page, stress and chaos testing.
 
-**Go-live on the reference server** (finishes phase 2): a full simulation first, then
+**Go-live on a first production server** (finishes phase 2): a full simulation first, then
 stage by stage, each with the owner's yes. Needs 3.1 to 3.3; the rest can follow on
 the running server.
 

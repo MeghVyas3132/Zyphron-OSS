@@ -7,7 +7,7 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
 - **Decided:** one Go binary with three roles: `server`, `agent` and the CLI.
 - **Considered:** (A) keep the TypeScript stack and let the API drive Docker;
   (B) TypeScript control plane plus a Go node agent.
-- **Why:** one language and one artifact; low memory on a 2-CPU / 11 GB ARM
+- **Why:** one language and one artifact; low memory on a small ARM
   server; the same language as Docker, Caddy, Prometheus and OpenTelemetry. Most of
   the TypeScript services described features without executing them (only the
   builder, deployer and stress-test services touched Docker), so less is lost
@@ -41,13 +41,13 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   reported with the numbers that triggered it.
 - **Why:** predictable, explainable, testable.
 
-## D6. Own domain: `zyphron.art` (2026-12-04)
-- **Decided:** on the reference install, projects default to `<project>.zyphron.art`; the dashboard is at
-  `zyphron.art`; Zyphron's self-deployed project answers at `zyphron.zyphron.art`.
+## D6. One base domain per install (2026-12-04)
+- **Decided:** projects default to `<project>.<base domain>`; the dashboard is at
+  the base domain itself.
 - **Why:** one wildcard DNS record and one wildcard certificate cover every
   project and preview; the owner's other domains are untouched and mapped per project.
 - **Consequence:** project and preview names stay one label deep
-  (`pr-42-app.zyphron.art`) so that Cloudflare's free certificate still covers
+  (`pr-42-app.<base domain>`) so that Cloudflare's free certificate still covers
   them when the proxy is on.
 
 ## D7. DNS providers for DNS only; Cloudflare proxy off by default (2026-12-04)
@@ -99,7 +99,7 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
 
 ## D14. Phase 1 staging behind the existing edge (2026-12-04)
 - **Decided:** with no second server available, Zyphron's own hostnames are
-  served on the reference server through one added site file in the existing
+  served on the same server through one added site file in the existing
   Caddy (graceful reload, other sites untouched, removable), until the edge
   handover in Phase 2. Zyphron runs under strict CPU and memory caps.
 - **Considered:** handing over the edge at the end of Phase 0 (riskier, earlier);

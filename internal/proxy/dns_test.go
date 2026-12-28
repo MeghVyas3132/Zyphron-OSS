@@ -9,7 +9,7 @@ import (
 
 func wildcardOptions() Options {
 	return Options{AutoHTTPS: true, ACME: ACME{Email: "ops@example.com"},
-		Wildcard: &Wildcard{Domain: "zyphron.art", DNS: DNSProvider{Name: "cloudflare"}}}
+		Wildcard: &Wildcard{Domain: "zyphron.example", DNS: DNSProvider{Name: "cloudflare"}}}
 }
 
 // The base domain and its subdomains get one wildcard certificate by DNS-01;
@@ -41,7 +41,7 @@ func TestWildcardPolicyComesFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	ps := c.Apps.TLS.Automation.Policies
-	if len(ps) != 2 || strings.Join(ps[0].Subjects, ",") != "*.zyphron.art,zyphron.art" || ps[0].OnDemand ||
+	if len(ps) != 2 || strings.Join(ps[0].Subjects, ",") != "*.zyphron.example,zyphron.example" || ps[0].OnDemand ||
 		len(ps[1].Subjects) != 0 || !ps[1].OnDemand {
 		t.Fatalf("policies %+v", ps)
 	}

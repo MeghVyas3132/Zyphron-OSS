@@ -45,7 +45,7 @@ for a single-company maintainer base, no adopters and early maturity.
    `SECURITY.md`, `CONTRIBUTING.md`, DCO sign-off on commits, a public roadmap ✅.
 2. **First release** (end of Phase 1–2): signed releases, docs site, install
    guide → open the CNCF Landscape PR.
-3. **Adoption**: real installs beyond the reference server, issues and PRs from
+3. **Adoption**: real installs beyond the first, issues and PRs from
    other people, at least one co-maintainer from another organization; an
    `ADOPTERS.md`; an OpenSSF Scorecard and Best Practices badge.
 4. **Sandbox application** when the repo is mature (well past six months of

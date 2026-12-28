@@ -109,31 +109,31 @@ func TestBaseFromFlags(t *testing.T) {
 	if err != nil || b.Host("shop") != "shop.203-0-113-7.sslip.io" {
 		t.Fatalf("quick start: %q, %v", b.Host("shop"), err)
 	}
-	b, err = baseFrom("zyphron.art", true, "203.0.113.7")
-	if err != nil || b.Host("shop") != "shop.zyphron.art" || b.PublicIP.String() != "203.0.113.7" {
+	b, err = baseFrom("zyphron.example", true, "203.0.113.7")
+	if err != nil || b.Host("shop") != "shop.zyphron.example" || b.PublicIP.String() != "203.0.113.7" {
 		t.Fatalf("base domain: %+v, %v", b, err)
 	}
 	if b, err = baseFrom("localhost", false, ""); err != nil || b.Host("shop") != "shop.localhost" {
 		t.Fatalf("local default: %q, %v", b.Host("shop"), err)
 	}
 	// Dual stack: every address counts when verifying a custom domain.
-	b, err = baseFrom("zyphron.art", true, "203.0.113.7, 2001:db8::7")
+	b, err = baseFrom("zyphron.example", true, "203.0.113.7, 2001:db8::7")
 	if err != nil || b.PublicIP.String() != "203.0.113.7" || len(b.OtherIPs) != 1 || b.OtherIPs[0].String() != "2001:db8::7" {
 		t.Fatalf("two addresses: %+v, %v", b, err)
 	}
 	if ips := b.PublicIPs(); len(ips) != 2 {
 		t.Fatalf("PublicIPs %v", ips)
 	}
-	for _, bad := range []string{"nope", "0.0.0.0", "zyphron.art", "203.0.113.7,nope"} {
-		if _, err := baseFrom("zyphron.art", true, bad); err == nil {
+	for _, bad := range []string{"nope", "0.0.0.0", "zyphron.example", "203.0.113.7,nope"} {
+		if _, err := baseFrom("zyphron.example", true, bad); err == nil {
 			t.Fatalf("--public-ip %q accepted", bad)
 		}
 	}
 }
 
 func TestInstallSettings(t *testing.T) {
-	kv, err := installSettings("lite", "Zyphron.Art.", false, "")
-	if err != nil || kv["ZYPHRON_PROFILE"] != "lite" || kv["ZYPHRON_DOMAIN"] != "zyphron.art" {
+	kv, err := installSettings("lite", "Zyphron.Example.", false, "")
+	if err != nil || kv["ZYPHRON_PROFILE"] != "lite" || kv["ZYPHRON_DOMAIN"] != "zyphron.example" {
 		t.Fatalf("base domain: %v %v", kv, err)
 	}
 	kv, err = installSettings("full", "", true, "203.0.113.7")

@@ -44,7 +44,7 @@ func svcPlan() Plan {
 	return Plan{
 		Services: []Service{{Project: "demo", Name: "web", Port: 8080, Strategy: StrategyCanary,
 			Stable: version("r1", "web:1"), Candidate: version("r2", "web:2"), Release: &pol}},
-		Routes: []Route{{Hosts: []string{"demo.zyphron.art"}, Upstreams: []Upstream{{Service: "demo-web", Port: 8080, Weight: 1}}}},
+		Routes: []Route{{Hosts: []string{"demo.zyphron.example"}, Upstreams: []Upstream{{Service: "demo-web", Port: 8080, Weight: 1}}}},
 	}
 }
 

@@ -24,9 +24,8 @@ domain, job and setting is created and changed through Zyphron, never by hand.
   Linux amd64 or arm64 with any domain and DNS provider.
 - **Each install has one owner.** No sign-ups and no other people's code inside
   an install.
-- **Reference install:** the maintainer's own production server (Oracle Cloud
-  Always Free ARM) with live apps, one of them with paying users. It is the first
-  and hardest user, and version 1 is measured against it.
+- **First production install:** the maintainer's own, with live apps. Version 1 is
+  measured against it. Nothing in Zyphron is specific to it.
 
 ## 3. Jobs to be done
 
@@ -52,7 +51,7 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 ### 4.2 CI/CD run by Zyphron
 - GitHub App created from the dashboard; per-repo access.
 - Push to the deploy branch → test → build → release.
-- Pull request → test → build → preview at `pr-<n>-<project>.zyphron.art`; torn
+- Pull request → test → build → preview at `pr-<n>-<project>.zyphron.example`; torn
   down on close.
 - Results reported to GitHub as Check Runs and Deployments.
 - Failing tests block the deploy. Runs are resource-capped so they never starve live apps.
@@ -68,7 +67,7 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 
 ### 4.4 Domains and HTTPS
 - Default `<subdomain>.<base-domain>`; a new app is asked for its subdomain, with the
-  repository's name suggested (the reference install uses `zyphron.art`)
+  repository's name suggested
   with a wildcard certificate via the DNS provider's API, or per-host
   certificates without one. `sslip.io` names work before any DNS exists.
 - Any number of custom domains per project on any domain the owner holds.
@@ -76,7 +75,7 @@ domain, job and setting is created and changed through Zyphron, never by hand.
 - Optional per-project Cloudflare proxy switch on installs whose DNS is on Cloudflare.
 
 ### 4.5 Dashboard, CLI, notifications
-- Everything is doable from the dashboard at `zyphron.art` and from the CLI.
+- Everything is doable from the dashboard at `zyphron.example` and from the CLI.
 - Every automatic decision and every server-level event is emailed and shown in
   the dashboard.
 
@@ -110,8 +109,8 @@ server from backups with one command, second node later.
 
 ### 4.11 Self-hosting
 Zyphron deploys itself as an ordinary project; its agent reverts a bad self-update.
-On the reference install the base domain, `zyphron.art`, is the public page and the
-login; `zyphron.zyphron.art` stays free until the self-deploy is shown live.
+The base domain shows the public page and the login; the project is an ordinary app
+under it.
 
 ## 5. Non-goals
 - Multi-tenancy or running other people's code.
@@ -142,8 +141,8 @@ measured and reported per service. The second node is the path beyond this.
 ## 8. Version 1 is done when
 - A push deploys through a canary, and a deliberately broken push is rolled back
   automatically with an email showing why.
-- Zyphron deploys itself at `zyphron.zyphron.art`.
-- Every app on the reference install is served through Zyphron, cut over with
+- Zyphron deploys itself.
+- Every app on the first production install is served through Zyphron, cut over with
   zero failed requests measured from outside, and its stateful containers are
   adopted without a restart.
 - Off-server backups run and the restore test passes.

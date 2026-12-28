@@ -208,8 +208,8 @@ they are back.
 
 ### Ballast (hosts that reclaim idle machines)
 
-Some free tiers reclaim a machine that looks idle (Oracle's Always Free: CPU,
-network and memory use all under 20 % over a week). With
+Some free tiers reclaim a machine that looks idle (CPU,
+network and memory use all under some percentage for a week). With
 `ZYPHRON_BALLAST_FLOOR_PERCENT=25` in `/etc/zyphron/agent.env`, the agent holds memory up to
 25 % of the total in one container, `zyphron-ballast`, which shrinks as your
 apps use more, goes away below 10 % available, and is the first thing the

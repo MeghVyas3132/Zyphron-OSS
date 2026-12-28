@@ -4,7 +4,7 @@
 #   edge.sh <handover.sh> <visitor binary>
 #
 # For a throwaway machine only (a VM, Docker-in-Docker): it takes ports 80 and
-# 443 and replaces the firewall's INPUT chain with the reference server's
+# 443 and replaces the firewall's INPUT chain with a strict cloud image's
 # (22, 80 and 443 open). Visitors live in a network namespace with addresses of
 # their own, so they arrive from outside, through the firewall.
 set -euo pipefail

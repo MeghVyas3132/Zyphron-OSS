@@ -42,7 +42,7 @@ func TestVersionContainerNamesAreUnique(t *testing.T) {
 }
 
 func route() plan.Route {
-	return plan.Route{Hosts: []string{"demo.zyphron.art"}, Upstreams: []plan.Upstream{{Service: "demo-web", Port: 8080, Weight: 1}}}
+	return plan.Route{Hosts: []string{"demo.zyphron.example"}, Upstreams: []plan.Upstream{{Service: "demo-web", Port: 8080, Weight: 1}}}
 }
 
 func TestUpstreamsSplitWeightAcrossReplicas(t *testing.T) {

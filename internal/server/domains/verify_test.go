@@ -29,7 +29,7 @@ func (f fakeDNS) LookupCNAME(_ context.Context, h string) (string, error) {
 
 func verifier(d fakeDNS) Verifier {
 	return Verifier{Resolver: d, PublicIPs: []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("2001:db8::7")},
-		Base: "zyphron.art", Cloudflare: func(a netip.Addr) bool { return netip.MustParsePrefix("104.16.0.0/13").Contains(a) }}
+		Base: "zyphron.example", Cloudflare: func(a netip.Addr) bool { return netip.MustParsePrefix("104.16.0.0/13").Contains(a) }}
 }
 
 func TestVerifyARecord(t *testing.T) {
@@ -40,7 +40,7 @@ func TestVerifyARecord(t *testing.T) {
 }
 
 func TestVerifyCNAME(t *testing.T) {
-	v := verifier(fakeDNS{cnames: map[string]string{"www.example.com": "Shop.Zyphron.Art."},
+	v := verifier(fakeDNS{cnames: map[string]string{"www.example.com": "Shop.Zyphron.Example."},
 		hosts: map[string][]string{"www.example.com": {"203.0.113.7"}}})
 	if ok, why := v.Check(context.Background(), "www.example.com", "shop", false); !ok {
 		t.Fatalf("not verified: %s", why)
@@ -79,16 +79,16 @@ func TestDomainRecordForApex(t *testing.T) {
 	cases := []struct{ host, typ, value string }{
 		{"example.com", "A", "203.0.113.7"},
 		{"example.co.uk", "A", "203.0.113.7"},
-		{"shop.example.com", "CNAME", "shop.zyphron.art"},
-		{"a.b.example.co.uk", "CNAME", "shop.zyphron.art"},
+		{"shop.example.com", "CNAME", "shop.zyphron.example"},
+		{"a.b.example.co.uk", "CNAME", "shop.zyphron.example"},
 	}
 	for _, c := range cases {
-		r := RecordFor(c.host, "shop", "zyphron.art", ip)
+		r := RecordFor(c.host, "shop", "zyphron.example", ip)
 		if r.Type != c.typ || r.Value != c.value || r.Name != c.host {
 			t.Errorf("%s: %+v, want %s %s", c.host, r, c.typ, c.value)
 		}
 	}
-	if r := RecordFor("example.com", "shop", "zyphron.art", netip.MustParseAddr("2001:db8::7")); r.Type != "AAAA" {
+	if r := RecordFor("example.com", "shop", "zyphron.example", netip.MustParseAddr("2001:db8::7")); r.Type != "AAAA" {
 		t.Errorf("IPv6 apex: %+v", r)
 	}
 }
@@ -97,14 +97,14 @@ func TestNormalize(t *testing.T) {
 	good := map[string]string{"Shop.Example.COM": "shop.example.com", "bücher.example": "xn--bcher-kva.example",
 		"shop.example.com.": "shop.example.com"}
 	for in, want := range good {
-		if got, err := Normalize(in, "zyphron.art"); err != nil || got != want {
+		if got, err := Normalize(in, "zyphron.example"); err != nil || got != want {
 			t.Errorf("Normalize(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
 	for _, bad := range []string{"", "localhost", "203.0.113.7", "[2001:db8::1]", "*.example.com", "a..b.com",
-		"zyphron.art", "shop.zyphron.art", "x.shop.zyphron.art", "-bad.example.com", "has space.com",
+		"zyphron.example", "shop.zyphron.example", "x.shop.zyphron.example", "-bad.example.com", "has space.com",
 		strings.Repeat("a", 64) + ".com"} {
-		if got, err := Normalize(bad, "zyphron.art"); err == nil {
+		if got, err := Normalize(bad, "zyphron.example"); err == nil {
 			t.Errorf("Normalize(%q) = %q, want an error", bad, got)
 		}
 	}

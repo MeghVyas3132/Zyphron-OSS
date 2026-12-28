@@ -592,7 +592,7 @@ func TestRollingReplacesOneAtATime(t *testing.T) {
 
 func TestRecreateRefusedForRoutedService(t *testing.T) {
 	s := svc(plan.StrategyRecreate, 1)
-	p := plan.Plan{Services: []plan.Service{s}, Routes: []plan.Route{{Hosts: []string{"demo.zyphron.art"},
+	p := plan.Plan{Services: []plan.Service{s}, Routes: []plan.Route{{Hosts: []string{"demo.zyphron.example"},
 		Upstreams: []plan.Upstream{{Service: s.ID(), Port: 8080, Weight: 1}}}}}
 	if err := p.Validate(); err == nil {
 		t.Fatal("plan validation accepted recreate for a routed service")

@@ -43,7 +43,7 @@ Updated at the end of every work session.
   released containers, removed cron jobs and dropped releases stayed open for ever; a client that hung up during
   a deletion could leave the containers running; an adopted container's problem never showed on the overview;
   one out-of-memory kill counted twice when Docker reported the death first.
-- 2026-12-27, branch `migration-replica`: a replica of the reference server (its containers, networks and special
+- 2026-12-27, branch `migration-replica`: a replica of a busy server (its containers, networks and special
   settings, dummy data) moved into Zyphron under load, each step undone and done again: about 57,000 requests, none
   failed, no database restarted. New for it: path rules and compression per service, adoption of containers a service
   cannot express, `handover.sh drain`. Found and fixed, each with a test:
@@ -71,7 +71,7 @@ Updated at the end of every work session.
 - 2026-12-28: what Zyphron is and what comes next were decided: [D19](DECISIONS.md) to [D21](DECISIONS.md) and the
   steps 3.1 to 3.10 in the [roadmap](ROADMAP.md).
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
-  the reference server's real apps and data (the replica uses stand-ins).
+  a real server's apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner
   ([MIGRATION.md](MIGRATION.md)).
 - Phase 2, code half ([plan](plans/2026-12-08-phase-2-migration.md)): tasks 1-10 done 2026-12-08, reviewed
@@ -363,7 +363,7 @@ Full list with costs in the Phase 1b ledger and commits.
 These are never done automatically:
 - Any change on the production server (Phase 1 staging site file, Phase 2 migration).
 - Creating the GitHub App (`zyphron github setup`, then installing it on repositories),
-  moving `zyphron.art` DNS to Cloudflare, creating API tokens.
+  moving the base domain's DNS to Cloudflare, creating API tokens.
 - Giving the server a public https URL for GitHub (a DNS name and a proxy route to
   `127.0.0.1:7800`, then `--public-url`).
 - Creating an email account for notifications (Resend or SMTP), verifying the
@@ -374,5 +374,4 @@ These are never done automatically:
 - Phase 1c will need (none done automatically): DNS records for the base domain
   (`<base>` and `*.<base>`), a DNS provider token for wildcard certificates
   (scoped to that zone), a Cloudflare token for the proxy switch, a second
-  machine for the outside-in watcher (a free OCI AMD micro instance in the
-  design), and the staging site file on the reference server's existing edge.
+  machine for the outside-in watcher and the staging site file on an existing edge.

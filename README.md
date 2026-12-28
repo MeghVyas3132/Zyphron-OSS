@@ -18,7 +18,7 @@ off-server backups that are actually restore-tested.
 > Deploys, CI/CD, self-judging releases, domains and HTTPS, backups, the dashboard, self-deploy and
 > the tools to move a running server in (phases 0–2) are built and tested on amd64
 > and arm64 against real Docker, Postgres and Caddy. It has not run in
-> production yet: moving the reference server onto it is next. Features marked *planned* below are not built.
+> production yet: moving a first production server onto it is next. Features marked *planned* below are not built.
 >
 > The older TypeScript version of Zyphron is deprecated and kept on the
 > [`legacy-typescript`](https://github.com/MeghVyas3132/Zyphron-OSS/tree/legacy-typescript)
@@ -33,7 +33,7 @@ volumes, extra networks and cron jobs.
 
 **CI/CD run by Zyphron, not by you.** Install the Zyphron GitHub App on a repo.
 A push to the main branch is tested, built and released. A pull request gets its
-tests, a build and a preview URL (`pr-42-app.zyphron.art`), with results posted
+tests, a build and a preview URL (`pr-42-app.example.com`), with results posted
 back to GitHub as checks and deployments. No workflow files to write.
 
 **Releases that judge themselves.** Blue-green, canary (5% → 25% → 50% → 100%) and
@@ -102,7 +102,7 @@ Rows marked *planned* (phases 4–5) are not built yet.
 ## How it works
 
 ```
-                you ──► zyphron.art  (dashboard · API · CLI)
+                you ──► example.com  (dashboard · API · CLI)
                              │  stores what SHOULD run (Postgres)
                              ▼
   visitors ──► Caddy ◄── zyphron agent ──► Docker ──► your apps
@@ -121,10 +121,8 @@ Rows marked *planned* (phases 4–5) are not built yet.
 ## Who it's for
 
 Anyone running their own server. Each install has one owner; there are no
-sign-ups and no other people's code inside an install. Zyphron is being built
-against a real production server first: the maintainer's Oracle Cloud ARM
-server with live apps, one of them with paying users. That is the reference
-install, and version 1 counts as done only when everything on it runs through
+sign-ups and no other people's code inside an install. Version 1
+counts as done only when a real production server with live apps runs through
 Zyphron with zero failed requests.
 
 Install: one command on Ubuntu 22.04/24.04 or
@@ -139,7 +137,7 @@ Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-
 |---|---|---|
 | 0. Foundation | Go agent and server, desired state, Caddy integration, backups | built |
 | 1. Deploy, release, CI/CD | GitHub App, pipelines, previews, canary/blue-green, auto-rollback, domains, alerts, CLI, self-deploy | built |
-| 2. Migration | move the reference server's apps into Zyphron with zero downtime, adopting its databases without restarts | tools built and rehearsed on a VM; the migration itself is next |
+| 2. Migration | move a running server's apps into Zyphron with zero downtime, adopting its databases without restarts | tools built and rehearsed on a VM; the migration itself is next |
 | 3. Autopilot | self-healing, incidents, upkeep, reports; autoscaling, release strategy picked by itself, limits sized from use, error budgets, logs, status page | first four built, the rest planned |
 | 4. Up to five servers | one-command rebuild, several servers in one dashboard, a standby | planned |
 

@@ -14,11 +14,11 @@ func watchFake() *fakeStore {
 	f := newFake()
 	f.tokens["watch-t"] = "watch"
 	f.plans = []plan.Plan{{Revision: 3, Routes: []plan.Route{
-		{Hosts: []string{"shop.zyphron.art", "www.shop.example"}, HealthPath: "/healthz",
+		{Hosts: []string{"shop.zyphron.example", "www.shop.example"}, HealthPath: "/healthz",
 			Upstreams: []plan.Upstream{{Service: "shop-web", Port: 8080, Weight: 1}}},
-		{Hosts: []string{"blog.zyphron.art"}, Upstreams: []plan.Upstream{{Service: "blog-web", Port: 80, Weight: 1}}},
+		{Hosts: []string{"blog.zyphron.example"}, Upstreams: []plan.Upstream{{Service: "blog-web", Port: 80, Weight: 1}}},
 		// Previews come and go with pull requests: not watched.
-		{Hosts: []string{"pr-3-shop.zyphron.art"}, Preview: true, Upstreams: []plan.Upstream{{Service: "shop-pr3-web", Port: 8080, Weight: 1}}},
+		{Hosts: []string{"pr-3-shop.zyphron.example"}, Preview: true, Upstreams: []plan.Upstream{{Service: "shop-pr3-web", Port: 8080, Weight: 1}}},
 	}}}
 	return f
 }
@@ -48,7 +48,7 @@ func TestWatchTargetsAreThePlansHosts(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	want := []string{"https://blog.zyphron.art/", "https://shop.zyphron.art/healthz", "https://www.shop.example/healthz"}
+	want := []string{"https://blog.zyphron.example/", "https://shop.zyphron.example/healthz", "https://www.shop.example/healthz"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("targets %v", got)
 	}
@@ -60,8 +60,8 @@ func TestSiteChangeEmailedByWatcherIsNotEmailedAgain(t *testing.T) {
 	f := watchFake()
 	h := NewWith(Config{Store: f, Notifier: &notified{}})
 	for _, body := range []string{
-		`{"probes":[{"url":"https://shop.zyphron.art/healthz","ok":true,"status":200}]}`,
-		`{"probes":[{"url":"https://shop.zyphron.art/healthz","ok":false,"status":502}],"emailed":{"https://shop.zyphron.art/healthz":false}}`,
+		`{"probes":[{"url":"https://shop.zyphron.example/healthz","ok":true,"status":200}]}`,
+		`{"probes":[{"url":"https://shop.zyphron.example/healthz","ok":false,"status":502}],"emailed":{"https://shop.zyphron.example/healthz":false}}`,
 	} {
 		if rec := do(t, h, "POST", "/v1/watch/heartbeat", "watch-t", body); rec.Code != http.StatusNoContent {
 			t.Fatalf("%d %s", rec.Code, rec.Body)
@@ -82,7 +82,7 @@ func TestSiteDownIncidentFromHeartbeats(t *testing.T) {
 	h := NewWith(Config{Store: f, Notifier: n})
 	beat := func(ok bool) {
 		t.Helper()
-		body := `{"probes":[{"url":"https://shop.zyphron.art/healthz","ok":` + map[bool]string{true: "true", false: "false"}[ok] + `,"status":502,"ms":40}]}`
+		body := `{"probes":[{"url":"https://shop.zyphron.example/healthz","ok":` + map[bool]string{true: "true", false: "false"}[ok] + `,"status":502,"ms":40}]}`
 		if rec := do(t, h, "POST", "/v1/watch/heartbeat", "watch-t", body); rec.Code != http.StatusNoContent {
 			t.Fatalf("%d %s", rec.Code, rec.Body)
 		}

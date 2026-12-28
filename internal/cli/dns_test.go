@@ -21,7 +21,7 @@ func TestDNSSetWritesSettings(t *testing.T) {
 	settings, secret := filepath.Join(dir, "dns.json"), filepath.Join(dir, "secrets", "dns-token")
 	key := testKey(t, dir)
 	paths := dnsPaths{settings: settings, secret: secret, key: key}
-	out, err := run(t, "dns", "set", "cloudflare", "--domain", "Zyphron.Art", "--token-file", token,
+	out, err := run(t, "dns", "set", "cloudflare", "--domain", "Zyphron.Example", "--token-file", token,
 		"--settings-file", settings, "--secret-file", secret, "--master-key-file", key, "--caddy-image", "ghcr.io/meghvyas3132/zyphron-caddy:0.1.0")
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +30,7 @@ func TestDNSSetWritesSettings(t *testing.T) {
 		t.Fatalf("output %q", out)
 	}
 	s, tok, err := loadDNS(paths)
-	if err != nil || s == nil || s.Domain != "zyphron.art" || s.Provider.Name != "cloudflare" || tok != "cf-s3cret" {
+	if err != nil || s == nil || s.Domain != "zyphron.example" || s.Provider.Name != "cloudflare" || tok != "cf-s3cret" {
 		t.Fatalf("loaded %+v, %q, %v", s, tok, err)
 	}
 	// Sealed at rest, like every other credential.
@@ -45,11 +45,11 @@ func TestDNSSetWritesSettings(t *testing.T) {
 		}
 	}
 	// Unknown providers and secrets passed as settings are refused.
-	if _, err := run(t, "dns", "set", "dnsimple", "--domain", "zyphron.art", "--token-file", token,
+	if _, err := run(t, "dns", "set", "dnsimple", "--domain", "zyphron.example", "--token-file", token,
 		"--settings-file", settings, "--secret-file", secret, "--master-key-file", key); err == nil {
 		t.Fatal("unknown provider accepted")
 	}
-	if _, err := run(t, "dns", "set", "cloudflare", "--domain", "zyphron.art", "--token-file", token, "--setting", "api_token=x",
+	if _, err := run(t, "dns", "set", "cloudflare", "--domain", "zyphron.example", "--token-file", token, "--setting", "api_token=x",
 		"--settings-file", settings, "--secret-file", secret, "--master-key-file", key); err == nil {
 		t.Fatal("secret as a setting accepted")
 	}
@@ -67,7 +67,7 @@ func TestDNSOverlayOnCaddy(t *testing.T) {
 		{Service: "zyphron-postgres", Image: "postgres:17-alpine", System: true},
 		{Service: "zyphron-caddy", Image: "caddy:2.11-alpine", System: true, Env: map[string]string{"A": "1"}},
 	}}
-	s := &dnsSettings{Domain: "zyphron.art", CaddyImage: "ghcr.io/meghvyas3132/zyphron-caddy:0.1.0"}
+	s := &dnsSettings{Domain: "zyphron.example", CaddyImage: "ghcr.io/meghvyas3132/zyphron-caddy:0.1.0"}
 	s.Provider.Name = "cloudflare"
 	run := t.TempDir()
 	got, err := withDNS(sys, s, "cf-s3cret", run)
@@ -123,7 +123,7 @@ func TestCloudflareFromDNSSettings(t *testing.T) {
 		t.Fatalf("no settings: %v, %v", p, err)
 	}
 	write := func(provider string) {
-		b := `{"domain":"zyphron.art","provider":{"name":"` + provider + `"},"caddy_image":"x"}`
+		b := `{"domain":"zyphron.example","provider":{"name":"` + provider + `"},"caddy_image":"x"}`
 		if err := os.WriteFile(settings, []byte(b), 0o600); err != nil {
 			t.Fatal(err)
 		}

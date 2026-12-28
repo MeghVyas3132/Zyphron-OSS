@@ -124,7 +124,7 @@ CF
   ip=$(docker inspect -f '{{.NetworkSettings.Networks.edge.IPAddress}}' pebble)
   curl -fsSk "https://$ip:15000/roots/0" -o /usr/local/share/ca-certificates/pebble-root.crt
   update-ca-certificates >/dev/null 2>&1
-  # The reference server's firewall.
+  # A strict firewall, as some cloud images ship it.
   iptables -F INPUT
   iptables -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
   iptables -A INPUT -p icmp -j ACCEPT
