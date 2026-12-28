@@ -42,6 +42,9 @@ type Options struct {
 	BackoffMax time.Duration // retry delay ceiling (default 30 min)
 }
 
+// pullTimeout bounds one image pull; the layers it got are kept for the retry.
+const pullTimeout = 15 * time.Minute
+
 // DefaultOptions are used by Reconcile.
 var DefaultOptions = Options{HealthTimeout: 60 * time.Second, PollEvery: time.Second, StopTimeout: 30 * time.Second,
 	Settle: 10 * time.Second, Drain: 5 * time.Second, BackoffMin: time.Minute, BackoffMax: 30 * time.Minute}
@@ -288,7 +291,10 @@ func (r *Reconciler) reconcileOne(ctx context.Context, c plan.Container, hash st
 		}
 	}
 	if have, err := r.rt.HasImage(ctx, c.Image); err != nil || !have {
-		if err := r.rt.Pull(ctx, c.Image); err != nil {
+		pull, cancel := context.WithTimeout(ctx, pullTimeout) // a registry that stalls must not hold the loop
+		err := r.rt.Pull(pull, c.Image)
+		cancel()
+		if err != nil {
 			return "", nil, err
 		}
 	}

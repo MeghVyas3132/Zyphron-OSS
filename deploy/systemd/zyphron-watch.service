@@ -3,6 +3,8 @@ Description=Zyphron outside-in watcher: probes the sites from another machine
 Documentation=https://github.com/MeghVyas3132/Zyphron-OSS
 After=network-online.target
 Wants=network-online.target
+# Never give up starting it: systemd would after five quick failures.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

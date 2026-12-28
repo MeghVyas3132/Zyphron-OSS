@@ -66,3 +66,18 @@ func contains(evs []compile.StoredEvent, id string) bool {
 	}
 	return false
 }
+
+// A cron job's output can hold a NUL, which Postgres refuses in text. Refusing
+// the event would hold up every later one, for ever.
+func TestEventWithNULIsStored(t *testing.T) {
+	d := open(t)
+	fresh, err := d.RecordEvents(context.Background(), []release.Event{
+		{ID: "nul-1", Service: "demo-web", Kind: "cron.failed", Subject: "a\x00b", Message: "out\x00put", At: time.Now()},
+		{ID: "nul-2", Service: "demo-web", Kind: "promoted", At: time.Now()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fresh) != 2 || fresh[0].Message != "output" {
+		t.Fatalf("stored %+v", fresh)
+	}
+}

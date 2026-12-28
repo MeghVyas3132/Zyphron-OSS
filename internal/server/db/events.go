@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -58,6 +59,11 @@ func insertEvents(ctx context.Context, tx pgx.Tx, evs []release.Event) ([]releas
 	}
 	var fresh []release.Event
 	for _, e := range evs {
+		// Text from outside (a cron job's output) can hold a NUL, which Postgres
+		// refuses; the agent would send the same events again for ever.
+		for _, s := range []*string{&e.ID, &e.Service, &e.Release, &e.Kind, &e.Message, &e.Subject} {
+			*s = strings.ReplaceAll(*s, "\x00", "")
+		}
 		var nums []byte
 		if len(e.Numbers) > 0 {
 			b, err := json.Marshal(e.Numbers)

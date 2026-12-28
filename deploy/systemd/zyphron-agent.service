@@ -2,8 +2,11 @@
 Description=Zyphron agent: keeps this host matching its plan
 Documentation=https://github.com/MeghVyas3132/Zyphron-OSS
 After=network-online.target docker.service
-Wants=network-online.target
-Requires=docker.service
+# Not Requires: stopping Docker would stop the agent for good, and nobody would
+# be told. It waits for Docker and reports it instead.
+Wants=network-online.target docker.service
+# Never give up starting it: systemd would after five quick failures.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -12,6 +15,8 @@ EnvironmentFile=-/etc/zyphron/agent.env
 ExecStart=/usr/local/bin/zyphron agent $ZYPHRON_AGENT_FLAGS
 Restart=always
 RestartSec=2
+# When the host runs out of memory, the kernel should end something else first.
+OOMScoreAdjust=-500
 # The agent drives Docker (root-equivalent); keep the rest of the system read-only to it.
 ProtectSystem=strict
 ProtectHome=true

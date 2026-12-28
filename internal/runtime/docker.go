@@ -36,6 +36,8 @@ type Docker struct {
 	// OnPull, when set, is told of every image fetched.
 	OnPull func(image string)
 
+	callTimeout time.Duration // how long Docker may take to answer (default 30 s)
+
 	logMu     sync.Mutex
 	logDriver string // the daemon's default log driver, once known
 }
@@ -49,10 +51,31 @@ func NewDocker() (*Docker, error) {
 	return &Docker{cli: cli}, nil
 }
 
+// within bounds a call to Docker, which can hang without closing the
+// connection: the agent must go on, and report it. work is time the call takes
+// by itself, such as a stop's grace period.
+func (d *Docker) within(ctx context.Context, work time.Duration) (context.Context, context.CancelFunc) {
+	t := d.callTimeout
+	if t == 0 {
+		t = 30 * time.Second
+	}
+	return context.WithTimeout(ctx, t+work)
+}
+
+// slow is added for calls that wait for the disk or the container runtime.
+func (d *Docker) slow() time.Duration {
+	if d.callTimeout != 0 {
+		return 0
+	}
+	return 90 * time.Second
+}
+
 // Close releases the client's resources.
 func (d *Docker) Close() error { return d.cli.Close() }
 
 func (d *Docker) List(ctx context.Context) ([]Observed, error) {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	res, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true})
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)
@@ -95,6 +118,8 @@ func (d *Docker) Pull(ctx context.Context, image string) error {
 }
 
 func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string]string) (string, error) {
+	ctx, cancel := d.within(ctx, d.slow())
+	defer cancel()
 	if d.Scope != "" {
 		scoped := make(map[string]string, len(labels)+1)
 		for k, v := range labels {
@@ -206,6 +231,8 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 }
 
 func (d *Docker) Start(ctx context.Context, id string) error {
+	ctx, cancel := d.within(ctx, d.slow())
+	defer cancel()
 	if _, err := d.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
 		return fmt.Errorf("start %s: %w", id, err)
 	}
@@ -213,6 +240,8 @@ func (d *Docker) Start(ctx context.Context, id string) error {
 }
 
 func (d *Docker) Stop(ctx context.Context, id string, timeout time.Duration) error {
+	ctx, cancel := d.within(ctx, timeout)
+	defer cancel()
 	secs := int(timeout.Seconds())
 	if _, err := d.cli.ContainerStop(ctx, id, client.ContainerStopOptions{Timeout: &secs}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("stop %s: %w", id, err)
@@ -222,6 +251,8 @@ func (d *Docker) Stop(ctx context.Context, id string, timeout time.Duration) err
 
 // Restart restarts a container in place: same container, same settings.
 func (d *Docker) Restart(ctx context.Context, id string, timeout time.Duration) error {
+	ctx, cancel := d.within(ctx, timeout+d.slow())
+	defer cancel()
 	secs := int(timeout.Seconds())
 	if _, err := d.cli.ContainerRestart(ctx, id, client.ContainerRestartOptions{Timeout: &secs}); err != nil {
 		return fmt.Errorf("restart %s: %w", id, err)
@@ -233,6 +264,8 @@ func (d *Docker) Restart(ctx context.Context, id string, timeout time.Duration) 
 // share are kept, so less may come free). Docker refuses one a container uses.
 // An image that is already gone is no error.
 func (d *Docker) RemoveImage(ctx context.Context, ref string) (int64, error) {
+	ctx, cancel := d.within(ctx, d.slow())
+	defer cancel()
 	in, err := d.cli.ImageInspect(ctx, ref)
 	if cerrdefs.IsNotFound(err) {
 		return 0, nil
@@ -247,6 +280,8 @@ func (d *Docker) RemoveImage(ctx context.Context, ref string) (int64, error) {
 }
 
 func (d *Docker) Remove(ctx context.Context, id string) error {
+	ctx, cancel := d.within(ctx, d.slow())
+	defer cancel()
 	// RemoveVolumes deletes the container's anonymous volumes (an image's VOLUME);
 	// named volumes are never removed this way.
 	if _, err := d.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
@@ -256,6 +291,8 @@ func (d *Docker) Remove(ctx context.Context, id string) error {
 }
 
 func (d *Docker) EnsureNetwork(ctx context.Context, name string) error {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	if _, err := d.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{}); err == nil {
 		return nil
 	} else if !cerrdefs.IsNotFound(err) {
@@ -291,6 +328,8 @@ const secondaryNetwork = -1
 
 // ManagedNetworks implements Networker.
 func (d *Docker) ManagedNetworks(ctx context.Context) ([]string, error) {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	res, err := d.cli.NetworkList(ctx, client.NetworkListOptions{Filters: client.Filters{}.Add("label", LabelManaged+"=true")})
 	if err != nil {
 		return nil, fmt.Errorf("list networks: %w", err)
@@ -307,6 +346,8 @@ func (d *Docker) ManagedNetworks(ctx context.Context) ([]string, error) {
 
 // Disconnect implements Networker; not attached is not an error.
 func (d *Docker) Disconnect(ctx context.Context, network, id string) error {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	if _, err := d.cli.NetworkDisconnect(ctx, network, client.NetworkDisconnectOptions{Container: id}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("disconnect %s from %s: %w", id, network, err)
 	}
@@ -314,6 +355,8 @@ func (d *Docker) Disconnect(ctx context.Context, network, id string) error {
 }
 
 func (d *Docker) RemoveNetwork(ctx context.Context, name string) error {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	if _, err := d.cli.NetworkRemove(ctx, name, client.NetworkRemoveOptions{}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("remove network %s: %w", name, err)
 	}
@@ -322,6 +365,8 @@ func (d *Docker) RemoveNetwork(ctx context.Context, name string) error {
 
 // HasImage reports whether image is present locally.
 func (d *Docker) HasImage(ctx context.Context, image string) (bool, error) {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	if _, err := d.cli.ImageInspect(ctx, image); err != nil {
 		if cerrdefs.IsNotFound(err) {
 			return false, nil
@@ -333,6 +378,8 @@ func (d *Docker) HasImage(ctx context.Context, image string) (bool, error) {
 
 // HasVolume reports whether the named volume exists.
 func (d *Docker) HasVolume(ctx context.Context, name string) (bool, error) {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	if _, err := d.cli.VolumeInspect(ctx, name, client.VolumeInspectOptions{}); err != nil {
 		if cerrdefs.IsNotFound(err) {
 			return false, nil
@@ -343,6 +390,8 @@ func (d *Docker) HasVolume(ctx context.Context, name string) (bool, error) {
 }
 
 func (d *Docker) Healthy(ctx context.Context, id string) (bool, error) {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return false, fmt.Errorf("inspect %s: %w", id, err)

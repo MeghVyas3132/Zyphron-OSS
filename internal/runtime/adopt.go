@@ -69,6 +69,8 @@ var ErrNoContainer = fmt.Errorf("no such container")
 
 // Inspect returns the container named or identified by ref.
 func (d *Docker) Inspect(ctx context.Context, ref string) (Inspected, error) {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	res, err := d.cli.ContainerInspect(ctx, ref, client.ContainerInspectOptions{})
 	if cerrdefs.IsNotFound(err) {
 		return Inspected{}, fmt.Errorf("%s: %w", ref, ErrNoContainer)
@@ -177,6 +179,8 @@ func special(hc *container.HostConfig) (out []string, hardened bool) {
 // The container's default route and published ports stay where they are: were
 // they to move to the new network, its open connections would break.
 func (d *Docker) Connect(ctx context.Context, name, id string) error {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	in, err := d.Inspect(ctx, id)
 	if err != nil {
 		return err
@@ -195,6 +199,8 @@ func (d *Docker) Connect(ctx context.Context, name, id string) error {
 // A zero limit or empty policy leaves the container's own (Docker ignores
 // zero values in an update).
 func (d *Docker) Update(ctx context.Context, id string, memoryMB int, cpus float64, restart string) error {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	opts := client.ContainerUpdateOptions{Resources: &container.Resources{NanoCPUs: int64(cpus * 1e9)}}
 	if memoryMB != 0 {
 		mem := int64(memoryMB) * 1024 * 1024
@@ -211,6 +217,8 @@ func (d *Docker) Update(ctx context.Context, id string, memoryMB int, cpus float
 
 // ImageDefaults returns the command, entrypoint and env image sets.
 func (d *Docker) ImageDefaults(ctx context.Context, image string) (ImageDefaults, error) {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
 	res, err := d.cli.ImageInspect(ctx, image)
 	if err != nil {
 		return ImageDefaults{}, fmt.Errorf("inspect image %s: %w", image, err)

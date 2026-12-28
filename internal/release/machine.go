@@ -89,7 +89,9 @@ type Machine struct {
 	// Keeper guards releases of Zyphron's own server (nil: no extra checks).
 	Keeper *Keeper
 	// Outbox, when set, durably queues a pass's events before its state is
-	// saved (the agent's event queue); Step then still returns them.
+	// saved (the agent's event queue); Step then still returns them. When it
+	// fails (a full disk) the release goes on, a rollback above all: the events
+	// wait in memory, and the state is saved once they are queued.
 	Outbox func([]Event) error
 	// InlineWait is how long one Step waits for image pulls and container stops
 	// (default 2s); slower ones finish in the background and later ticks go on.
@@ -97,6 +99,7 @@ type Machine struct {
 
 	mu     sync.Mutex
 	states map[string]*State
+	unsent map[string][]Event     // service -> events the Outbox did not take yet
 	jobs   map[string]*releaseJob // service/release -> running release command
 	// started is this machine's first pass: metrics before it were never seen.
 	started time.Time
@@ -163,6 +166,7 @@ func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []E
 	}
 	if m.states == nil {
 		m.states, m.jobs, m.bg = map[string]*State{}, map[string]*releaseJob{}, map[string]chan error{}
+		m.unsent = map[string][]Event{}
 	}
 	st, ok := m.states[s.ID()]
 	if !ok {
@@ -203,15 +207,17 @@ func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []E
 	} else {
 		err = p.release()
 	}
-	if m.Outbox != nil && len(p.events) > 0 {
+	waiting := m.unsent[s.ID()]
+	if evs := append(slices.Clone(waiting), p.events...); m.Outbox != nil && len(evs) > 0 {
 		// Queued before the state that produced them is saved: a crash in
 		// between repeats the transition (same event ids) rather than losing them.
-		if oerr := m.Outbox(p.events); oerr != nil {
-			*st = before
-			return maps.Clone(st.Weights), nil, errors.Join(err, fmt.Errorf("queue events: %w", oerr))
+		if oerr := m.Outbox(evs); oerr != nil {
+			m.unsent[s.ID()] = evs
+			return maps.Clone(st.Weights), p.events, errors.Join(err, fmt.Errorf("queue events: %w", oerr))
 		}
+		delete(m.unsent, s.ID())
 	}
-	if !reflect.DeepEqual(before, *st) {
+	if len(waiting) > 0 || !reflect.DeepEqual(before, *st) {
 		if serr := saveState(m.StateDir, st); serr != nil {
 			err = errors.Join(err, serr)
 		}

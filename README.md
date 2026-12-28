@@ -98,17 +98,17 @@ If a self-update goes bad, its agent reverts it automatically.
 | Canary releases | no | yes, promoted or rolled back by metrics |
 | What triggers a rollback | you, or a failed health check | error rate, latency and health checks |
 | Zero downtime for Compose stacks | not in Coolify | yes |
-| Incidents, SLOs, status page | no | built in |
-| Tracing for every app | no | OpenTelemetry-native |
-| Chaos and stress testing | no | from the dashboard |
-| Rebuild the server from backups | no | one command |
+| Self-healing, and incidents with timelines | no | built in |
+| SLOs and a status page | no | *planned* |
+| Tracing for every app | no | *planned* |
+| Chaos and stress testing | no | *planned* |
+| Rebuild the server from backups | no | *planned* |
 | Import a running server without restarts | no | yes |
 | Paywalled features | some (Dokploy Enterprise) | none |
 | What you install | PHP or Node app plus several services | one Go binary plus standard components |
 
-Comparison based on public docs and reviews as of December 2026. Zyphron's
-SLOs, status page, tracing, chaos testing and rebuild-from-backups are
-planned (phases 4–5), not built yet.
+Comparison based on public docs and reviews as of December 2026.
+Rows marked *planned* (phases 4–5) are not built yet.
 
 ## How it works
 

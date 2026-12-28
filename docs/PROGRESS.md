@@ -52,6 +52,19 @@ Updated at the end of every work session.
   - downloads in progress were cut when an edge stopped
   - deploying or rolling back while a release was still watched dropped the site for half a second
   - idle connections to an app could outlive the app's own keep-alive and answer 502
+- 2026-12-28, branch `harden-agent`: a review of the agent for races, hangs and leaks. Fixed, each with a test that
+  failed first:
+  - the first new plan after an agent restart raced with the caretaker and the cron jobs
+  - an app with an hour of steady traffic made the agent copy its whole request history for every request, and the
+    history of retired releases was never freed
+  - a Docker that hangs (rather than refuses) held the agent for ever, without an alert; calls now have a deadline
+  - with a full disk an automatic rollback did not happen
+  - a NUL byte in a cron job's output, or a very large batch, blocked every later event, promotions included
+  - an unreadable release state left its service without routes after a restart
+  - stopping Docker stopped the agent for good, and systemd gave up on it after five quick failures
+  - one failed request in a canary's first 100 rolled a good release back; a single error now never does
+  - apps that failed together were all restarted in the same moment; now one at a time, 15 s apart
+  - `handover.sh drain` did not wait for requests still being answered: stopping the old edge cut them
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   the reference server's real apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner

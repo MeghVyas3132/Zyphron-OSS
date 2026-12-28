@@ -16,7 +16,7 @@ traffic while they change places:
    that the copy serves every site, then adds firewall rules that send **new**
    connections for this host's ports 80 and 443 (TCP and UDP) to the copy.
    Established ones stay on the old edge.
-2. `handover.sh drain` lets the old edge finish what it is sending. It is then stopped, which frees the ports, and Zyphron's Caddy is
+2. `handover.sh drain` lets the old edge finish the requests it is answering and what it is sending. It is then stopped, which frees the ports, and Zyphron's Caddy is
    started again with the real ports.
 3. `handover.sh finish` checks that whichever container now publishes 443
    serves every site, removes the rules, and stops the copy once its requests

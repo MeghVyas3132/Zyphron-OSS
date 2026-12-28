@@ -25,8 +25,12 @@ type EventQueue struct {
 	mu  sync.Mutex // one delivery at a time
 }
 
-// maxBatch bounds one delivery request.
-const maxBatch = 200
+// maxBatch and maxBatchBytes bound one delivery request; the server refuses
+// bodies over 1 MiB, and one it refuses would hold up the queue for ever.
+const (
+	maxBatch      = 200
+	maxBatchBytes = 512 << 10
+)
 
 // Put stores events atomically.
 func (q *EventQueue) Put(evs []release.Event) error {
@@ -92,20 +96,28 @@ func (q *EventQueue) Deliver(ctx context.Context, c Client) error {
 	}
 	slices.Sort(names)
 	for len(names) > 0 {
-		batch := names[:min(maxBatch, len(names))]
-		names = names[len(batch):]
-		evs := make([]release.Event, 0, len(batch))
-		for _, n := range batch {
+		var batch []string
+		var evs []release.Event
+		size := 0
+		for _, n := range names[:min(maxBatch, len(names))] {
 			b, err := os.ReadFile(filepath.Join(q.Dir, n))
 			if err != nil {
 				return err
 			}
+			if size += len(b); size > maxBatchBytes && len(batch) > 0 {
+				break
+			}
+			batch = append(batch, n)
 			var e release.Event
 			if err := json.Unmarshal(b, &e); err != nil {
 				_ = os.Remove(filepath.Join(q.Dir, n)) // unreadable: nothing to deliver
 				continue
 			}
 			evs = append(evs, e)
+		}
+		names = names[len(batch):]
+		if len(evs) == 0 {
+			continue
 		}
 		if err := c.PostEvents(ctx, evs); err != nil {
 			return err

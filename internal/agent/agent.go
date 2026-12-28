@@ -175,13 +175,29 @@ func Run(ctx context.Context, cfg Config) error {
 	machine := &release.Machine{RT: cfg.Runtime, Jobs: cfg.Jobs, Metrics: stats, Probe: cfg.Probe, Now: time.Now, StateDir: cfg.ReleaseDir,
 		Keeper: &release.Keeper{PolledBy: polled.by, Whoami: whoami(cfg.Probe, client)}}
 	queue := &EventQueue{Dir: cfg.EventsDir}
-	self := map[string]bool{} // services of Zyphron's own server, in the current plan
+	self := map[string]bool{}   // services of Zyphron's own server, in the current plan
+	var emailed []release.Event // while the queue takes nothing, the machine offers the same events again
 	machine.Outbox = func(evs []release.Event) error {
-		evs = emailSelf(ctx, evs, self, cfg.Mail)
-		for _, e := range evs {
-			log.Info("release event", "service", e.Service, "release", e.Release, "kind", e.Kind, "message", e.Message)
+		again := func(e release.Event) int {
+			return slices.IndexFunc(emailed, func(x release.Event) bool { return x.ID == e.ID })
 		}
-		return queue.Put(evs)
+		evs = slices.Clone(evs)
+		for i, e := range evs {
+			if j := again(e); j >= 0 {
+				evs[i] = emailed[j]
+				continue
+			}
+			log.Info("release event", "service", e.Service, "release", e.Release, "kind", e.Kind, "message", e.Message)
+			evs[i] = emailSelf(ctx, []release.Event{e}, self, cfg.Mail)[0]
+			emailed = append(emailed, evs[i])
+		}
+		if err := queue.Put(evs); err != nil {
+			return err
+		}
+		emailed = slices.DeleteFunc(emailed, func(x release.Event) bool {
+			return slices.ContainsFunc(evs, func(e release.Event) bool { return e.ID == x.ID })
+		})
+		return nil
 	}
 	go deliverLoop(ctx, cfg, client, queue)
 	if cfg.Backups != nil {
@@ -371,7 +387,8 @@ func Run(ctx context.Context, cfg Config) error {
 	// (pulls, drains): they read the services the loop last applied.
 	var cronServices atomic.Pointer[[]plan.Service]
 	if have {
-		cronServices.Store(&current.Services)
+		svcs := current.Services // its own variable: the loop overwrites current
+		cronServices.Store(&svcs)
 	}
 	if cfg.Jobs != nil {
 		crons := newCronRunner(cfg.Jobs, queue.Put, time.Now())
