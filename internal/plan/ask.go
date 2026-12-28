@@ -6,7 +6,9 @@ import "time"
 // a container wrote. Nothing about it is stored.
 type Ask struct {
 	ID   string    `json:"id"`
-	Logs *LogQuery `json:"logs,omitempty"` // nil: which containers there are
+	Logs *LogQuery `json:"logs,omitempty"` // neither this nor Backup: which containers there are
+	// Backup asks how the backups are, and may start something first.
+	Backup *BackupAsk `json:"backup,omitempty"`
 }
 
 // Answer is the agent's reply to an Ask.
@@ -14,6 +16,76 @@ type Answer struct {
 	Error      string          `json:"error,omitempty"`
 	Containers []ContainerInfo `json:"containers,omitempty"`
 	Logs       *LogAnswer      `json:"logs,omitempty"`
+	Backup     *BackupStatus   `json:"backup,omitempty"`
+}
+
+// What a BackupAsk can start.
+const (
+	BackupRun      = "run"
+	BackupTest     = "test"
+	BackupRestore  = "restore" // into a new database, next to the live one
+	BackupSetup    = "setup"
+	BackupAdd      = "add"      // back up a database that is not yet
+	BackupPassword = "password" // tell the password that opens the backups
+	BackupDrop     = "drop"     // stop backing something up
+)
+
+// BackupAsk asks for the state of the backups.
+type BackupAsk struct {
+	Start    string `json:"start,omitempty"`
+	Database string `json:"database,omitempty"` // for a restore
+	Snapshot string `json:"snapshot,omitempty"` // "" for the latest
+
+	Setup *BackupSetupAsk `json:"setup,omitempty"`
+}
+
+// BackupSetupAsk says where backups go. The agent keeps the secrets; the server
+// only passes them on.
+type BackupSetupAsk struct {
+	Where    string `json:"where"` // an S3 bucket's URL, or a folder on the server
+	KeyID    string `json:"key_id,omitempty"`
+	Secret   string `json:"secret,omitempty"`
+	Password string `json:"password,omitempty"` // of backups that are there already; "" makes one
+}
+
+// BackupStatus is how the backups are.
+type BackupStatus struct {
+	Set       bool     `json:"set"`               // there are backup settings
+	Problem   string   `json:"problem,omitempty"` // with the settings or the repository
+	Where     string   `json:"where,omitempty"`   // the repository, without any password
+	Schedule  string   `json:"schedule,omitempty"`
+	Test      string   `json:"test_schedule,omitempty"`
+	Timezone  string   `json:"timezone,omitempty"`
+	Databases []string `json:"databases"`
+	Files     []string `json:"files"` // paths and volumes
+	// Uncovered are databases, volumes and folders of apps that run here and are in
+	// no backup.
+	Uncovered []string `json:"uncovered"`
+	Managed   bool     `json:"managed"` // set up from the dashboard, which may change it
+	// Password opens the backups. It is only in the answer to its question.
+	Password string `json:"password,omitempty"`
+	Running  string `json:"running,omitempty"`
+	Queued   string `json:"queued,omitempty"`
+
+	Backup JobRun `json:"backup"`
+	Tested JobRun `json:"tested"`
+	// Snapshots are the newest first; At is when they were listed.
+	Snapshots []BackupSnapshot `json:"snapshots"`
+	At        time.Time        `json:"at,omitzero"`
+}
+
+// JobRun is the last run of something regular.
+type JobRun struct {
+	Ran     time.Time `json:"ran,omitzero"`
+	OK      time.Time `json:"ok,omitzero"` // the last that passed
+	Failing bool      `json:"failing,omitempty"`
+}
+
+// BackupSnapshot is one backup of a database, or of the files.
+type BackupSnapshot struct {
+	ID       string    `json:"id"`
+	At       time.Time `json:"at"`
+	Database string    `json:"database,omitempty"` // "": the files
 }
 
 // ContainerInfo is a container on the machine, running or not.

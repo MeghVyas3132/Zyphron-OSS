@@ -149,6 +149,8 @@ func New(cfg Config) (http.Handler, error) {
 	app.HandleFunc("GET /app/settings", h.settings)
 	app.HandleFunc("GET /app/stream", h.stream)
 	app.HandleFunc("GET /app/server", h.machine)
+	app.HandleFunc("GET /app/backups", h.backups)
+	app.HandleFunc("POST /app/backups/recovery", h.recovery)
 	app.HandleFunc("GET /app/containers/{name}", h.container)
 	app.HandleFunc("GET /app/logs", h.logs)
 	app.HandleFunc("GET /app/logs/stream", h.logStream)

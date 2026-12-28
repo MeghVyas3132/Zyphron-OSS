@@ -479,8 +479,25 @@ name networks that an older agent does not create.
 
 ## Backups
 
-Create `/etc/zyphron/backup.yaml` (any restic repository: a local path, S3,
-SFTP), then create the repository and take and test the first backup:
+**From the dashboard.** Open *Backups*, give the address of an S3 bucket and its
+keys (or a folder, such as a mounted disk), and Zyphron does the rest: it finds the
+Postgres databases, volumes and writable folders of the containers that run,
+backs all of them up at once and then every night, and tests a restore now and
+every week. The page says when something new is not backed up. Another kind of
+database (MySQL, MongoDB, Redis) is copied as files while it runs, which may not
+restore: give it a dump of its own.
+
+**Save the recovery file** the page offers and keep it somewhere else. On a new
+server, set backups up with the same place and keys and the password from that
+file, and the list of backups is back.
+
+The page also backs up, tests a restore, and restores a copy next to the live
+database, each with a click. The same through the API: `GET` and `POST /v1/backups`.
+
+**From a file**, for other kinds of storage and full control. It is used instead of
+the dashboard's settings, which the dashboard then only shows. Create
+`/etc/zyphron/backup.yaml` (any restic repository: a local path, S3, SFTP), then
+create the repository and take and test the first backup:
 
 ```sh
 sudo zyphron backup init && sudo zyphron backup run && sudo zyphron backup test
@@ -521,7 +538,8 @@ restores: usually the superuser. For Supabase that is `supabase_admin`, and
 has its extensions. Backups made before this existed lack owners and privileges: run
 `zyphron backup run` once after an upgrade.
 
-**Keep two things somewhere other than this server:** the restic password (a
+**Keep two things somewhere other than this server:** the restic password (in the
+recovery file; a
 backup cannot be read without it) and the master key
 (`/etc/zyphron/secrets/master.key`; without it the restored database's
 credentials and environment stay sealed). With `/etc/zyphron` in `paths` both

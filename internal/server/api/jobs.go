@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
@@ -29,7 +28,7 @@ func (s *server) claimJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(wait)*time.Second)
+	ctx, cancel := s.longPoll(r, wait)
 	defer cancel()
 	j, ok, err := s.jobs.WaitForJob(ctx)
 	if err != nil {

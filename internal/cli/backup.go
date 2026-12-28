@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/signal"
 	"strings"
@@ -22,6 +24,11 @@ func newBackupCmd() *cobra.Command {
 	with := func(fn func(cmd *cobra.Command, d *runtime.Docker, c backup.Config, args []string) error) func(*cobra.Command, []string) error {
 		return func(cmd *cobra.Command, args []string) error {
 			c, err := backup.LoadConfig(cfgPath)
+			if errors.Is(err, fs.ErrNotExist) && !cmd.Flags().Changed("config") {
+				if m, err2 := backup.LoadConfig(backup.ManagedConfigPath); !errors.Is(err2, fs.ErrNotExist) {
+					c, err = m, err2 // set up from the dashboard
+				}
+			}
 			if err != nil {
 				return err
 			}

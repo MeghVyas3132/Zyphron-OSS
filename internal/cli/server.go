@@ -138,11 +138,13 @@ func newServerCmd() *cobra.Command {
 			srv := &http.Server{Handler: boot, ReadHeaderTimeout: 10 * time.Second}
 			errc := make(chan error, 1)
 			go func() { errc <- srv.Serve(ln) }()
-			defer func() {
-				shutdown, cancel := context.WithTimeout(context.Background(), 70*time.Second) // long polls last up to 60s
+			// Requests under way finish; long polls and streams end at once.
+			drain := func() {
+				shutdown, cancel := context.WithTimeout(context.Background(), 70*time.Second)
 				defer cancel()
 				_ = srv.Shutdown(shutdown)
-			}()
+			}
+			defer drain()
 			log.Info("zyphron server listening", "addr", ln.Addr().String())
 			d, err := retryUntil(ctx, 2*time.Second, boot, log, "open the database", func(ctx context.Context) (*db.DB, error) {
 				d, err := open(ctx)
@@ -202,7 +204,7 @@ func newServerCmd() *cobra.Command {
 			if lite {
 				runs = nil
 			}
-			handler, releaser := api.NewServer(api.Config{Store: d, Model: d, Jobs: d, Runs: runs, RunStore: d, GitHub: ghCfg, Log: log,
+			handler, releaser := api.NewServer(api.Config{Done: ctx.Done(), Store: d, Model: d, Jobs: d, Runs: runs, RunStore: d, GitHub: ghCfg, Log: log,
 				Base: base, Domains: d, Adopted: d, Ops: d, DNS: dns,
 				AllocatableMB: allocatable(allocMB), Notifier: listeners,
 				AfterPromotion: retention(registryURL, d, log), PreviewGone: freePreviewImages(registryURL, log)})
@@ -231,6 +233,7 @@ func newServerCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer drain() // before the database closes: requests under way need it
 			boot.ready(pages)
 			log.Info("zyphron server ready")
 			select {

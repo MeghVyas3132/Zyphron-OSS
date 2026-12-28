@@ -7,11 +7,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"strings"
+	"syscall"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -66,12 +69,25 @@ func (t Target) job(args ...string) runtime.Job {
 		CPUShares: 256} // yields to live apps
 }
 
+var errNoRepository = errors.New("there are no backups there") // restic's exit 10
+
 // restic runs one restic command and returns its stdout.
 func restic(ctx context.Context, d runtime.Execer, t Target, stdin io.Reader, args ...string) ([]byte, error) {
 	var out, errb bytes.Buffer
 	code, err := d.RunJob(ctx, t.job(args...), stdin, &out, &errb)
 	if err != nil {
+		// restic tries again for a quarter of an hour; when time ran out before,
+		// its last line says what it was waiting for.
+		if said := errb.String(); errors.Is(err, context.DeadlineExceeded) && strings.TrimSpace(said) != "" {
+			_, why, _ := strings.Cut(lastLine(said), "retrying after ")
+			if _, rest, ok := strings.Cut(why, ": "); ok {
+				return nil, fmt.Errorf("restic %s: no success in time: %s: %w", args[0], rest, err)
+			}
+		}
 		return nil, fmt.Errorf("restic %s: %w", args[0], err)
+	}
+	if code == 10 {
+		return nil, fmt.Errorf("restic %s: %w: %s", args[0], errNoRepository, lastLine(errb.String()))
 	}
 	if code != 0 {
 		return out.Bytes(), fmt.Errorf("restic %s: exit %d: %s", args[0], code, lastLine(errb.String()))
@@ -86,19 +102,24 @@ func Init(ctx context.Context, d runtime.Execer, t Target) error {
 	}
 	if strings.HasPrefix(t.Repo, "/") {
 		// Create it ourselves: a missing bind-mount source would be created by Docker as root.
-		if err := os.MkdirAll(t.Repo, 0o700); err != nil {
+		// The agent itself may write to few places, and leaves the rest to Docker.
+		if err := os.MkdirAll(t.Repo, 0o700); err != nil && !errors.Is(err, syscall.EROFS) && !errors.Is(err, fs.ErrPermission) {
 			return fmt.Errorf("create repository directory: %w", err)
 		}
 	}
-	if _, err := restic(ctx, d, t, nil, "cat", "config"); err == nil {
-		return nil
+	// Only where there is none: a wrong password or refused key is the answer.
+	_, err := restic(ctx, d, t, nil, "cat", "config")
+	if errors.Is(err, errNoRepository) {
+		_, err = restic(ctx, d, t, nil, "init")
 	}
-	_, err := restic(ctx, d, t, nil, "init")
 	return err
 }
 
 // Snapshots lists the repository's snapshots.
 func Snapshots(ctx context.Context, d runtime.Execer, t Target) ([]Snapshot, error) {
+	if err := ensureImage(ctx, d, ResticImage); err != nil { // cleaning may have removed it
+		return nil, err
+	}
 	out, err := restic(ctx, d, t, nil, "snapshots", "--json")
 	if err != nil {
 		return nil, err
@@ -128,7 +149,12 @@ func summaryID(out []byte) string {
 
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
+	last := strings.TrimSpace(lines[len(lines)-1])
+	var j struct{ Message string } // with --json its errors are JSON too
+	if json.Unmarshal([]byte(last), &j) == nil && j.Message != "" {
+		last, _, _ = strings.Cut(j.Message, "\n")
+	}
+	return last
 }
 
 func srcPath(p string) string { return path.Join("/src", p) }

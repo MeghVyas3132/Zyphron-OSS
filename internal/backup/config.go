@@ -17,6 +17,9 @@ import (
 // DefaultConfigPath is where the agent host keeps backup settings.
 const DefaultConfigPath = "/etc/zyphron/backup.yaml"
 
+// ManagedConfigPath is where the agent keeps the settings the dashboard wrote.
+const ManagedConfigPath = "/var/lib/zyphron/agent/backup.yaml"
+
 // Config is the backup.yaml file.
 type Config struct {
 	Target  Target  `yaml:"target"`

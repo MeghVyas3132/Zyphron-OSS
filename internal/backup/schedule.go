@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cron"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -36,14 +38,32 @@ const (
 type Scheduler struct {
 	ConfigPath string
 	StatePath  string // survives restarts: a missed backup runs late, none twice
-	Docker     runtime.Execer
-	Put        func([]release.Event) error
-	Now        func() time.Time
-	Log        *slog.Logger
+	// ManagedPath is the config the dashboard writes, used while ConfigPath does
+	// not exist ("": there is none).
+	ManagedPath string
+	Docker      runtime.Execer
+	Put         func([]release.Event) error
+	Now         func() time.Time
+	Log         *slog.Logger
 
 	backup, test func(context.Context, Config) error // tests replace them
+	restoreDB    func(context.Context, Config, Restore) (string, error)
+	list         func(context.Context, Config) ([]Snapshot, error)
+	create       func(context.Context, Config) error
 
 	st *schedulerState // read from disk once: with a full disk, what ran is still known
+
+	// What the owner asks for from outside the loop.
+	mu        sync.Mutex
+	asked     *plan.BackupAsk // waits for the loop
+	wake      chan struct{}
+	running   string
+	view      schedulerState // a copy of st
+	snapshots []Snapshot
+	listed    time.Time
+	listing   chan struct{} // closed when the listing under way is done
+	listErr   error
+	setupErr  error
 }
 
 // jobState is the last run of the backup or of the restore test.
@@ -71,6 +91,7 @@ func (s *Scheduler) Loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-s.woken():
 		}
 	}
 }
@@ -84,9 +105,18 @@ func (s *Scheduler) Tick(ctx context.Context) {
 			s.Log.Error("backup state unreadable; starting over", "err", err)
 		}
 		s.st = &st
+		s.show(st)
 	}
 	st := s.st
-	c, err := LoadConfig(s.ConfigPath)
+	ask := s.takeAsked()
+	defer s.idle()
+	if ask.Start == plan.BackupSetup {
+		if s.setUp(ctx) == nil {
+			*st = schedulerState{} // what ran before went to another place
+			s.show(*st)
+		}
+	}
+	c, _, err := s.config()
 	if errors.Is(err, fs.ErrNotExist) {
 		return // backups are not set up
 	}
@@ -95,16 +125,21 @@ func (s *Scheduler) Tick(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	if due(st.Backup, c.Schedule, c.location(), s.Now()) {
+	if ask.Start == plan.BackupRestore {
+		s.restore(ctx, c, ask)
+	}
+	if ask.Start == plan.BackupRun || due(st.Backup, c.Schedule, c.location(), s.Now()) {
 		s.run(ctx, st, &st.Backup, KindFailed, "the backup failed", func(ctx context.Context) error { return s.backup(ctx, c) })
 	}
 	// Nothing to test before the first backup, or while backups fail.
-	if ctx.Err() == nil && !st.Backup.OK.IsZero() && !st.Backup.Failing && due(st.Test, c.TestSchedule, c.location(), s.Now()) {
+	if ctx.Err() == nil && !st.Backup.OK.IsZero() && (ask.Start == plan.BackupTest || !st.Backup.Failing && due(st.Test, c.TestSchedule, c.location(), s.Now())) {
 		s.run(ctx, st, &st.Test, KindTestFailed, "the latest backup does not restore", func(ctx context.Context) error { return s.test(ctx, c) })
 	}
 }
 
 func (s *Scheduler) defaults() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.Now == nil {
 		s.Now = time.Now
 	}
@@ -117,6 +152,17 @@ func (s *Scheduler) defaults() {
 			return err
 		}
 	}
+	if s.restoreDB == nil {
+		s.restoreDB = func(ctx context.Context, c Config, r Restore) (string, error) {
+			return RestoreDatabase(ctx, s.Docker, c.Target, c.Sources, r)
+		}
+	}
+	if s.create == nil {
+		s.create = func(ctx context.Context, c Config) error { return Init(ctx, s.Docker, c.Target) }
+	}
+	if s.list == nil {
+		s.list = func(ctx context.Context, c Config) ([]Snapshot, error) { return Snapshots(ctx, s.Docker, c.Target) }
+	}
 	if s.test == nil {
 		s.test = func(ctx context.Context, c Config) error {
 			return RestoreTest(ctx, s.Docker, c.Target, c.Sources.Databases)
@@ -127,6 +173,7 @@ func (s *Scheduler) defaults() {
 func (s *Scheduler) run(ctx context.Context, st *schedulerState, j *jobState, kind, what string, fn func(context.Context) error) {
 	rctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
+	defer s.runs(map[string]string{KindFailed: plan.BackupRun, KindTestFailed: plan.BackupTest}[kind])()
 	err := fn(rctx)
 	if ctx.Err() != nil {
 		return // the agent is stopping: run again when it is back
@@ -164,6 +211,7 @@ func (s *Scheduler) record(st *schedulerState, j *jobState, kind, what string, e
 			j.Failing = !s.event(kind+".resolved", "passes again", now)
 		}
 	}
+	s.show(*st)
 	if *j != was {
 		if err := s.save(*st); err != nil {
 			s.Log.Error("backup state", "err", err)

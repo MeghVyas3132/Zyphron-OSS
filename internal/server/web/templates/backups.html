@@ -1,0 +1,44 @@
+{{define "body"}}{{with .Data}}
+<div id="backups" class="follow"{{if or .Running .Queued}} hx-get="/app/backups" hx-select="#backups" hx-swap="outerHTML" hx-trigger="every 4s"{{end}}>
+<div class="page-head"><div><h1>Backups</h1>
+{{if .Silent}}<p class="form-error" role="status">The backups could not be read: {{.Silent}}.</p>
+{{else if not .Set}}<p>{{template "lamp" "stop"}} Not set up. If this server is lost, so is the data on it.</p>
+{{else}}<p>{{template "lamp" .Mode}} {{.State}}{{if not .Backup.OK.IsZero}}. Last backup {{template "when" .Backup.OK}}{{end}}{{if not .Tested.OK.IsZero}}, last tested {{template "when" .Tested.OK}}{{end}}.</p>{{end}}</div>
+{{if .Set}}<div class="actions">
+<button class="btn" data-variant="outline" hx-post="/app/backups" hx-vals='{"start":"test"}' hx-swap="none"{{if or .Running .Queued}} disabled{{end}}>Test a restore</button>
+<button class="btn" hx-post="/app/backups" hx-vals='{"start":"run"}' hx-swap="none"{{if or .Running .Queued}} disabled{{end}}>Back up now</button></div>{{end}}</div>
+{{if .Problem}}<p class="form-error" role="status">{{.Problem}}</p>{{end}}
+{{if or .Running .Queued}}<p role="status">{{template "lamp" "wait"}} {{template "backup-job" (or .Running .Queued)}}. This page follows it.</p>{{end}}
+
+{{if and (not .Set) (not .Silent) (not .Running) (not .Queued)}}<section aria-labelledby="setup"><h2 id="setup">Set them up</h2>
+<p>A copy of your databases and files, made every night and encrypted before it leaves the server. Every week a restore is tested.</p>
+{{if .Uncovered}}<p>Found here, and backed up with Zyphron’s own data: {{join .Uncovered ", "}}. You can leave something out afterwards.</p>{{end}}
+<form hx-post="/app/backups" hx-swap="none" class="form-grid"><input type="hidden" name="start" value="setup">
+<div class="field field-wide"><label for="b-where">Where to</label><input class="input" id="b-where" name="where" type="text" required autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="https://s3.example.com/my-backups…" aria-describedby="b-where-help"><p id="b-where-help">The address of a bucket at any S3 storage, with the bucket’s name at the end. A folder such as <code>/mnt/backups</code> works too, but on this server’s own disk it is lost with the server.</p></div>
+<div class="field"><label for="b-key">Access key</label><input class="input" id="b-key" name="key_id" type="text" autocomplete="off" spellcheck="false" autocapitalize="none"></div>
+<div class="field"><label for="b-secret">Secret key</label><input class="input" id="b-secret" name="secret" type="password" autocomplete="off"></div>
+<details class="field-wide group"><summary>There are backups there already</summary><div class="field"><label for="b-password">Their password</label><input class="input" id="b-password" name="password" type="password" autocomplete="off" aria-describedby="b-password-help"><p id="b-password-help">From the recovery file. Empty makes a new one.</p></div></details>
+{{template "error"}}<div class="form-end"><button type="submit" class="btn">Set up backups</button></div></form></section>{{end}}
+
+{{if and .Set .Uncovered}}<section aria-labelledby="missing"><h2 id="missing">Not backed up</h2>
+<ul class="rows">{{range .Uncovered}}<li>{{template "lamp" "wait"}}<span class="grow">{{.}}</span>{{if $.Data.Managed}}<button class="btn" data-variant="outline" data-size="sm" hx-post="/app/backups" hx-vals='{"start":"add","database":"{{.}}"}' hx-swap="none">Back it up</button>{{end}}</li>{{end}}</ul>
+{{if not .Managed}}<p class="muted">You wrote the backup settings yourself: add them to <code>/etc/zyphron/backup.yaml</code>.</p>{{end}}</section>{{end}}
+
+{{if .Set}}<section aria-labelledby="what"><h2 id="what">What is backed up</h2>
+<dl class="facts"><div><dt>Databases</dt><dd>{{range $i, $d := .Databases}}{{if $i}}, {{end}}{{$d}}{{end}}</dd></div>
+{{if .Files}}<div><dt>Files and volumes</dt><dd>{{range $i, $f := .Files}}{{if $i}}, {{end}}<code>{{$f}}</code>{{end}}</dd></div>{{end}}
+<div><dt>Where to</dt><dd><code>{{.Where}}</code></dd></div>
+<div><dt>When</dt><dd>{{.When}}</dd></div></dl>
+<p>Without their password nobody can read the backups, you included. Keep it somewhere other than this server.</p>
+<form method="post" action="/app/backups/recovery"><button class="btn" data-variant="outline" data-size="sm">Save the recovery file</button></form>
+{{if .Drop}}<details class="group"><summary>Leave something out</summary><ul class="rows">{{range .Drop}}<li><code class="grow">{{.}}</code><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/backups" hx-vals='{"start":"drop","database":"{{.}}"}' hx-swap="none" hx-confirm="It is lost if this server is. Backups made so far stay." data-title="Stop backing up {{.}}?" data-yes="Leave it out">Leave out</button></li>{{end}}</ul></details>{{end}}</section>
+
+<section aria-labelledby="there"><h2 id="there">Backups there are</h2>
+{{$busy := or .Running .Queued}}
+{{if .Shown}}<div class="table-container"><table class="table"><thead><tr><th scope="col">Made</th><th scope="col">Of</th><th scope="col">Snapshot</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>
+{{range .Shown}}<tr><td>{{template "when" .At}}</td><td>{{or .Database "Files and volumes"}}</td><td translate="no"><code>{{.ID}}</code></td><td class="num">{{if .Database}}<button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/backups" hx-vals='{"start":"restore","database":"{{.Database}}","snapshot":"{{.ID}}"}' hx-swap="none" hx-confirm="It is loaded into a new database next to the live one, which stays as it is. Activity says its name when it is done." data-title="Restore {{.Database}} from {{day .At}}?" data-yes="Restore a copy" data-tone="primary"{{if $busy}} disabled{{end}}>Restore a copy</button>{{end}}</td></tr>{{end}}
+</tbody></table></div>{{if .Older}}<p class="muted">And {{.Older}} older ones: <code>zyphron backup list</code> on the server.</p>{{end}}
+{{else}}<p class="muted">{{if .At.IsZero}}Still being listed; load the page again in a moment.{{else}}None yet.{{end}}</p>{{end}}</section>{{end}}
+</div>
+{{end}}{{end}}
+{{define "backup-job"}}{{if eq . "restore"}}A restore is running{{else if eq . "setup"}}The backups are being set up{{else if eq . "test"}}A restore is being tested{{else}}A backup is running{{end}}{{end}}

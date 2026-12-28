@@ -137,19 +137,26 @@ func (d *Docker) Exec(ctx context.Context, containerName string, cmd []string, s
 	}
 }
 
-// component is the running container of a system component, "" when there is
-// none: its name ends in a hash that changes with its settings.
+// component is the running container of a system component or a service, ""
+// when there is none: their names change with their settings and releases.
 func (d *Docker) component(ctx context.Context, service string) string {
 	obs, err := d.List(ctx)
 	if err != nil {
 		return ""
 	}
+	found := ""
 	for _, o := range obs {
-		if o.Running && o.Labels[LabelSystem] == "true" && o.Labels[LabelService] == service {
+		if !o.Running || o.Labels[LabelService] != service {
+			continue
+		}
+		if o.Labels[LabelSystem] == "true" {
 			return o.ID
 		}
+		if found == "" && o.Labels[LabelManaged] == "true" {
+			found = o.ID // the newest: Docker lists it first
+		}
 	}
-	return ""
+	return found
 }
 
 // RunJob runs j to completion, streaming stdin in and output out, and removes

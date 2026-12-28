@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/usage"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -29,7 +30,7 @@ const (
 )
 
 // answerLoop answers the server's questions, a few at a time.
-func answerLoop(ctx context.Context, client func() (Client, bool), rt runtime.Runtime, log *slog.Logger) {
+func answerLoop(ctx context.Context, client func() (Client, bool), from answerer, log *slog.Logger) {
 	busy := make(chan struct{}, 4)
 	for ctx.Err() == nil {
 		c, ok := client()
@@ -56,7 +57,7 @@ func answerLoop(ctx context.Context, client func() (Client, bool), rt runtime.Ru
 		go func() {
 			defer func() { <-busy }()
 			actx, cancel := context.WithTimeout(ctx, answerTime)
-			a := answer(actx, rt, q)
+			a := from.answer(actx, q)
 			cancel()
 			if err := c.SendAnswer(ctx, q.ID, a); err != nil && ctx.Err() == nil {
 				log.Debug("answer not delivered", "err", err)
@@ -65,7 +66,24 @@ func answerLoop(ctx context.Context, client func() (Client, bool), rt runtime.Ru
 	}
 }
 
-func answer(ctx context.Context, rt runtime.Runtime, q plan.Ask) plan.Answer {
+// answerer is what the answers come from.
+type answerer struct {
+	rt      runtime.Runtime
+	backups *backup.Scheduler // nil: this agent makes none
+}
+
+func (a answerer) answer(ctx context.Context, q plan.Ask) plan.Answer {
+	if q.Backup != nil {
+		if a.backups == nil {
+			return plan.Answer{Backup: &plan.BackupStatus{}}
+		}
+		st, err := a.backups.Ask(ctx, *q.Backup)
+		if err != nil {
+			return plan.Answer{Error: err.Error()}
+		}
+		return plan.Answer{Backup: &st}
+	}
+	rt := a.rt
 	cs, err := rt.List(ctx)
 	if err != nil {
 		return plan.Answer{Error: err.Error()}

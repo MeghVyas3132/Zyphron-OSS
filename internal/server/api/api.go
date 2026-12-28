@@ -55,7 +55,7 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	s := &server{store: cfg.Store, log: log, model: cfg.Model, allocMB: cfg.AllocatableMB, notifier: cfg.Notifier, after: cfg.AfterPromotion,
-		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base, dns: cfg.DNS}, previewGoneHook: cfg.PreviewGone, dns: cfg.DNS, asks: newAsks()}
+		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base, dns: cfg.DNS}, done: cfg.Done, previewGoneHook: cfg.PreviewGone, dns: cfg.DNS, asks: newAsks()}
 	mux := http.NewServeMux()
 	if s.model != nil {
 		mux.Handle("POST /v1/projects", s.auth("owner", s.createProject))
@@ -83,6 +83,8 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			mux.Handle("POST /v1/agent/asks/{id}", s.auth("agent", s.putAnswer))
 			mux.Handle("GET /v1/containers", s.auth("owner", s.containers))
 			mux.Handle("GET /v1/logs", s.auth("owner", s.logs))
+			mux.Handle("GET /v1/backups", s.auth("owner", s.backups))
+			mux.Handle("POST /v1/backups", s.auth("owner", s.startBackup))
 			mux.Handle("GET /v1/status", s.auth("owner", s.status))
 			mux.Handle("GET /v1/incidents", s.auth("owner", s.incidents))
 			mux.Handle("GET /v1/report", s.auth("owner", s.report))
@@ -168,6 +170,7 @@ type server struct {
 	adopted         AdoptStore
 	dns             *dnsconn.Conn
 	asks            *asks
+	done            <-chan struct{}
 	states          *setupStates
 	after           func(context.Context) // after a promotion (retention)
 	afterMu         sync.Mutex
@@ -238,7 +241,7 @@ func (s *server) getPlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(wait)*time.Second)
+	ctx, cancel := s.longPoll(r, wait)
 	defer cancel()
 	p, ok, err := s.store.WaitForPlanAfter(ctx, after)
 	if err != nil {

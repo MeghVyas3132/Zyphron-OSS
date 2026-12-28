@@ -78,6 +78,7 @@
   .topbar nav a { padding: 0.375rem 0; border-bottom: 3px solid transparent; }
   .topbar nav a[aria-current] { border-bottom-color: currentColor; font-weight: 700; }
   main { max-width: 78rem; margin: 0 auto; padding: 2rem 1.25rem 5rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.5rem; }
+  main > .follow { display: contents; } /* a part of the page that renews itself */
   .narrow { display: grid; gap: 1rem; max-width: 36rem; justify-items: start; }
   .crumbs { margin-bottom: -2rem; color: var(--ink-soft); }
   .crumbs a { text-decoration: underline; text-underline-offset: 0.2em; }
@@ -208,6 +209,7 @@
   .facts dt { color: var(--ink-soft); }
   .facts dd { overflow-wrap: anywhere; }
   .facts + p { margin-top: 1rem; }
+  .facts + p + form { margin: 0.75rem 0 1.5rem; }
   .filter { display: flex; border: 1px solid var(--input); border-radius: 3px; font: 600 0.9375rem var(--label); }
   .filter a { padding: 0.5rem 0.875rem; }
   .filter a + a { border-left: 1px solid var(--input); }
