@@ -6,7 +6,7 @@ bad=0
 while read -r c; do
   email=$(git show -s --format=%ae "$c")
   case $email in *'[bot]@users.noreply.github.com') continue ;; esac
-  if ! git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$c" | grep -qiF "<$email>"; then
+  if ! grep -qiF "<$email>" <<<"$(git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$c")"; then
     echo "::error title=Not signed off::$(git show -s --format='%h %s' "$c" | tr -d '\r%')"
     bad=1
   fi
