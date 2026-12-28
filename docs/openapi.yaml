@@ -569,6 +569,93 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
         '504': {$ref: '#/components/responses/Error'}
+  /v1/containers/{name}/stop:
+    post:
+      operationId: stopContainer
+      summary: 'Stop a container Zyphron did not make and does not look after'
+      x-token: owner
+      parameters: [{name: name, in: path, required: true, schema: {type: string}}]
+      responses:
+        '204': {description: Stopped or finishing its work}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/containers/{name}/start:
+    post:
+      operationId: startContainer
+      summary: 'Start such a container again'
+      x-token: owner
+      parameters: [{name: name, in: path, required: true, schema: {type: string}}]
+      responses:
+        '204': {description: Started}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/existing:
+    get:
+      operationId: existingApps
+      summary: 'The apps that run on the server without Zyphron: Compose projects and single containers'
+      x-token: owner
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    app: {type: string, description: "A Compose project, or container:<name>"}
+                    name: {type: string}
+                    containers: {type: array, items: {$ref: '#/components/schemas/ContainerInfo'}}
+                    projects: {type: array, items: {type: string}, description: Projects that adopted one of its containers}
+        '401': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/existing/{app}:
+    parameters: [{name: app, in: path, required: true, schema: {type: string}}]
+    get:
+      operationId: proposeImport
+      summary: 'What bringing an app in would do; changes nothing'
+      x-token: owner
+      parameters:
+        - {name: into, in: query, schema: {type: string}, description: The project; suggested if empty}
+        - {name: adopt, in: query, schema: {type: array, items: {type: string}}, description: Containers to adopt instead of moving}
+        - {name: service, in: query, schema: {type: array, items: {type: string}}, description: Containers to move although they look stateful}
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Import'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: importApp
+      summary: 'Bring an app in: services start next to the old containers, databases are adopted, nothing is stopped'
+      x-token: owner
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                into: {type: string}
+                adopt: {type: array, items: {type: string}}
+                service: {type: array, items: {type: string}}
+      responses:
+        '202':
+          description: The deploys run
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Import'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
   /v1/logs:
     get:
       operationId: logs
@@ -1050,6 +1137,28 @@ components:
         ran: {type: string, format: date-time}
         ok: {type: string, format: date-time, description: The last that passed}
         failing: {type: boolean}
+    Import:
+      type: object
+      properties:
+        project: {type: string}
+        services:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              container: {type: string}
+              port: {type: integer}
+              env: {type: array, items: {type: string}, description: Names only}
+              command: {type: array, items: {type: string}}
+              volumes: {type: array, items: {type: object}}
+              networks: {type: array, items: {type: string}}
+              memory_mb: {type: integer}
+              cpus: {type: number}
+        adopt:
+          type: array
+          items: {type: object, properties: {container: {type: string}, why: {type: string}}}
+        notes: {type: array, items: {type: string}, description: What to know before}
     ContainerInfo:
       type: object
       properties:

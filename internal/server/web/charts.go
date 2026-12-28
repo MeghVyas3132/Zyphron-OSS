@@ -424,6 +424,7 @@ func (h *handler) containers(r *http.Request) ([]plan.ContainerInfo, error) {
 }
 
 type containerData struct {
+	Foreign bool // not one of Zyphron's: the owner may stop and start it
 	Info    plan.ContainerInfo
 	Mode    string
 	History charts
@@ -440,6 +441,12 @@ func (h *handler) container(w http.ResponseWriter, r *http.Request) {
 	i := slices.IndexFunc(cs, func(c plan.ContainerInfo) bool { return c.Name == name })
 	if i >= 0 {
 		d.Info, d.Mode = cs[i], containerMode(cs[i])
+		adopted, err := h.DB.ListAdopted(r.Context(), "")
+		if err != nil {
+			h.oops(w, "read the adopted containers", err)
+			return
+		}
+		d.Foreign = !cs[i].Managed && !slices.ContainsFunc(adopted, func(a plan.Adopted) bool { return a.Name == name })
 	}
 	if d.History, err = h.history(r, plan.ContainerSubject(name), "container:"+name); err != nil {
 		h.oops(w, "read the measurements", err)

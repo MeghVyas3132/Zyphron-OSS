@@ -1,6 +1,9 @@
 package plan
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Ask is a question the server passes on to the agent: what runs there, or what
 // a container wrote. Nothing about it is stored.
@@ -9,6 +12,29 @@ type Ask struct {
 	Logs *LogQuery `json:"logs,omitempty"` // neither this nor Backup: which containers there are
 	// Backup asks how the backups are, and may start something first.
 	Backup *BackupAsk `json:"backup,omitempty"`
+	// Existing asks for the containers Zyphron did not make.
+	Existing *ExistingAsk `json:"existing,omitempty"`
+	// Power stops one of those, or starts it again.
+	Power *PowerAsk `json:"power,omitempty"`
+}
+
+// ExistingAsk names an app that runs here without Zyphron: a Compose project,
+// or "container:<name>". Empty lists them.
+type ExistingAsk struct {
+	App string `json:"app,omitempty"`
+}
+
+// ExistingApp is an app Zyphron did not start.
+type ExistingApp struct {
+	App        string          `json:"app"`
+	Name       string          `json:"name"`
+	Containers []ContainerInfo `json:"containers"`
+}
+
+// PowerAsk stops or starts a container Zyphron did not make.
+type PowerAsk struct {
+	Container string `json:"container"`
+	Start     bool   `json:"start,omitempty"`
 }
 
 // Answer is the agent's reply to an Ask.
@@ -17,6 +43,9 @@ type Answer struct {
 	Containers []ContainerInfo `json:"containers,omitempty"`
 	Logs       *LogAnswer      `json:"logs,omitempty"`
 	Backup     *BackupStatus   `json:"backup,omitempty"`
+	Existing   []ExistingApp   `json:"existing,omitempty"`
+	// Found is the asked app in full, a list of compose.Found.
+	Found json.RawMessage `json:"found,omitempty"`
 }
 
 // What a BackupAsk can start.

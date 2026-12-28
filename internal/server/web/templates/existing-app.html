@@ -1,0 +1,17 @@
+{{define "body"}}{{with .Data}}{{$d := .}}
+<nav class="crumbs" aria-label="Where you are"><a href="/app/existing">Apps already here</a></nav>
+<div class="page-head"><div><h1 translate="no">{{.Name}}</h1><p>{{if or .Services .Adopt}}What bringing it in would do. Nothing has changed yet, and no running container is stopped.{{else}}Nothing of it runs, so there is nothing to bring in.{{end}}</p></div></div>
+{{if .Services}}<section aria-labelledby="moves"><h2 id="moves">Started again as services</h2>
+<p>A copy with the same image, variables and volumes starts next to each of these. Visitors stay on the old container until you give the service its domain.</p>
+<ul class="rows">{{range .Services}}<li><div class="grow"><p><b translate="no">{{.Container}}</b> becomes the service <b translate="no">{{.Name}}</b>, {{if .Port}}answering on port {{.Port}}{{else}}a worker without a port{{end}}</p>
+{{if or .Env .Volumes .Networks .Command}}<details id="how-{{.Container}}"><summary>What it takes along</summary><dl class="facts">{{if .Env}}<div><dt>Variables</dt><dd>{{range $i, $e := .Env}}{{if $i}}, {{end}}<code>{{$e}}</code>{{end}}</dd></div>{{end}}{{if .Volumes}}<div><dt>Volumes</dt><dd>{{range $i, $v := .Volumes}}{{if $i}}, {{end}}<code>{{$v.Source}}</code> at <code>{{$v.Target}}</code>{{end}}</dd></div>{{end}}{{if .Networks}}<div><dt>Networks</dt><dd>{{join .Networks ", "}}</dd></div>{{end}}{{if .Command}}<div><dt>Command</dt><dd><code>{{join .Command " "}}</code></dd></div>{{end}}</dl></details>{{end}}</div>
+<a class="btn" data-variant="ghost" data-size="sm" href="{{$d.Choose .Container "adopt"}}">Leave it as it is</a></li>{{end}}</ul></section>{{end}}
+{{if .Adopt}}<section aria-labelledby="stays"><h2 id="stays">Adopted as they are</h2>
+<p>Zyphron watches these and never restarts them.</p>
+<ul class="rows">{{range .Adopt}}<li><div class="grow"><p><b translate="no">{{.Container}}</b></p><p class="muted">{{sentence .Why}}</p></div><a class="btn" data-variant="ghost" data-size="sm" href="{{$d.Choose .Container "service"}}">Start it as a service</a></li>{{end}}</ul></section>{{end}}
+{{if .Notes}}<section aria-labelledby="first"><h2 id="first">Know before you go</h2><ul class="notes">{{range .Notes}}<li>{{sentence .}}</li>{{end}}</ul></section>{{end}}
+{{if or .Services .Adopt}}<section aria-labelledby="in"><h2 id="in">Bring it in</h2>
+<form hx-post="/app/existing/{{.App}}" hx-swap="none" class="form-grid">{{range .Adopted}}<input type="hidden" name="adopt" value="{{.}}">{{end}}{{range .Moved}}<input type="hidden" name="service" value="{{.}}">{{end}}
+<div class="field"><label for="i-into">Project</label><input class="input" id="i-into" name="into" type="text" required maxlength="32" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" value="{{.Project}}" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="i-into-help"><p id="i-into-help">Made if there is none with this name.</p></div>
+{{template "error"}}<div class="form-end"><button type="submit" class="btn">Bring it in</button></div></form></section>{{end}}
+{{end}}{{end}}

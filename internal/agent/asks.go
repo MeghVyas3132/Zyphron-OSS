@@ -13,6 +13,7 @@ import (
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/usage"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/compose"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -83,10 +84,22 @@ func (a answerer) answer(ctx context.Context, q plan.Ask) plan.Answer {
 		}
 		return plan.Answer{Backup: &st}
 	}
+	if q.Power != nil {
+		if err := power(ctx, a.rt, *q.Power); err != nil {
+			return plan.Answer{Error: err.Error()}
+		}
+		return plan.Answer{}
+	}
+	if q.Existing != nil && q.Existing.App != "" {
+		return readExisting(ctx, a.rt, q.Existing.App)
+	}
 	rt := a.rt
 	cs, err := rt.List(ctx)
 	if err != nil {
 		return plan.Answer{Error: err.Error()}
+	}
+	if q.Existing != nil {
+		return plan.Answer{Existing: compose.Apps(cs)}
 	}
 	if q.Logs == nil {
 		out := plan.Answer{Containers: []plan.ContainerInfo{}}

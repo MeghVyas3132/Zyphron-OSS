@@ -204,6 +204,7 @@
   .rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--rule); }
   .rows + .btn { margin-top: 1rem; }
   .rows { margin-top: 0.75rem; }
+  .notes { margin-top: 0.75rem; padding-left: 1.25rem; list-style: disc; display: grid; gap: 0.5rem; max-width: 52rem; }
   .facts { display: grid; }
   .facts > div { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: 0.125rem 1.5rem; padding: 0.5rem 0; border-bottom: 1px solid var(--rule); }
   .facts dt { color: var(--ink-soft); }

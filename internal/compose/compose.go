@@ -26,14 +26,15 @@ const (
 
 // Found is a container of the Compose project and its image's own defaults.
 type Found struct {
-	runtime.Inspected
-	Image runtime.ImageDefaults
+	// Named in JSON: both have an Image.
+	runtime.Inspected `json:"container"`
+	Image             runtime.ImageDefaults `json:"image"`
 }
 
 // Overrides are the owner's decisions, by Compose service or container name.
 type Overrides struct {
-	Adopt   []string // adopt these even if they look stateless
-	Service []string // move these as services even if they look stateful
+	Adopt   []string `json:"adopt,omitempty"`   // adopt these even if they look stateless
+	Service []string `json:"service,omitempty"` // move these as services even if they look stateful
 }
 
 // Proposal is what an import would do.
@@ -81,6 +82,9 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 	slices.SortFunc(cs, func(a, b Found) int { return strings.Compare(a.Name, b.Name) })
 	for _, c := range cs {
 		svc := c.Labels[LabelService]
+		if svc == "" {
+			svc = c.Name // started by hand
+		}
 		named := func(list []string) bool { return slices.Contains(list, svc) || slices.Contains(list, c.Name) }
 		if !c.Running {
 			p.Notes = append(p.Notes, fmt.Sprintf("%s is not running: left out (start it and import again to include it)", c.Name))
@@ -125,10 +129,10 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 			}
 		}
 		if c.Hardened {
-			p.Notes = append(p.Notes, c.Name+" has no-new-privileges, which its service will not have (--adopt keeps it)")
+			p.Notes = append(p.Notes, c.Name+" has no-new-privileges, which its service will not have; adopted, it keeps it")
 		}
 		if len(c.Aliases) > 0 {
-			p.Notes = append(p.Notes, fmt.Sprintf("%s is reached as %s by its neighbours (other containers, Prometheus, host scripts that `docker exec` it): "+
+			p.Notes = append(p.Notes, fmt.Sprintf("%s is reached as %s by its neighbours (other containers, Prometheus, host scripts): "+
 				"those names stop with the old container, so point them elsewhere before you stop it", c.Name, strings.Join(c.Aliases, ", ")))
 		}
 		for _, m := range c.Mounts {
@@ -141,16 +145,16 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 			}
 			if !strings.HasPrefix(mt.Source, "/") && !mt.ReadOnly {
 				p.Notes = append(p.Notes, fmt.Sprintf("%s writes to volume %s: during the switch the old and new container share it "+
-					"for a moment; if the app cannot, adopt it instead (--adopt %s)", c.Name, mt.Source, svc))
+					"for a moment; if the app cannot, adopt it instead", c.Name, mt.Source))
 			}
 		}
 		s.Port = port(c.Exposed, c.Ports)
 		if s.Port == 0 && len(c.Exposed) == 0 {
 			p.Notes = append(p.Notes, fmt.Sprintf("%s exposes no port: it becomes a worker; if it serves HTTP, "+
-				"`zyphron services set %s/%s --port N`", c.Name, project, s.Name))
+				"give the service %s its port afterwards", c.Name, s.Name))
 		}
 		if s.Port == 0 && len(c.Exposed) > 1 {
-			p.Notes = append(p.Notes, fmt.Sprintf("%s exposes %v: set the port Caddy routes to with `zyphron services set <project>/<service> --port N`", c.Name, c.Exposed))
+			p.Notes = append(p.Notes, fmt.Sprintf("%s exposes %v: give the service %s the one that serves HTTP afterwards", c.Name, c.Exposed, s.Name))
 		}
 		for _, b := range c.Ports {
 			p.Notes = append(p.Notes, fmt.Sprintf("%s publishes %s on the host: the service is reached through Caddy instead; "+
@@ -174,6 +178,9 @@ func imageBase(ref string) string {
 
 var notLabel = regexp.MustCompile(`[^a-z0-9-]+`)
 var previewName = regexp.MustCompile(`^pr-?[0-9]+(-|$)`)
+
+// ProjectName suggests a Zyphron project for an app: a DNS label.
+func ProjectName(s string) string { return serviceName(s) }
 
 // serviceName turns a Compose service name into a Zyphron one: a DNS label
 // of at most 24 characters, never one kept for previews.

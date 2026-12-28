@@ -81,7 +81,7 @@ func (h *handler) parse() error {
 	h.pages = map[string]*template.Template{}
 	for name, layout := range map[string]string{"landing": "public", "login": "public", "passkey": "public",
 		"notfound": "app", "overview": "app", "project": "app", "service": "app", "runs": "app", "run": "app",
-		"activity": "app", "incidents": "app", "settings": "app", "machine": "app", "container": "app", "logs": "app", "backups": "app"} {
+		"activity": "app", "incidents": "app", "settings": "app", "machine": "app", "container": "app", "logs": "app", "backups": "app", "existing": "app", "existing-app": "app"} {
 		t, err := template.New(name).Funcs(funcs).ParseFS(templateFiles, "templates/"+layout+".html", "templates/parts.html", "templates/"+name+".html")
 		if err != nil {
 			return err

@@ -96,6 +96,11 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			s.adopted = cfg.Adopted
 			mux.Handle("POST /v1/projects/{p}/adopted", s.auth("owner", s.adopt))
 			mux.Handle("GET /v1/projects/{p}/adopted", s.auth("owner", s.listAdopted))
+			mux.Handle("GET /v1/existing", s.auth("owner", s.listExisting))
+			mux.Handle("GET /v1/existing/{app}", s.auth("owner", s.proposeImport))
+			mux.Handle("POST /v1/existing/{app}", s.auth("owner", s.importApp))
+			mux.Handle("POST /v1/containers/{name}/stop", s.auth("owner", s.powerContainer(false)))
+			mux.Handle("POST /v1/containers/{name}/start", s.auth("owner", s.powerContainer(true)))
 			mux.Handle("DELETE /v1/projects/{p}/adopted/{name}", s.auth("owner", s.forgetAdopted))
 		}
 		if cfg.Domains != nil {
@@ -150,6 +155,7 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 	mux.Handle("POST /v1/agent/status", s.auth("agent", s.postStatus))
 	mux.Handle("POST /v1/agent/events", s.auth("agent", s.postEvents))
 	mux.Handle("PUT /v1/plan", s.auth("owner", s.putPlan))
+	s.self = mux
 	return mux, Releaser{s: s}
 }
 
@@ -171,6 +177,7 @@ type server struct {
 	dns             *dnsconn.Conn
 	asks            *asks
 	done            <-chan struct{}
+	self            http.Handler // this API, for a request made of several
 	states          *setupStates
 	after           func(context.Context) // after a promotion (retention)
 	afterMu         sync.Mutex

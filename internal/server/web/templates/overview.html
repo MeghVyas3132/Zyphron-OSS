@@ -31,6 +31,7 @@
 <div class="panel panel-blank">
   <p>A project holds an app and what it needs: its web service, workers and databases. It answers at its own address as soon as you deploy to it.</p>
   <button class="btn" data-open="{{if .GitHubReady}}new-app{{else}}new-project{{end}}">{{if .GitHubReady}}Put a repository online{{else}}Create a project{{end}}</button>
+  <p><a href="/app/existing">Bring in an app that already runs on this server</a></p>
 </div>
 {{end}}
 
