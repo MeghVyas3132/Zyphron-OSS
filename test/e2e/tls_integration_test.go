@@ -138,7 +138,7 @@ func TestE2EHTTPSCustomDomain(t *testing.T) {
 	if err := rt.Pull(ctx, caddy.Image); err != nil {
 		t.Fatal(err)
 	}
-	cid, err := rt.Create(ctx, caddy, map[string]string{"art.zyphron.test": "e2e"})
+	cid, err := rt.Create(ctx, caddy, map[string]string{"zyphron.test": "e2e"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestE2EHTTPSCustomDomain(t *testing.T) {
 			Runtime: rt, Probe: proxy.Prober{Addr: fmt.Sprintf("http://127.0.0.1:%d", probePort)},
 			AccessLog: filepath.Join(logDir, "access.log"), ReleaseTick: 500 * time.Millisecond,
 			Reconcile: agent.Options{HealthTimeout: 30 * time.Second, PollEvery: 200 * time.Millisecond, StopTimeout: 5 * time.Second},
-			Proxy: proxy.Applier{Client: admin, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
+			Proxy: &proxy.Applier{Client: admin, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
 				Options: proxy.Options{AdminListen: "0.0.0.0:2019", AdminOrigins: []string{origin}, HTTPPort: 80, HTTPSPort: 443,
 					AutoHTTPS: true, ACME: proxy.ACME{CA: directory, Email: "ops@e2e.test", TrustedRoots: []string{"/certs/cert.pem"}},
 					AccessLog: true, AccessLogFile: "/logs/access.log", ProbeListen: "0.0.0.0:2020"}},

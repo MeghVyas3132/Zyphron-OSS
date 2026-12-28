@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -143,6 +144,50 @@ func (a *App) Installation(ctx context.Context, repo string) (int64, error) {
 		return 0, fmt.Errorf("installation for %s: %w", repo, err)
 	}
 	return out.ID, nil
+}
+
+// Repo is a repository the app is installed on.
+type Repo struct {
+	Name          string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+	Private       bool   `json:"private"`
+	PushedAt      string `json:"pushed_at"`
+}
+
+// Repos lists the repositories the owner gave the app, most recently pushed
+// first.
+func (a *App) Repos(ctx context.Context) ([]Repo, error) {
+	jwt, err := a.JWT()
+	if err != nil {
+		return nil, err
+	}
+	var insts []struct {
+		ID int64 `json:"id"`
+	}
+	if err := a.do(ctx, http.MethodGet, "/app/installations?per_page=100", "Bearer "+jwt, nil, &insts); err != nil {
+		return nil, fmt.Errorf("installations: %w", err)
+	}
+	var out []Repo
+	for _, in := range insts {
+		tok, err := a.InstallationToken(ctx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		for page := 1; page <= 10; page++ {
+			var got struct {
+				Repositories []Repo `json:"repositories"`
+			}
+			if err := a.do(ctx, http.MethodGet, fmt.Sprintf("/installation/repositories?per_page=100&page=%d", page), "token "+tok, nil, &got); err != nil {
+				return nil, fmt.Errorf("repositories: %w", err)
+			}
+			out = append(out, got.Repositories...)
+			if len(got.Repositories) < 100 {
+				break
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(x, y Repo) int { return strings.Compare(y.PushedAt, x.PushedAt) })
+	return out, nil
 }
 
 // do calls the API with auth ("Bearer ..." or "token ...") and decodes the

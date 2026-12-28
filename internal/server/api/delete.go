@@ -89,6 +89,7 @@ func (s *server) delete(w http.ResponseWriter, r *http.Request, project string, 
 		return
 	}
 	whole := action == "project.delete"
+	names := s.ownNames(ctx, snap.Projects[i], gone, whole)
 	is := func(x compile.Service) bool {
 		return slices.ContainsFunc(gone, func(g compile.Service) bool { return g.Name == x.Name })
 	}
@@ -142,6 +143,9 @@ func (s *server) delete(w http.ResponseWriter, r *http.Request, project string, 
 	if err != nil {
 		s.fail(w, "publish", fmt.Errorf("deleted, but the plan was not published: %w", err))
 		return
+	}
+	for _, n := range names {
+		s.dropRecord(ctx, n)
 	}
 	out := deleted{Services: []string{}, KeptVolumes: []string{}, Revision: rev}
 	now := time.Now().UTC()

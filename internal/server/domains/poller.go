@@ -1,6 +1,7 @@
 package domains
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -34,6 +35,7 @@ func Routed(status string) bool { return status == StatusVerified || status == S
 type Domain struct {
 	Host         string    `json:"host"`
 	Project      string    `json:"project"`
+	Label        string    `json:"-"`                 // the project's name under the base domain
 	Service      string    `json:"service,omitempty"` // "" routes to the project's main service
 	Status       string    `json:"status"`
 	Why          string    `json:"why,omitempty"` // the last check's result
@@ -76,7 +78,7 @@ func (p *Poller) CheckAll(ctx context.Context) error {
 		if d.Status != StatusPending && now.Sub(d.CheckedAt) < p.recheck() {
 			continue
 		}
-		ok, why := p.Verifier.Check(ctx, d.Host, d.Project, d.Proxied)
+		ok, why := p.Verifier.Check(ctx, d.Host, cmp.Or(d.Label, d.Project), d.Proxied)
 		next, kind := p.next(d, ok, now)
 		if err := p.Store.SetDomainStatus(ctx, d.Host, next, why, now); err != nil {
 			errs = append(errs, err)

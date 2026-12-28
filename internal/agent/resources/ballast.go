@@ -14,7 +14,7 @@ const BallastName = "zyphron-ballast"
 
 // labelBallast marks the ballast container with the bytes it holds. It is not
 // a managed container: the reconciler never touches it, the Ballast does.
-const labelBallast = "art.zyphron.ballast-bytes"
+const labelBallast = "zyphron.ballast-bytes"
 
 // ballastImage runs the agent's own (static) binary, mounted read-only.
 const ballastImage = "alpine:3.22"

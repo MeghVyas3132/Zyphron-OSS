@@ -17,7 +17,7 @@ import (
 )
 
 // LabelJob marks short-lived job containers. The reconciler ignores them.
-const LabelJob = "art.zyphron.job"
+const LabelJob = "zyphron.job"
 
 // Job is a container run once to completion, such as a backup.
 type Job struct {

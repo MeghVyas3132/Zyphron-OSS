@@ -69,7 +69,12 @@ Updated at the end of every work session.
   checks found that a visitor who used a port again could be refused once during a handover. Fixed: such a
   connection is dropped while the edge drains, so the visitor asks again by itself; the rehearsal now plants one).
 - 2026-12-28: what Zyphron is and what comes next were decided: [D19](DECISIONS.md) to [D21](DECISIONS.md) and the
-  steps 3.1 to 3.10 in the [roadmap](ROADMAP.md).
+  steps 3.1 to 3.11 in the [roadmap](ROADMAP.md).
+- 2026-12-28, branch `addresses` (3.1): Cloudflare connected in the dashboard, the CLI or the API; wildcard record and
+  certificate made by Zyphron, a new token used without restarting Caddy; every project has an address that can be
+  chosen and changed, checked against what answers inside and outside Zyphron; an app from a repository in one step
+  (`zyphron apps create`, "New app"), with its port found by the build; custom domains get their record made when the
+  token covers them. Tested against a stand-in for Cloudflare's API, never yet against Cloudflare itself.
 - Never tried outside of tests: real GitHub, Cloudflare, Let's Encrypt and email accounts, weeks of uptime, and
   a real server's apps and data (the replica uses stand-ins).
 - Next: the migration, led by the owner

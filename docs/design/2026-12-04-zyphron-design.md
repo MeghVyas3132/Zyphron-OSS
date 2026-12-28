@@ -167,7 +167,7 @@ sleeping function (§7.9), which goes through the agent.
   reports observed state and events back.
 - **If the server is unreachable, the agent keeps enforcing the last plan** and
   continues any release already in progress (§7.4).
-- The agent manages **only** containers labelled `art.zyphron.managed=true`
+- The agent manages **only** containers labelled `zyphron.managed=true`
   (plus explicitly adopted container IDs during migration, §8). It never touches
   anything else. This is what lets Zyphron coexist with the hand-run Compose
   projects during migration.

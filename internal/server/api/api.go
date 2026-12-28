@@ -18,6 +18,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/version"
 )
 
@@ -52,10 +53,16 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	s := &server{store: cfg.Store, log: log, model: cfg.Model, allocMB: cfg.AllocatableMB, notifier: cfg.Notifier, after: cfg.AfterPromotion,
-		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base}, previewGoneHook: cfg.PreviewGone}
+		pub: &publisher{store: cfg.Store, model: cfg.Model, base: cfg.Base, dns: cfg.DNS}, previewGoneHook: cfg.PreviewGone, dns: cfg.DNS}
 	mux := http.NewServeMux()
 	if s.model != nil {
 		mux.Handle("POST /v1/projects", s.auth("owner", s.createProject))
+		mux.Handle("PUT /v1/projects/{p}/address", s.auth("owner", s.setAddress))
+		mux.Handle("GET /v1/addresses", s.auth("owner", s.suggestAddress))
+		mux.Handle("GET /v1/cloudflare", s.auth("owner", s.cloudflareStatus))
+		mux.Handle("PUT /v1/cloudflare", s.auth("owner", s.connectCloudflare))
+		mux.Handle("DELETE /v1/cloudflare", s.auth("owner", s.disconnectCloudflare))
+		mux.Handle("GET /v1/agent/dns", s.auth("agent", s.agentDNS))
 		mux.Handle("DELETE /v1/projects/{p}", s.auth("owner", s.deleteProject))
 		mux.Handle("PUT /v1/projects/{p}/services/{s}", s.auth("owner", s.putService))
 		mux.Handle("DELETE /v1/projects/{p}/services/{s}", s.auth("owner", s.deleteService))
@@ -83,7 +90,6 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 			mux.Handle("GET /v1/projects/{p}/domains", s.auth("owner", s.listDomains))
 			mux.Handle("DELETE /v1/projects/{p}/domains/{host}", s.auth("owner", s.removeDomain))
 			mux.Handle("PUT /v1/projects/{p}/cloudflare", s.auth("owner", s.setCloudflare))
-			s.cloudflare = cfg.Cloudflare
 		}
 	}
 	if cfg.Jobs != nil {
@@ -100,6 +106,7 @@ func NewServer(cfg Config) (http.Handler, Releaser) {
 		mux.Handle("GET /v1/runs/{id}", s.auth("owner", s.getRun))
 		mux.Handle("GET /v1/runs/{id}/logs", s.auth("owner", s.runLogs))
 		mux.Handle("POST /v1/runs/{id}/cancel", s.auth("owner", s.cancelRun))
+		mux.Handle("POST /v1/apps", s.auth("owner", s.createApp))
 	}
 	if cfg.GitHub != nil {
 		s.mountGitHub(mux, cfg.GitHub)
@@ -147,7 +154,7 @@ type server struct {
 	domains         DomainStore
 	ops             OpsStore
 	adopted         AdoptStore
-	cloudflare      Proxier
+	dns             *dnsconn.Conn
 	states          *setupStates
 	after           func(context.Context) // after a promotion (retention)
 	afterMu         sync.Mutex

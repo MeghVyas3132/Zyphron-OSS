@@ -188,6 +188,12 @@
   .field > :is(input, select, textarea):not(#_) { width: 100%; font-size: 1rem; background-color: var(--card); }
   .field > :is(input, select):not(#_) { height: 2.375rem; }
   .field p { font-size: 0.9375rem; color: var(--ink-soft); }
+  .affix { display: flex; align-items: center; gap: 0.375rem; }
+  .affix > input:not(#_) { flex: 1; min-width: 0; height: 2.375rem; font-size: 1rem; background-color: var(--card); }
+  .affix > span { color: var(--ink-soft); overflow-wrap: anywhere; }
+  .head-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  [data-address-help][data-mode='stop'] { color: var(--stop); }
+  .address { margin-bottom: 1.5rem; }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
   .form-error { color: var(--stop); font-weight: 600; overflow-wrap: anywhere; }
   :is(.dialog, .alert-dialog):not(#_)::backdrop { backdrop-filter: none; background: rgb(10 17 14 / 0.45); }

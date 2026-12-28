@@ -32,7 +32,7 @@ running() { [[ $(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) == tru
 find_edge() {
   local n
   docker inspect "$EDGE" >/dev/null 2>&1 && return
-  n=$(docker ps --filter "label=art.zyphron.system=true" --filter "label=art.zyphron.service=$EDGE" --format '{{.Names}}')
+  n=$(docker ps --filter "label=zyphron.system=true" --filter "label=zyphron.service=$EDGE" --format '{{.Names}}')
   [[ $n != *$'\n'* ]] || die "two $EDGE containers are running: the agent is replacing it; try again in a moment"
   EDGE=${n:-$EDGE}
 }
@@ -223,7 +223,7 @@ publisher() {
 }
 
 start_copy() {
-  local nets n first image cfg file sysctls=()
+  local nets n first image cfg file sysctls=() secrets=()
   find_edge
   running "$EDGE" || die "$EDGE is not running; nothing changed"
   docker rm -f "$TEMP" >/dev/null 2>&1 || true
@@ -235,12 +235,15 @@ start_copy() {
   cfg=$(docker exec "$EDGE" cat /config/caddy/autosave.json) || die "cannot read the configuration $EDGE runs; nothing changed"
   # The same certificates (Caddy instances may share their storage) and
   # configuration. Its own admin socket and access log: neither directory is
-  # mounted. The environment holds the DNS token: never on a command line.
+  # mounted. The DNS token is in a file both read, never on a command line.
+  if [[ -n $(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/zyphron/caddy"}}{{.Source}}{{end}}{{end}}' "$EDGE") ]]; then
+    secrets=(--mount "type=bind,source=/var/lib/zyphron/caddy,target=/var/lib/zyphron/caddy,readonly")
+  fi
   docker create --name "$TEMP" --label "$TAG=true" --restart unless-stopped --memory 512m \
     --log-opt max-size=10m --log-opt max-file=2 "${sysctls[@]}" \
     --network "name=$first,gw-priority=1" \
     --env-file <(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$EDGE" | grep .) \
-    --mount "type=volume,source=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$EDGE"),target=/data" \
+    --mount "type=volume,source=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$EDGE"),target=/data" "${secrets[@]}" \
     --entrypoint sh "$image" -c \
     'mkdir -p /run/zyphron/caddy /var/log/zyphron/caddy && exec caddy run --config /etc/zyphron-handover.json' >/dev/null
   file=$(mktemp)

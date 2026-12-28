@@ -86,7 +86,7 @@
 
 **Interfaces:**
 - Produces:
-  - `func versionContainers(s plan.Service, v plan.Version) []plan.Container`: replicas named `<project>-<service>-<release>-<n>`, service label `<project>-<service>`, plus label `art.zyphron.release=<release id>`.
+  - `func versionContainers(s plan.Service, v plan.Version) []plan.Container`: replicas named `<project>-<service>-<release>-<n>`, service label `<project>-<service>`, plus label `zyphron.release=<release id>`.
   - `func (a *Agent) upstreams(route plan.Route, weights map[string]map[string]int) []plan.Upstream`: expands a service reference into one upstream per running version container, dialled by container name. `weights` is service id → release id → weight, split evenly across replicas.
   - The Docker network alias is the container name only. The shared service alias is removed, so two versions never share a DNS name.
 - [x] **Step 1: Failing tests:**

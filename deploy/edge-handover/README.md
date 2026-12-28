@@ -69,7 +69,7 @@ sudo -E ./handover.sh drain          # downloads in progress reach their visitor
 docker stop -t 60 <old-edge>
 # in /etc/zyphron/system.yaml: zyphron-caddy's ports back to 80, 443 and 443/udp
 sudo systemctl restart zyphron-agent
-docker ps --filter label=art.zyphron.service=zyphron-caddy   # publishes 80 and 443?
+docker ps --filter label=zyphron.service=zyphron-caddy   # publishes 80 and 443?
 sudo -E ./handover.sh finish
 ```
 

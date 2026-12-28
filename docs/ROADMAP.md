@@ -77,7 +77,7 @@ Status lives here: a step is ticked when it is on `main` and tested end to end.
 (2026-12-27): health checks that restart hung copies, incidents with timelines,
 host upkeep checks, cleanup, the weekly report.
 
-- [ ] **3.1 Addresses.** Cloudflare is connected once, in the dashboard, with a token
+- [x] **3.1 Addresses.** Cloudflare is connected once, in the dashboard, with a token
   that may only edit the base domain's DNS. Zyphron makes the wildcard record and
   certificate. A new app asks for its subdomain and suggests the repository's name;
   names in use are refused. Custom domains get their record made when the token
@@ -103,10 +103,20 @@ host upkeep checks, cleanup, the weekly report.
 - [ ] **3.9 Full monitoring, one switch.** OpenTelemetry, metrics storage,
   VictoriaLogs, Jaeger and Grafana, installed, connected and limited by Zyphron.
 - [ ] **3.10 Outside view.** Status page, stress and chaos testing.
+- [ ] **3.11 Zyphron's own delivery** ([D22](DECISIONS.md)). Built before go-live.
+  - *Following `main`* (an owner who controls the repository): a push that passes every check deploys
+    itself: server, agent and Caddy, with no failed request and no lost job.
+  - *Following releases* (everyone else): signed releases on a `stable` or `beta`
+    channel, installed in a chosen maintenance window, or only announced.
+  - Both: signature and provenance checked before anything runs, the database backed up
+    first, the new version tried next to the old one, automatic return to the old one,
+    and database changes that the previous version can still work with.
+  - CI proves it on every change: upgrade from the last release and back, under load,
+    on amd64 and arm64, with the server killed at every step of the upgrade.
 
 **Go-live on a first production server** (finishes phase 2): a full simulation first, then
-stage by stage, each with the owner's yes. Needs 3.1 to 3.3; the rest can follow on
-the running server.
+stage by stage, each with the owner's yes. Needs 3.1 to 3.3 and 3.11; the rest can
+follow on the running server.
 
 **Phase 4 — Up to five servers**
 - [ ] Rebuild a server from its backups with one command.

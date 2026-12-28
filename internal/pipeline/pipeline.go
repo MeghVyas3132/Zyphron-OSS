@@ -102,14 +102,15 @@ type Releaser interface {
 
 // Runner runs pipelines, each in its own goroutine.
 type Runner struct {
-	// SetStack records the framework a production build detected ("" for a
-	// Dockerfile) before its release: limits default by stack. Optional.
-	SetStack func(ctx context.Context, project, service, stack string) error
-	Store    Store
-	Source   Source
-	Jobs     Jobs
-	Builder  Builder
-	Releaser Releaser
+	// SetDetected records what a production build detected, before its release:
+	// the framework ("" for a Dockerfile), which limits default by, and the port
+	// (0: unknown). Optional.
+	SetDetected func(ctx context.Context, project, service, stack string, port int) error
+	Store       Store
+	Source      Source
+	Jobs        Jobs
+	Builder     Builder
+	Releaser    Releaser
 	// SourceRoot holds checkouts while a run lasts; the agent's --job-sources.
 	SourceRoot string
 	// PushRepo is the registry as BuildKit reaches it, PullRepo as the agent does.
@@ -385,9 +386,9 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 		return StatusPassed
 	}
 	set(StepRelease, StatusRunning)
-	if r.SetStack != nil {
-		if err := r.SetStack(ctx, req.Project, req.Service, spec.Framework); err != nil {
-			return failed(StepRelease, fmt.Errorf("record the stack: %w", err))
+	if r.SetDetected != nil {
+		if err := r.SetDetected(ctx, req.Project, req.Service, spec.Framework, spec.Port); err != nil {
+			return failed(StepRelease, fmt.Errorf("record what the build found: %w", err))
 		}
 	}
 	rel, err := r.Releaser.CreateRelease(ctx, req.Project, req.Service, image, "")

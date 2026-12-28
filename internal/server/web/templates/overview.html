@@ -4,7 +4,7 @@
     <h1>{{if not .AgentEver}}Waiting for the agent{{else if .AgentLate}}The agent has gone quiet{{else if or .Problems .Down}}Something needs you{{else if not .Projects}}Ready for your first project{{else}}Everything is running{{end}}</h1>
     <p>{{if .AgentEver}}The agent last reported {{template "when" .AgentSeen}}.{{else}}Start it with <code>systemctl enable --now zyphron-agent</code>. Until it reports, nothing can be deployed.{{end}}{{if .AgentLate}} Your apps keep running on its last instructions. On the server: <code>systemctl status zyphron-agent</code>{{end}}</p>
   </div>
-  <button class="btn" data-open="new-project">{{icon "plus"}}New project</button>
+  <div class="head-actions">{{if .GitHubReady}}<button class="btn" data-variant="outline" data-open="new-project">Empty project</button><button class="btn" data-open="new-app">{{icon "plus"}}New app</button>{{else}}<button class="btn" data-open="new-project">{{icon "plus"}}New project</button>{{end}}</div>
 </div>
 
 {{if or .Problems .Down .AgentErrors}}<section class="problems" aria-labelledby="problems">
@@ -30,7 +30,7 @@
 {{else}}
 <div class="panel panel-blank">
   <p>A project holds an app and what it needs: its web service, workers and databases. It answers at its own address as soon as you deploy to it.</p>
-  <button class="btn" data-open="new-project">Create a project</button>
+  <button class="btn" data-open="{{if .GitHubReady}}new-app{{else}}new-project{{end}}">{{if .GitHubReady}}Put a repository online{{else}}Create a project{{end}}</button>
 </div>
 {{end}}
 
@@ -57,9 +57,24 @@
   </section>
 </div>
 
-<dialog id="new-project" class="dialog" aria-labelledby="new-project-title"><form hx-post="/app/projects" hx-swap="none">
-  <header><h2 id="new-project-title">New project</h2><p>The name becomes its address, so use lowercase letters, digits and dashes.</p></header>
-  <section><div class="field"><label for="project-name">Name</label><input class="input" id="project-name" name="name" type="text" required maxlength="32" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="shop…"></div>{{template "error"}}</section>
+{{if .GitHubReady}}<dialog id="new-app" class="dialog" aria-labelledby="new-app-title"><form hx-post="/app/apps" hx-swap="none" data-address-from="repo">
+  <header><h2 id="new-app-title">New app</h2><p>Pick a repository and a name for its address. Zyphron builds it and puts it online.</p></header>
+  <section>
+    <div class="field"><label for="app-repo">Repository</label><input class="input" id="app-repo" name="repo" type="text" required list="repos" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="owner/name…"><datalist id="repos" data-src="/app/repos"></datalist></div>
+    <div class="field"><label for="app-address">Address</label><div class="affix"><input class="input" id="app-address" name="subdomain" type="text" required maxlength="32" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="app-address-help"><span>{{.Under}}</span></div><p id="app-address-help" data-address-help role="status">The repository’s name is suggested. Change it if you like.</p></div>
+    <label class="check" data-take hidden><input type="checkbox" class="input" name="take"> Use it anyway, I am moving this app in</label>
+    <div class="pair"><div class="field"><label for="app-branch">Branch</label><input class="input" id="app-branch" name="branch" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Default branch…"></div>
+    <div class="field"><label for="app-port">Port</label><input class="input" id="app-port" name="port" type="number" inputmode="numeric" min="1" max="65535" placeholder="Automatic…"></div></div>
+    {{template "error"}}</section>
+  <footer>{{template "cancel"}}<button type="submit" class="btn">Create and deploy</button></footer>
+</form></dialog>{{end}}
+<dialog id="new-project" class="dialog" aria-labelledby="new-project-title"><form hx-post="/app/projects" hx-swap="none" data-address-from="name">
+  <header><h2 id="new-project-title">Empty project</h2><p>For images you build elsewhere, or an app with several services.</p></header>
+  <section>
+    <div class="field"><label for="project-name">Name</label><input class="input" id="project-name" name="name" type="text" required maxlength="32" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="shop…"></div>
+    <div class="field"><label for="project-address">Address</label><div class="affix"><input class="input" id="project-address" name="subdomain" type="text" maxlength="32" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="project-address-help"><span>{{.Under}}</span></div><p id="project-address-help" data-address-help role="status">Its name is suggested.</p></div>
+    <label class="check" data-take hidden><input type="checkbox" class="input" name="take"> Use it anyway, I am moving this app in</label>
+    {{template "error"}}</section>
   <footer>{{template "cancel"}}<button type="submit" class="btn">Create project</button></footer>
 </form></dialog>
 {{end}}{{end}}

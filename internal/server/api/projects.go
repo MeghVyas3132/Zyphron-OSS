@@ -16,11 +16,14 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
 )
 
 // Model is the project model (projects, services, releases) behind deploys.
 type Model interface {
-	CreateProject(ctx context.Context, name string) error
+	CreateProjectAt(ctx context.Context, name, subdomain string) error
+	SetSubdomain(ctx context.Context, project, subdomain string) error
+	AutoPort(ctx context.Context, project, service string) error
 	PutService(ctx context.Context, project string, s compile.Service) error
 	DeleteService(ctx context.Context, project, name string) error // with its previews
 	DeleteProject(ctx context.Context, name string) error
@@ -48,7 +51,7 @@ type Config struct {
 	GitHub        *GitHubConfig // nil: no GitHub routes
 	Domains       DomainStore   // nil: no custom domain API (needs Model)
 	Adopted       AdoptStore    // nil: no adopted containers (needs Model)
-	Cloudflare    Proxier       // nil: no Cloudflare token; the switch answers 409
+	DNS           *dnsconn.Conn // the connection to Cloudflare; nil: none can be made
 	Ops           OpsStore      // nil: no status, incidents and report (needs Model)
 	// PreviewGone runs (in the background) after a preview or service is removed:
 	// deleting its images.
@@ -71,6 +74,7 @@ type publisher struct {
 	store Store
 	model Model
 	base  compile.Base
+	dns   *dnsconn.Conn
 }
 
 // ownerPart is what the owner wrote by hand: everything but the compiled
@@ -129,7 +133,13 @@ func (pb *publisher) build(ctx context.Context, owner *plan.Plan, edit func(*com
 	if edit != nil {
 		edit(&snap)
 	}
-	return merge(*owner, compile.Compile(snap, pb.base)), nil
+	out := merge(*owner, compile.Compile(snap, pb.base))
+	if pb.dns != nil {
+		if out.DNS, err = pb.dns.Plan(ctx); err != nil {
+			return plan.Plan{}, err
+		}
+	}
+	return out, nil
 }
 
 // check validates the plan a change would produce, before it is stored.
@@ -220,25 +230,6 @@ func (s *server) audit(r *http.Request, action string, detail any) {
 	if err := s.store.Audit(r.Context(), "owner", action, detail); err != nil {
 		s.log.Error("audit", "err", err)
 	}
-}
-
-func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name string `json:"name"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	if compile.ReservedHost(body.Name) {
-		writeError(w, http.StatusBadRequest, "project names starting with pr-<n> are kept for pull request previews")
-		return
-	}
-	if err := s.model.CreateProject(r.Context(), body.Name); err != nil {
-		s.fail(w, "create project", err)
-		return
-	}
-	s.audit(r, "project.create", body)
-	writeJSON(w, http.StatusCreated, body)
 }
 
 // putService creates a service or changes the fields the body names; fields

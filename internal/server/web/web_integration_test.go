@@ -7,25 +7,36 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare/cftest"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/secret"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/api"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/testutil"
 )
 
@@ -112,6 +123,56 @@ type site struct {
 	t   *testing.T
 	d   *db.DB
 	url string
+
+	cfToken string // the token the stand-in for Cloudflare accepts
+	runs    *starts
+}
+
+// starts records runs without building anything.
+type starts struct {
+	d    *db.DB
+	fail error
+	last pipeline.Request
+}
+
+func (s *starts) Start(ctx context.Context, r pipeline.Request) (string, error) {
+	if s.fail != nil {
+		return "", s.fail
+	}
+	s.last = r
+	return s.d.CreateRun(ctx, db.Run{Project: r.Project, Service: r.Service, Trigger: r.Trigger, Ref: r.Ref, Branch: r.Branch, Repo: r.Repo}, []string{"build"})
+}
+func (*starts) Cancel(string) bool               { return false }
+func (*starts) CancelPR(string, string, int) int { return 0 }
+
+// gitHub is a GitHub App installed on two repositories of a stand-in GitHub.
+func gitHub(t *testing.T, d *db.DB, box *secret.Box) *github.Settings {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app/installations":
+			_, _ = io.WriteString(w, `[{"id":7}]`)
+		case "/app/installations/7/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"token":"t","expires_at":"2099-01-01T00:00:00Z"}`)
+		case "/installation/repositories":
+			_, _ = io.WriteString(w, `{"repositories":[{"full_name":"acme/old","default_branch":"main","pushed_at":"2025-01-01T00:00:00Z"},`+
+				`{"full_name":"acme/My_Blog","default_branch":"trunk","private":true,"pushed_at":"2026-01-01T00:00:00Z"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh := &github.Settings{Secrets: d, Box: box, API: srv.URL}
+	if err := gh.Save(t.Context(), github.Credentials{ID: 1, Slug: "zyphron-x", HTMLURL: "https://github.com/apps/zyphron-x", WebhookSecret: "w",
+		PEM: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))}); err != nil {
+		t.Fatal(err)
+	}
+	return gh
 }
 
 func newSite(t *testing.T) *site {
@@ -126,14 +187,27 @@ func newSite(t *testing.T) *site {
 	if err := d.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	base := compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256}
-	apiH, _ := api.NewServer(api.Config{Store: d, Model: d, Domains: d, Adopted: d, Ops: d, Base: base})
+	base := compile.Base{Domain: "zyphron.test", Network: "zyphron", DefaultMemoryMB: 256, PublicIP: netip.MustParseAddr("203.0.113.7")}
+	key := filepath.Join(t.TempDir(), "key")
+	if _, err := secret.Generate(key); err != nil {
+		t.Fatal(err)
+	}
+	box, err := secret.Load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const cfToken = "cf-token-0123456789-0123456789-012345"
+	dns := &dnsconn.Conn{Secrets: d, Box: box, Base: base, API: cftest.New(t, cfToken, "zyphron.test").URL}
+	gh := gitHub(t, d, box)
+	s := &site{t: t, d: d, cfToken: cfToken, runs: &starts{d: d}}
+	apiH, _ := api.NewServer(api.Config{Store: d, Model: d, Domains: d, Adopted: d, Ops: d, Base: base, DNS: dns, Runs: s.runs, RunStore: d,
+		GitHub: &api.GitHubConfig{PublicURL: "https://zy.example.com", App: gh, Links: d, Webhook: http.NotFoundHandler()}})
 	var h http.Handler
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
-	s := &site{t: t, d: d, url: "http://localhost:" + u.Port()}
-	if h, err = New(Config{DB: d, API: apiH, Base: base, URL: s.url}); err != nil {
+	s.url = "http://localhost:" + u.Port()
+	if h, err = New(Config{DB: d, API: apiH, Base: base, URL: s.url, DNS: dns, GitHub: gh}); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -164,6 +238,12 @@ func (b *browser) do(method, path, body string) (int, string, http.Header) {
 	defer func() { _ = resp.Body.Close() }()
 	out, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(out), resp.Header
+}
+
+func (b *browser) form(path string, v url.Values) int {
+	b.t.Helper()
+	code, _, _ := b.do("POST", path, v.Encode())
+	return code
 }
 
 func (b *browser) challenge(path string) string {
@@ -384,5 +464,91 @@ func TestDashboardActions(t *testing.T) {
 	// The session opens the pages, never the API.
 	if code, _, _ := b.do("GET", "/v1/events", ""); code != http.StatusUnauthorized {
 		t.Errorf("the API took a session cookie: %d", code)
+	}
+}
+
+// Cloudflare connected and addresses chosen from the pages.
+func TestDashboardAddresses(t *testing.T) {
+	s := newSite(t)
+	tok, _ := s.d.CreatePasskeyLink(context.Background(), time.Minute)
+	b, key := s.browser(), newDevice(t, s.url)
+	if code, body, _ := b.do("POST", "/passkey/"+tok+"/finish", key.create(t, "localhost", b.challenge("/passkey/"+tok))); code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	page := func(path, want string) {
+		t.Helper()
+		if code, body, _ := b.do("GET", path, ""); code != http.StatusOK || !strings.Contains(body, want) {
+			t.Fatalf("%s: %d, want %q in %s", path, code, want, body)
+		}
+	}
+	page("/app/settings", "Connect Cloudflare")
+	if code := b.form("/app/settings/cloudflare", url.Values{"token": {"wrong"}}); code == http.StatusNoContent {
+		t.Fatal("a wrong token accepted")
+	}
+	if code := b.form("/app/settings/cloudflare", url.Values{"token": {s.cfToken}}); code != http.StatusNoContent {
+		t.Fatalf("connect: %d", code)
+	}
+	page("/app/settings", "points here")
+	if _, body, _ := b.do("GET", "/app/settings", ""); strings.Contains(body, s.cfToken) {
+		t.Fatal("the token is on the page")
+	}
+	page("/app/address?for=acme/Shop", `"subdomain":"shop"`)
+	if code := b.form("/app/projects", url.Values{"name": {"shop"}, "subdomain": {"Store"}}); code != http.StatusNoContent {
+		t.Fatalf("create: %d", code)
+	}
+	page("/app/address?name=store", `"free":false`)
+	page("/app/projects/shop", `value="store"`)
+	if code := b.form("/app/projects/shop/address", url.Values{"subdomain": {"shop"}}); code != http.StatusNoContent {
+		t.Fatalf("change: %d", code)
+	}
+	page("/app/address?name=store", `"free":true`)
+	if code, _, _ := s.browser().do("GET", "/app/address?name=store", ""); code == http.StatusOK {
+		t.Fatal("addresses are told to a stranger")
+	}
+	if code := b.form("/app/settings/cloudflare/disconnect", nil); code != http.StatusNoContent {
+		t.Fatalf("disconnect: %d", code)
+	}
+}
+
+// An app from a repository in one step, or nothing at all.
+func TestDashboardNewApp(t *testing.T) {
+	s := newSite(t)
+	ctx := t.Context()
+	tok, _ := s.d.CreatePasskeyLink(ctx, time.Minute)
+	b, key := s.browser(), newDevice(t, s.url)
+	if code, body, _ := b.do("POST", "/passkey/"+tok+"/finish", key.create(t, "localhost", b.challenge("/passkey/"+tok))); code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	if _, body, _ := b.do("GET", "/app/", ""); !strings.Contains(body, "New app") {
+		t.Fatal("no way to make an app")
+	}
+	if _, body, _ := b.do("GET", "/app/repos", ""); strings.Index(body, "acme/My_Blog") > strings.Index(body, "acme/old") || !strings.Contains(body, "acme/old") {
+		t.Fatalf("repositories, the latest first: %s", body)
+	}
+	projects := func() int {
+		snap, err := s.d.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(snap.Projects)
+	}
+	// What cannot be started leaves nothing behind.
+	s.runs.fail = errors.New("no builder")
+	if code := b.form("/app/apps", url.Values{"repo": {"acme/My_Blog"}, "subdomain": {"blog"}}); code/100 == 2 || projects() != 0 {
+		t.Fatalf("%d, %d projects left", code, projects())
+	}
+	s.runs.fail = nil
+	if code := b.form("/app/apps", url.Values{"repo": {"acme/stranger"}, "subdomain": {"x"}}); code != http.StatusUnprocessableEntity || projects() != 0 {
+		t.Fatalf("a repository without the app: %d", code)
+	}
+	if code, _, hd := b.do("POST", "/app/apps", url.Values{"repo": {"acme/my_blog"}, "subdomain": {"blog"}}.Encode()); code != http.StatusNoContent ||
+		!strings.Contains(hd.Get("HX-Trigger"), "/app/runs/") {
+		t.Fatalf("%d %v", code, hd)
+	}
+	if r := s.runs.last; r.Project != "my-blog" || r.Service != "web" || r.Repo != "acme/My_Blog" || r.Ref != "trunk" {
+		t.Fatalf("run %+v", r)
+	}
+	if code := b.form("/app/apps", url.Values{"repo": {"acme/old"}, "subdomain": {"blog"}}); code != http.StatusConflict {
+		t.Fatalf("an address in use: %d", code)
 	}
 }

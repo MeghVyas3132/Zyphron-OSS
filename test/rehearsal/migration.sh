@@ -165,7 +165,7 @@ moved() { # site container what
   clean "$3"
 }
 service_container() { # project service
-  docker ps --filter "label=art.zyphron.service=$1-$2" --format '{{.Names}}' | head -1
+  docker ps --filter "label=zyphron.service=$1-$2" --format '{{.Names}}' | head -1
 }
 db_untouched() {
   [[ $(docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' shop-db-1) == "$(cat $work/db)" ]] || fail "the database was restarted"
@@ -217,7 +217,7 @@ if pem not in c["volumes"]: c["volumes"].append(pem)
 open(p, "w").write(yaml.safe_dump(d, sort_keys=False))
 PY
 }
-component() { docker ps --filter label=art.zyphron.system=true --filter "label=art.zyphron.service=$1" --format '{{.Names}}'; }
+component() { docker ps --filter label=zyphron.system=true --filter "label=zyphron.service=$1" --format '{{.Names}}'; }
 caddy_publishes() { [[ $(docker port "$(component zyphron-caddy)" 443/tcp) == *":$1"* ]]; }
 postgres_ready() { docker exec "$(component zyphron-postgres)" pg_isready -h 127.0.0.1 -U zyphron; }
 

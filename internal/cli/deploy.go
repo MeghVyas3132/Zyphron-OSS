@@ -10,19 +10,55 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
 
+const takeHelp = "take the address although something outside Zyphron uses it (an app being moved in)"
+
 func newProjectsCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "projects", Short: "Manage projects"}
 	create := &cobra.Command{
 		Use:   "create <name>",
-		Short: "Create a project (its name becomes <name>.<base domain>)",
+		Short: "Create a project; it answers at <name>.<base domain> unless --address says otherwise",
 		Args:  cobra.ExactArgs(1),
 	}
 	c := ownerFlags(create)
+	var at string
+	var take bool
+	create.Flags().StringVar(&at, "address", "", "the label it answers at under the base domain (default: its name)")
+	create.Flags().BoolVar(&take, "take", false, takeHelp)
 	create.RunE = func(cmd *cobra.Command, args []string) error {
-		if err := c.call(cmd.Context(), "POST", "/v1/projects", map[string]string{"name": args[0]}, nil); err != nil {
+		var out struct {
+			Host string `json:"host"`
+		}
+		body := map[string]any{"name": args[0]}
+		if at != "" {
+			body["subdomain"] = at
+		}
+		if take {
+			body["take"] = true
+		}
+		if err := c.call(cmd.Context(), "POST", "/v1/projects", body, &out); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "project %s created\n", args[0])
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "project %s created; it will answer at %s\n", args[0], out.Host)
+		return err
+	}
+	addr := &cobra.Command{
+		Use:   "address <project> <label>",
+		Short: "Change the label a project answers at under the base domain",
+		Long: `Change the label a project answers at under the base domain. It answers at the
+new one at once and stops answering at the old one. Custom domains stay.`,
+		Args: cobra.ExactArgs(2),
+	}
+	ca := ownerFlags(addr)
+	var takeAddr bool
+	addr.Flags().BoolVar(&takeAddr, "take", false, takeHelp)
+	addr.RunE = func(cmd *cobra.Command, args []string) error {
+		var out struct {
+			Host string `json:"host"`
+		}
+		if err := ca.call(cmd.Context(), "PUT", "/v1/projects/"+args[0]+"/address", map[string]any{"subdomain": args[1], "take": takeAddr}, &out); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s answers at %s\n", args[0], out.Host)
 		return err
 	}
 	cf := &cobra.Command{
@@ -31,8 +67,8 @@ func newProjectsCmd() *cobra.Command {
 		Long: `Turn Cloudflare's proxy on or off for the project's DNS records (its name
 and custom domains held in Cloudflare). While on, the domain checks accept
 Cloudflare's addresses and Caddy takes the client's address from
-CF-Connecting-IP, from Cloudflare only. Needs a Cloudflare token
-(zyphron dns set cloudflare).`,
+CF-Connecting-IP, from Cloudflare only. Needs Cloudflare connected
+(zyphron cloudflare connect).`,
 		Args: cobra.ExactArgs(2),
 	}
 	cc := ownerFlags(cf)
@@ -69,7 +105,7 @@ CF-Connecting-IP, from Cloudflare only. Needs a Cloudflare token
 			}
 			return "/v1/projects/" + arg, nil
 		})
-	cmd.AddCommand(create, cf, del)
+	cmd.AddCommand(create, addr, cf, del)
 	return cmd
 }
 

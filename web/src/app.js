@@ -136,6 +136,50 @@ function refused(el, message) {
 }
 document.addEventListener('zy:refused', (e) => refused(e.target, e.detail.message))
 
+// ---- addresses ----
+
+// The address follows what it is made from until the owner types one, and says
+// while typing whether it is free.
+let asking = 0
+async function ask(form, query) {
+  const input = form.elements.subdomain, help = $('[data-address-help]', form), take = $('[data-take]', form)
+  const mine = ++asking
+  const res = await fetch(`/app/address?${new URLSearchParams(query)}`).catch(() => null)
+  if (mine !== asking || !res?.ok) return
+  const a = await res.json()
+  if (query.for) input.value = a.subdomain
+  help.textContent = a.free ? `${a.host} is free` : a.why
+  help.dataset.mode = a.free ? 'go' : 'stop'
+  take.hidden = a.free || !/outside Zyphron|perhaps/.test(a.why)
+  if (take.hidden) form.elements.take.checked = false
+}
+let typing
+document.addEventListener('input', (e) => {
+  const form = e.target.form
+  if (!form?.elements.subdomain) return
+  const from = form.dataset.addressFrom, name = e.target.name
+  if (name !== 'subdomain' && name !== from) return
+  if (name === 'subdomain') form.dataset.named = e.target.value ? 'yes' : ''
+  clearTimeout(typing)
+  typing = setTimeout(() => {
+    const value = e.target.value.trim()
+    if (!value) return
+    if (name === 'subdomain') ask(form, { name: value.toLowerCase(), project: form.dataset.addressProject ?? '' })
+    else if (!form.dataset.named) ask(form, { for: value })
+  }, 300)
+})
+document.addEventListener('click', async (e) => {
+  const opened = e.target.closest('[data-open]')
+  if (!opened) return
+  const dialog = document.getElementById(opened.dataset.open), form = $('form', dialog)
+  delete form.dataset.named
+  const list = $('datalist[data-src]', dialog)
+  if (!list || list.options.length) return
+  const res = await fetch(list.dataset.src).catch(() => null)
+  if (!res?.ok) return
+  list.replaceChildren(...(await res.json()).map((r) => new Option(r.full_name)))
+})
+
 // ---- a run's output ----
 
 const log = $('[data-logs]')

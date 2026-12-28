@@ -28,17 +28,16 @@ type Verifier struct {
 	Cloudflare func(netip.Addr) bool
 }
 
-// Check reports whether host reaches this server for project, and why not.
+// Check reports whether host reaches this server, and why not. label is the
+// project's under the base domain; another name of this server does as well (the
+// project may have had it before), as long as it still leads here.
 // A Cloudflare address counts only while the project's proxy switch is on.
-func (v Verifier) Check(ctx context.Context, host, project string, proxied bool) (bool, string) {
-	want := project + "." + v.Base
+func (v Verifier) Check(ctx context.Context, host, label string, proxied bool) (bool, string) {
+	want := label + "." + v.Base
 	if c, err := v.Resolver.LookupCNAME(ctx, host); err == nil {
 		c = strings.ToLower(strings.TrimSuffix(c, "."))
 		if c == want {
 			return true, "CNAME to " + want
-		}
-		if strings.HasSuffix(c, "."+v.Base) {
-			return false, fmt.Sprintf("%s is a CNAME to %s, another name on this server (want %s)", host, c, want)
 		}
 	}
 	raw, err := v.Resolver.LookupHost(ctx, host)

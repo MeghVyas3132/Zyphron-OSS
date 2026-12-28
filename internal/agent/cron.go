@@ -19,7 +19,7 @@ const (
 	KindCronFailed  = "cron.failed"
 	KindCronSkipped = "cron.skipped"
 	// LabelCron marks a cron job's container: <service id>/<job name>.
-	LabelCron = "art.zyphron.cron"
+	LabelCron = "zyphron.cron"
 )
 
 const defaultCronTimeout = time.Hour

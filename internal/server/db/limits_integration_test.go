@@ -19,7 +19,7 @@ func TestStackAndMemoryLimits(t *testing.T) {
 	if err := d.PutService(ctx, "shop", compile.Service{Name: "web", Port: 3000, MaxMemoryMB: 2048}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.SetStack(ctx, "shop", "web", "nextjs"); err != nil {
+	if err := d.SetDetected(ctx, "shop", "web", "nextjs", 0); err != nil {
 		t.Fatal(err)
 	}
 	// Setting the service again keeps the stack its build recorded.
@@ -37,7 +37,7 @@ func TestStackAndMemoryLimits(t *testing.T) {
 	if s.Stack != "nextjs" || s.MaxMemoryMB != 2048 || s.MemoryMB != 768 {
 		t.Fatalf("service %+v", s)
 	}
-	if err := d.SetStack(ctx, "shop", "nope", "go"); !errors.Is(err, ErrNotFound) {
+	if err := d.SetDetected(ctx, "shop", "nope", "go", 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown service: %v", err)
 	}
 	if err := d.SetMemory(ctx, "shop", "nope", 512, 2048); !errors.Is(err, ErrNotFound) {

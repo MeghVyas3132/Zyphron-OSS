@@ -11,11 +11,19 @@
   <form hx-post="/app/settings/github" hx-swap="none" class="form-grid"><div class="field"><label for="org">Organization</label><input class="input" id="org" name="org" type="text" autocomplete="off" spellcheck="false" placeholder="Empty for your own account…"></div>{{template "error"}}<div class="form-end"><button type="submit" class="btn">Connect GitHub</button></div></form>
   {{else}}<p class="muted">Off. GitHub has to reach this server over HTTPS: start it with <code>--public-url https://…</code></p>{{end}}
 </section>{{end}}
+<section aria-labelledby="cloudflare"><h2 id="cloudflare">Cloudflare</h2>
+  {{with .Cloudflare}}{{if .Connected}}<p>Connected for <b>{{.Domain}}</b>{{if .OnHost}} with the token of <code>zyphron dns set</code>{{end}}.
+    {{if .Problem}}Cloudflare cannot be asked right now: {{.Problem}}{{else if .WildcardOK}}<code>*.{{.Domain}}</code> points here, so every new app is online at its own address at once.{{else if .Wildcard}}<code>*.{{.Domain}}</code> points somewhere else: {{.Wildcard}}{{else}}<code>*.{{.Domain}}</code> has no DNS record yet. Connect again to make it.{{end}}</p>
+  {{if $.Data.DNSError}}<p class="form-error" role="alert">{{$.Data.DNSError}}</p>{{end}}
+  {{if not .OnHost}}<div class="form-end"><button class="btn" data-variant="outline" data-size="sm" hx-post="/app/settings/cloudflare/disconnect" hx-swap="none" hx-confirm="Your sites stay online and the DNS records stay. New addresses need a certificate each, and custom domains a record you make." data-title="Disconnect Cloudflare?" data-yes="Disconnect">Disconnect</button></div>{{end}}
+  {{else}}<p class="muted">Connect it once, and every app gets an address and HTTPS by itself. Zyphron makes one record, <code>*.{{or .Domain "your-domain"}}</code>, and never changes a record it did not make.</p>{{end}}
+  {{if or (not .Connected) .OnHost (not .WildcardOK)}}<form hx-post="/app/settings/cloudflare" hx-swap="none" class="form-grid"><div class="field field-wide"><label for="cf-token">API token</label><input class="input" id="cf-token" name="token" type="password" required autocomplete="off" spellcheck="false" aria-describedby="cf-help"><p id="cf-help">In Cloudflare: My Profile, API Tokens, Create Token, the template <b>Edit zone DNS</b>, and only the zone {{or .Domain "of your domain"}}. It is stored encrypted.</p></div>{{template "error"}}<div class="form-end"><button type="submit" class="btn">Connect Cloudflare</button></div></form>{{end}}{{end}}
+</section>
 <section aria-labelledby="install"><h2 id="install">This install</h2><dl class="facts">
   <div><dt>Version</dt><dd>{{version}}</dd></div>
   <div><dt>Profile</dt><dd>{{if .Lite}}Lite: deploys images{{else}}Full: builds and deploys{{end}}</dd></div>
   <div><dt>Dashboard</dt><dd>{{.URL}}</dd></div>
-  <div><dt>Projects answer at</dt><dd>{{if .Domain}}&lt;project&gt;.{{.Domain}}{{else}}sslip.io names of this server’s address{{end}}</dd></div>
+  <div><dt>Projects answer at</dt><dd>{{if .Domain}}&lt;address&gt;.{{.Domain}}{{else}}sslip.io names of this server’s address{{end}}</dd></div>
   <div><dt>Public addresses</dt><dd>{{if .PublicIPs}}{{join .PublicIPs ", "}}{{else}}Not set, so custom domains verify by CNAME only{{end}}</dd></div>
   <div><dt>Emails go to</dt><dd>{{if .MailTo}}{{.MailTo}}{{else}}Nobody. Set ZYPHRON_MAIL_TO and a sender, or you only hear of incidents here{{end}}</dd></div>
   <div><dt>Agent</dt><dd>{{if .AgentEver}}Reported {{template "when" .AgentSeen}}{{else}}Has not reported yet{{end}}</dd></div>

@@ -28,6 +28,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/github"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
 )
 
 //go:embed templates/*.html
@@ -52,6 +53,7 @@ type Config struct {
 	NoLanding bool
 	Lite      bool             // no builds: image deploys only
 	GitHub    *github.Settings // nil: GitHub is off
+	DNS       *dnsconn.Conn    // nil: Cloudflare cannot be connected
 	MailTo    string           // who is emailed ("" for nobody)
 	// AllocatableMB is the memory apps may be given in all (0: unknown).
 	AllocatableMB int

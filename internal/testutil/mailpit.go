@@ -29,7 +29,7 @@ func StartMailpit(t testing.TB) (smtpAddr, apiURL string) {
 	if err := rt.Pull(ctx, c.Image); err != nil {
 		t.Fatal(err)
 	}
-	id, err := rt.Create(ctx, c, map[string]string{"art.zyphron.test": "mailpit"})
+	id, err := rt.Create(ctx, c, map[string]string{"zyphron.test": "mailpit"})
 	if err != nil {
 		t.Fatal(err)
 	}

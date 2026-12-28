@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
@@ -128,9 +129,11 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 			if err := o.Wildcard.DNS.Validate(); err != nil {
 				return nil, err
 			}
-			server["automatic_https"] = map[string]any{"prefer_wildcard": true}
+			if o.Wildcard.SecretFile == "" {
+				return nil, fmt.Errorf("%w: %s has no secret file", ErrDNSProvider, o.Wildcard.DNS.Name)
+			}
 		}
-		apps["tls"] = tlsApp(o.ACME, o.Wildcard, askListen)
+		apps["tls"] = tlsApp(o.ACME, o.Wildcard, askListen, routes)
 	} else {
 		server["automatic_https"] = map[string]any{"disable": true}
 		if o.AskListen != "" {
@@ -252,21 +255,49 @@ func askServer(listen string, routes []plan.Route) map[string]any {
 	return map[string]any{"listen": []string{listen}, "automatic_https": map[string]any{"disable": true}, "routes": rs}
 }
 
-func tlsApp(a ACME, w *Wildcard, askListen string) map[string]any {
-	policy := map[string]any{"on_demand": true}
-	if a.CA != "" {
-		iss := acmeIssuer(a)
-		iss["module"] = "acme"
-		policy["issuers"] = []any{iss}
+func tlsApp(a ACME, w *Wildcard, askListen string, routes []plan.Route) map[string]any {
+	perName := func() map[string]any {
+		policy := map[string]any{"on_demand": true}
+		if a.CA != "" {
+			iss := acmeIssuer(a)
+			iss["module"] = "acme"
+			policy["issuers"] = []any{iss}
+		}
+		return policy
 	}
-	policies := []any{policy}
+	policies := []any{perName()}
+	app := map[string]any{}
 	if w != nil {
-		policies = []any{wildcardPolicy(*w, a), policy}
+		policies = []any{wildcardPolicy(*w, a), perName()}
+		// Without this Caddy would get no certificate for names under the
+		// wildcard until it has that one, or ever if the DNS provider fails. A
+		// name it has a wildcard certificate for never asks for its own.
+		if names := namesUnder(w.Domain, routes); len(names) > 0 {
+			own := perName()
+			own["subjects"] = names
+			policies = append([]any{own}, policies...)
+		}
+		app["certificates"] = map[string]any{"automate": []string{"*." + w.Domain, w.Domain}}
 	}
-	return map[string]any{"automation": map[string]any{
+	app["automation"] = map[string]any{
 		"policies":  policies,
 		"on_demand": map[string]any{"permission": map[string]any{"module": "http", "endpoint": "http://" + askListen + "/ask"}},
-	}}
+	}
+	return app
+}
+
+// namesUnder lists the routes' hosts a certificate for *.domain covers.
+func namesUnder(domain string, routes []plan.Route) []string {
+	var out []string
+	for _, r := range routes {
+		for _, h := range r.Hosts {
+			if label, ok := strings.CutSuffix(h, "."+domain); ok && label != "*" && !strings.Contains(label, ".") {
+				out = append(out, h)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // acmeIssuer is the ACME issuer settings a gives (CA "" leaves Caddy's default

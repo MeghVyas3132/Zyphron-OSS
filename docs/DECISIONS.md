@@ -170,3 +170,14 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   dashboard to work.
 - **Why:** the owner's passkeys belong to one address, which must not change when
   Zyphron starts to deploy itself.
+
+## D22. How Zyphron itself is updated (2026-12-28)
+- **Decided:** a server whose owner controls the repository it follows can follow
+  `main`: a push that passes every check is deployed there. Every other server follows signed releases on the channel its owner
+  chose, and installs them by itself only if the owner turned that on.
+- **Why:** a push to a public repository must not become code running as root on other
+  people's servers within minutes. A release is a decision, is signed, and has run in
+  production first.
+- **Always:** the running version stays until the new one has proved itself, and comes
+  back by itself if it does not. Apps keep serving either way: traffic never depends
+  on the Zyphron server.

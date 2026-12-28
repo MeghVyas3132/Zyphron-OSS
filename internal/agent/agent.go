@@ -17,7 +17,9 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/metrics"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/backup"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/dnsconf"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/proxy"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -26,6 +28,9 @@ import (
 type ProxyApplier interface {
 	Apply(ctx context.Context, routes []plan.Route) error
 }
+
+// wildcarder is a ProxyApplier that can serve a wildcard certificate.
+type wildcarder interface{ SetWildcard(w *proxy.Wildcard) }
 
 // Config configures the agent loop. Zero durations take the defaults.
 type Config struct {
@@ -39,9 +44,12 @@ type Config struct {
 	RetryMax  time.Duration // backoff ceiling (default 30s)
 	Runtime   runtime.Runtime
 	Proxy     ProxyApplier // optional
-	Edge      string       // Caddy's component or container name (default DefaultEdge): it joins every project network
-	System    plan.Plan    // bootstrap components (LoadSystem), enforced even without a server plan
-	Reconcile Options      // zero value means DefaultOptions
+	// DNS keeps the provider of the wildcard certificate. Nil: one certificate
+	// per name.
+	DNS       *dnsconf.Keeper
+	Edge      string    // Caddy's component or container name (default DefaultEdge): it joins every project network
+	System    plan.Plan // bootstrap components (LoadSystem), enforced even without a server plan
+	Reconcile Options   // zero value means DefaultOptions
 	Logger    *slog.Logger
 
 	// Releases of plan services.
@@ -230,6 +238,10 @@ func Run(ctx context.Context, cfg Config) error {
 	var routesApplied [32]byte
 	var appliedAt time.Time
 	proxyOK := false
+	dns := &dnsSync{keeper: cfg.DNS, client: client, log: log}
+	if w, ok := cfg.Proxy.(wildcarder); ok {
+		dns.proxy = w
+	}
 	applyProxy := func(ctx context.Context) error {
 		if cfg.Proxy == nil || !have { // no server plan yet: leave Caddy's config alone
 			return nil
@@ -245,10 +257,13 @@ func Run(ctx context.Context, cfg Config) error {
 			return err
 		}
 		h := routesHash(routes)
+		if dns.sync(ctx, current.DNS) {
+			proxyOK = false
+		}
 		if proxyOK && h == routesApplied && time.Since(appliedAt) < cfg.ProxyRecheck {
 			return nil
 		}
-		if err := cfg.Proxy.Apply(ctx, routes); err != nil {
+		if err := dns.apply(func() error { return cfg.Proxy.Apply(ctx, routes) }); err != nil {
 			proxyOK = false
 			return err
 		}
@@ -330,6 +345,9 @@ func Run(ctx context.Context, cfg Config) error {
 					log.Warn("remove unused networks", "err", err)
 				}
 			}
+		}
+		if dns.err != nil {
+			res.Errors["dns"] = dns.err
 		}
 		st := plan.Status{Revision: current.Revision, Started: res.Started, Replaced: res.Replaced,
 			Removed: res.Removed, ObservedAt: time.Now().UTC(), Adopted: adoptedSeen}

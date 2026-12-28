@@ -48,7 +48,7 @@ func StartPostgres(t testing.TB) (url string, containerName string) {
 		containerName = fmt.Sprintf("zy-it-pg-%d", port)
 		id, err := rt.Create(ctx, plan.Container{Service: "pg", Name: containerName, Image: image,
 			Env:   map[string]string{"POSTGRES_PASSWORD": "test", "POSTGRES_USER": "zyphron", "POSTGRES_DB": "zyphron"},
-			Ports: []plan.Port{{HostIP: "127.0.0.1", Host: port, Container: 5432}}}, map[string]string{"art.zyphron.test": "pg"})
+			Ports: []plan.Port{{HostIP: "127.0.0.1", Host: port, Container: 5432}}}, map[string]string{"zyphron.test": "pg"})
 		if err == nil {
 			t.Cleanup(func() { _ = rt.Remove(context.Background(), id) })
 			err = rt.Start(ctx, id)

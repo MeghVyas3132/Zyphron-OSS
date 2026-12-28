@@ -22,6 +22,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/domains"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/ops"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/version"
@@ -430,6 +431,8 @@ type overviewData struct {
 	Recent      []compile.StoredEvent
 	GivenMB     int // memory limits handed out
 	OfMB        int
+	Under       string // what follows an app's own label: .example.com
+	GitHubReady bool   // a repository can be picked
 }
 
 func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
@@ -439,7 +442,11 @@ func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
 		h.oops(w, "read the projects", err)
 		return
 	}
-	d := overviewData{board: b, OfMB: h.AllocatableMB}
+	d := overviewData{board: b, OfMB: h.AllocatableMB, Under: h.Base.Host("")}
+	if h.GitHub != nil {
+		_, err := h.GitHub.Credentials(ctx)
+		d.GitHubReady = err == nil
+	}
 	if d.AgentSeen, d.AgentEver, err = h.DB.AgentLastSeen(ctx); err != nil {
 		h.oops(w, "read the agent's status", err)
 		return
@@ -496,11 +503,14 @@ type domainRow struct {
 
 type projectData struct {
 	boardProject
-	Domains    []domainRow
-	Cloudflare bool
-	HasPort    bool
-	Runs       []db.Run
-	Lite       bool
+	Domains      []domainRow
+	Cloudflare   bool
+	Label        string // its name under the base domain
+	Under        string // what follows it: .example.com
+	DNSConnected bool
+	HasPort      bool
+	Runs         []db.Run
+	Lite         bool
 }
 
 func (h *handler) project(w http.ResponseWriter, r *http.Request) {
@@ -518,8 +528,13 @@ func (h *handler) project(w http.ResponseWriter, r *http.Request) {
 	d.HasPort = slices.ContainsFunc(d.Lines, func(l line) bool { return !l.Worker })
 	for _, p := range snap.Projects {
 		if p.Name == name {
-			d.Cloudflare = p.Cloudflare
+			d.Cloudflare, d.Label = p.Cloudflare, p.Label()
 		}
+	}
+	d.Under = h.Base.Host("")
+	if h.DNS != nil {
+		_, err := h.DNS.Client(ctx)
+		d.DNSConnected = err == nil
 	}
 	// The API knows which DNS record each domain needs.
 	code, body := h.call(r, http.MethodGet, "/v1/projects/"+name+"/domains", nil)
@@ -705,21 +720,23 @@ func (h *handler) incidents(w http.ResponseWriter, r *http.Request) {
 }
 
 type settingsData struct {
-	Passkeys  []db.Passkey
-	URL       string
-	Domain    string
-	PublicIPs []string
-	MailTo    string
-	Lite      bool
-	GitHubOn  bool
-	GitHubApp string // slug, once set up
-	GitHubURL string
-	AgentSeen time.Time
-	AgentEver bool
-	WatchSeen time.Time
-	WatchEver bool
-	OfMB      int
-	DefaultMB int
+	Passkeys   []db.Passkey
+	URL        string
+	Domain     string
+	PublicIPs  []string
+	MailTo     string
+	Lite       bool
+	GitHubOn   bool
+	GitHubApp  string // slug, once set up
+	GitHubURL  string
+	AgentSeen  time.Time
+	AgentEver  bool
+	WatchSeen  time.Time
+	WatchEver  bool
+	OfMB       int
+	DefaultMB  int
+	Cloudflare dnsconn.Status
+	DNSError   string // why the agent does not use it yet
 }
 
 func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
@@ -738,6 +755,15 @@ func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
 		if c, err := h.GitHub.Credentials(ctx); err == nil {
 			d.GitHubApp, d.GitHubURL = c.Slug, strings.TrimRight(c.HTMLURL, "/")+"/installations/new"
 		}
+	}
+	if h.DNS != nil {
+		if d.Cloudflare, err = h.DNS.Status(ctx); err != nil {
+			h.oops(w, "read the Cloudflare connection", err)
+			return
+		}
+	}
+	if st, err := h.DB.AgentStatus(ctx); err == nil {
+		d.DNSError = st.Errors["dns"]
 	}
 	if d.AgentSeen, d.AgentEver, err = h.DB.AgentLastSeen(ctx); err != nil {
 		h.oops(w, "read the agent's status", err)

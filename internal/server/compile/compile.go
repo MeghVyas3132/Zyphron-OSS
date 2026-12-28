@@ -86,13 +86,22 @@ type Snapshot struct {
 	Projects []Project
 }
 
-// Project groups services; its name is the first label of its hostnames.
+// Project groups services; its Label is the first label of its hostnames.
 type Project struct {
 	Name       string
+	Subdomain  string    // its label under the base domain; "" for its name
 	Cloudflare bool      // behind Cloudflare's proxy (zyphron projects cloudflare)
 	Services   []Service // in creation order: the first routed one gets the bare project name
 	// Adopted are containers Zyphron did not create (design §7.17).
 	Adopted []plan.Adopted
+}
+
+// Label is the project's name in its hosts.
+func (p Project) Label() string {
+	if p.Subdomain != "" {
+		return p.Subdomain
+	}
+	return p.Name
 }
 
 // Service is a deployable app with its releases.
@@ -158,6 +167,26 @@ func Compile(snap Snapshot, base Base) plan.Plan {
 
 // Clash is a generated host two services would share: Kept routes it.
 type Clash struct{ Host, Kept, Dropped string }
+
+// HostOwner is what already answers at host, or would once it is deployed: a
+// project (its address) or a service. "" when nothing does. except is a project
+// to leave out.
+func HostOwner(snap Snapshot, base Base, host, except string) string {
+	for _, p := range snap.Projects {
+		if p.Name == except {
+			continue
+		}
+		if base.Host(p.Label()) == host {
+			return "project " + p.Name
+		}
+		for _, s := range p.Services {
+			if s.PreviewPR == 0 && base.Host(s.Name+"-"+p.Label()) == host {
+				return p.Name + "/" + s.Name
+			}
+		}
+	}
+	return ""
+}
 
 // HostClashes lists the hosts Compile gives to one service and not another.
 func HostClashes(snap Snapshot, base Base) []Clash {
@@ -235,9 +264,9 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 			if s.PreviewPR != 0 {
 				hosts = []string{PreviewHost(proj, Service{Name: s.PreviewOf}, s.PreviewPR, base)}
 			} else {
-				label := s.Name + "-" + proj.Name
+				label := s.Name + "-" + proj.Label()
 				if !bareTaken {
-					label, bareTaken = proj.Name, true
+					label, bareTaken = proj.Label(), true
 				}
 				hosts = append([]string{base.Host(label)}, s.Domains...)
 				if self && base.Domain != "" {
@@ -453,9 +482,9 @@ func barer(proj Project) string {
 // project name, pr-<n>-<service>-<project> for the others.
 func PreviewHost(proj Project, of Service, pr int, base Base) string {
 	if b := barer(proj); b == "" || b == of.Name {
-		return base.Host(fmt.Sprintf("pr-%d-%s", pr, proj.Name))
+		return base.Host(fmt.Sprintf("pr-%d-%s", pr, proj.Label()))
 	}
-	return base.Host(fmt.Sprintf("pr-%d-%s-%s", pr, of.Name, proj.Name))
+	return base.Host(fmt.Sprintf("pr-%d-%s-%s", pr, of.Name, proj.Label()))
 }
 
 // PreviewsToEvict returns the project's oldest previews beyond limit.

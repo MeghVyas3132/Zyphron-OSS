@@ -42,7 +42,12 @@ func pgCode(err error) string {
 
 // CreateProject adds a project; its name must be a DNS label of at most 32 characters.
 func (d *DB) CreateProject(ctx context.Context, name string) error {
-	_, err := d.pool.Exec(ctx, "insert into projects (name) values ($1)", name)
+	return d.CreateProjectAt(ctx, name, "")
+}
+
+// CreateProjectAt adds a project that answers at subdomain ("" for its name).
+func (d *DB) CreateProjectAt(ctx context.Context, name, subdomain string) error {
+	_, err := d.pool.Exec(ctx, "insert into projects (name, subdomain) values ($1, nullif($2, ''))", name, subdomain)
 	switch pgCode(err) {
 	case "23505":
 		return fmt.Errorf("project %s: %w", name, ErrExists)
@@ -50,6 +55,21 @@ func (d *DB) CreateProject(ctx context.Context, name string) error {
 		return fmt.Errorf("%w: project name %q must be a lowercase DNS label of at most 32 characters", compile.ErrInvalid, name)
 	}
 	return err
+}
+
+// SetSubdomain changes the label a project answers at ("" for its name).
+func (d *DB) SetSubdomain(ctx context.Context, project, subdomain string) error {
+	err := d.execOne(ctx, "update projects set subdomain = nullif($2, '') where name = $1", project, subdomain)
+	switch pgCode(err) {
+	case "23505":
+		return fmt.Errorf("address %s: %w", subdomain, ErrExists)
+	case "23514":
+		return fmt.Errorf("%w: address %q must be a lowercase DNS label of at most 32 characters", compile.ErrInvalid, subdomain)
+	}
+	if err != nil {
+		return fmt.Errorf("project %s: %w", project, err)
+	}
+	return nil
 }
 
 // PutService creates or updates a service's configuration (its releases are not
@@ -232,7 +252,7 @@ func finishRelease(ctx context.Context, tx pgx.Tx, id, status string, summary []
 // Snapshot reads the whole model for the plan compiler.
 func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	rows, err := d.pool.Query(ctx, `
-		select p.name, p.cloudflare_proxied, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
+		select p.name, coalesce(p.subdomain, ''), p.cloudflare_proxied, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
 			s.env_sealed is not null, s.memory_mb, s.cpus, s.max_memory_mb, s.stack,
 			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks, s.cron, s.http, s.no_heal,
 			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id
@@ -251,7 +271,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	var snap compile.Snapshot
 	for rows.Next() {
 		var (
-			proj                                                             string
+			proj, subdomain                                                  string
 			cloudflare                                                       bool
 			sid                                                              *int64
 			name, strategy, health, action                                   *string
@@ -268,12 +288,12 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			hosts                                                            []string
 			stableID, stableImage, candID, candImage, candStrategy           *string
 		)
-		if err := rows.Scan(&proj, &cloudflare, &sid, &name, &port, &replicas, &strategy, &policy, &env, &envSealed, &memory, &cpus, &maxMemory, &stack,
+		if err := rows.Scan(&proj, &subdomain, &cloudflare, &sid, &name, &port, &replicas, &strategy, &policy, &env, &envSealed, &memory, &cpus, &maxMemory, &stack,
 			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &cronJSON, &httpJSON, &noHeal, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
 			return snap, err
 		}
 		if n := len(snap.Projects); n == 0 || snap.Projects[n-1].Name != proj {
-			snap.Projects = append(snap.Projects, compile.Project{Name: proj, Cloudflare: cloudflare})
+			snap.Projects = append(snap.Projects, compile.Project{Name: proj, Subdomain: subdomain, Cloudflare: cloudflare})
 		}
 		if sid == nil {
 			continue // a project with no services
@@ -448,9 +468,23 @@ func (d *DB) SealPlainEnv(ctx context.Context) (int, error) {
 	return len(todo), nil
 }
 
-// SetStack records the stack a service's production build detected.
-func (d *DB) SetStack(ctx context.Context, project, service, stack string) error {
-	return d.setServiceColumn(ctx, project, service, "stack", stack)
+// SetDetected records what a service's production build detected: its stack,
+// and the port it listens on when the owner left that to the build.
+func (d *DB) SetDetected(ctx context.Context, project, service, stack string, port int) error {
+	err := d.execOne(ctx, `update services s set stack = $3,
+			port = case when s.port_auto and $4 > 0 then $4 else s.port end,
+			port_auto = s.port_auto and $4 <= 0
+		from projects p where s.project_id = p.id and p.name = $1 and s.name = $2`, project, service, stack, port)
+	if err != nil {
+		return fmt.Errorf("service %s/%s: %w", project, service, err)
+	}
+	return nil
+}
+
+// AutoPort leaves a service's port to its next build.
+func (d *DB) AutoPort(ctx context.Context, project, service string) error {
+	return d.execOne(ctx, `update services s set port_auto = true from projects p
+		where s.project_id = p.id and p.name = $1 and s.name = $2`, project, service)
 }
 
 // SetMemory sets a service's memory limit (the OOM rule's raise). A service
@@ -460,18 +494,6 @@ func (d *DB) SetMemory(ctx context.Context, project, service string, mb, ceiling
 	tag, err := d.pool.Exec(ctx, `update services s set memory_mb = $3,
 			max_memory_mb = case when s.max_memory_mb = 0 then $4 else s.max_memory_mb end
 		from projects p where s.project_id = p.id and p.name = $1 and s.name = $2`, project, service, mb, ceilingMB)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("service %s/%s: %w", project, service, ErrNotFound)
-	}
-	return nil
-}
-
-func (d *DB) setServiceColumn(ctx context.Context, project, service, column string, v any) error {
-	tag, err := d.pool.Exec(ctx, `update services s set `+column+` = $3 from projects p
-		where s.project_id = p.id and p.name = $1 and s.name = $2`, project, service, v)
 	if err != nil {
 		return err
 	}

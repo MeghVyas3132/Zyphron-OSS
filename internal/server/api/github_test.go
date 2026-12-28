@@ -18,6 +18,7 @@ type fakeGitHub struct {
 	converted []string
 	saved     []github.Credentials
 	links     map[string]string
+	repos     []github.Repo
 }
 
 func (f *fakeGitHub) Convert(_ context.Context, code string) (github.Credentials, error) {
@@ -29,6 +30,8 @@ func (f *fakeGitHub) Save(_ context.Context, c github.Credentials) error {
 	f.saved = append(f.saved, c)
 	return nil
 }
+
+func (f *fakeGitHub) Repos(context.Context) ([]github.Repo, error) { return f.repos, nil }
 
 func (f *fakeGitHub) LinkRepo(_ context.Context, project, service, repo, branch string) error {
 	if project+"/"+service != "shop/web" {
