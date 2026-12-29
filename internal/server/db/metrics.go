@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -42,6 +43,31 @@ func metricSteps(from, where string) string {
 	from s left join l on l.step = s.step and l.subject = s.subject`
 }
 
+// lateMinutes is the oldest minute that was stored since the hours were last
+// added up: an agent sends what it kept while the server was away, up to two
+// days of it.
+type lateMinutes struct {
+	mu     sync.Mutex
+	oldest time.Time
+}
+
+func (l *lateMinutes) add(at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !at.IsZero() && (l.oldest.IsZero() || at.Before(l.oldest)) {
+		l.oldest = at
+	}
+}
+
+// take returns the oldest minute, zero for none, and forgets it.
+func (l *lateMinutes) take() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	at := l.oldest
+	l.oldest = time.Time{}
+	return at
+}
+
 // PutMetrics stores minutes; those already stored stay as they are.
 func (d *DB) PutMetrics(ctx context.Context, ps []plan.MetricPoint) error {
 	b, err := json.Marshal(ps)
@@ -54,13 +80,24 @@ func (d *DB) PutMetrics(ctx context.Context, ps []plan.MetricPoint) error {
 			coalesce(copies, 0), coalesce(restarts, 0), coalesce(oom, 0), coalesce(requests, 0), coalesce(errors, 0), latency,
 			coalesce(disk_used, 0), coalesce(disk_total, 0), coalesce(pressure, 0)
 		from jsonb_populate_recordset(null::metrics_minute, $1::jsonb) on conflict do nothing`, string(b))
-	return err
+	if err != nil {
+		return err
+	}
+	for _, p := range ps {
+		d.late.add(p.At)
+	}
+	return nil
 }
 
-// RollMetrics adds up the hours from since to now. Adding one up again is
+// RollMetrics adds up the hours from since to now, and from the oldest minute
+// that came since the last time if that is earlier. Adding one up again is
 // harmless, so an hour still running, or one whose minutes came late, is right
 // after the next time.
 func (d *DB) RollMetrics(ctx context.Context, since, now time.Time) error {
+	late := d.late.take()
+	if !late.IsZero() && late.Before(since) {
+		since = late
+	}
 	from := since.Truncate(time.Hour)
 	if oldest := now.Add(-KeepMinutes).Truncate(time.Hour).Add(time.Hour); from.Before(oldest) {
 		from = oldest // the hour before is half gone
@@ -73,6 +110,7 @@ func (d *DB) RollMetrics(ctx context.Context, since, now time.Time) error {
 			excluded.errors, excluded.latency, excluded.disk_used, excluded.disk_total, excluded.pressure)`,
 		from, now, time.Hour.Seconds())
 	if err != nil {
+		d.late.add(late)
 		return fmt.Errorf("add up the hours: %w", err)
 	}
 	return nil

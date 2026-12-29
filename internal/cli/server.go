@@ -550,8 +550,8 @@ func upkeep(ctx context.Context, d *db.DB, feed func(context.Context, []release.
 	defer t.Stop()
 	for {
 		now := time.Now()
-		// Two days back at first and once a day, as an agent sends what it kept
-		// while the server was away; the last hours otherwise.
+		// Two days back at first and once a day, the last hours otherwise. What
+		// an agent kept while the server was away is added up as it comes.
 		since := now.Add(-2 * time.Hour)
 		if rolled.IsZero() || now.Sub(pruned) >= 24*time.Hour {
 			since = now.Add(-50 * time.Hour)

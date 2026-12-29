@@ -43,7 +43,7 @@ func TestMetricsHistory(t *testing.T) {
 	if err := d.PutMetrics(ctx, []plan.MetricPoint{late}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.RollMetrics(ctx, start.Add(-time.Minute), now); err != nil {
+	if err := d.RollMetrics(ctx, now, now); err != nil { // from the late minute on, whatever is asked
 		t.Fatal(err)
 	}
 	hours, err := d.Metrics(ctx, "s/shop-web", start.Add(-time.Hour), now, time.Hour)
