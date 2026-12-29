@@ -12,12 +12,21 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 )
 
 // maxWebhook is GitHub's own cap on a delivery's size.
 const maxWebhook = 25 << 20
+
+// bodyTime is how long a delivery's body may take to arrive: GitHub itself
+// gives up after 10 seconds. A variable for tests.
+var bodyTime = 10 * time.Second
+
+// bodies are the deliveries read at once. Anybody can send one, and it is all
+// in memory before its signature can be checked.
+var bodies = make(chan struct{}, 2)
 
 // Link is a service built from a repository's branch.
 type Link struct {
@@ -66,24 +75,8 @@ func (h *Webhook) log() *slog.Logger {
 // ServeHTTP checks the signature, drops repeated deliveries and acts on
 // push and pull_request events.
 func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhook))
-	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			http.Error(w, "delivery larger than 25 MB", http.StatusRequestEntityTooLarge)
-			return
-		}
-		http.Error(w, "unreadable body", http.StatusBadRequest)
-		return
-	}
-	secret, err := h.Store.WebhookSecret(r.Context())
-	if err != nil || len(secret) == 0 {
-		h.log().Error("webhook secret", "err", err)
-		http.Error(w, "the GitHub App is not set up", http.StatusServiceUnavailable)
-		return
-	}
-	if !ValidSignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
-		http.Error(w, "bad signature", http.StatusUnauthorized)
+	body, ok := h.signed(w, r)
+	if !ok {
 		return
 	}
 	delivery := r.Header.Get("X-GitHub-Delivery")
@@ -125,19 +118,64 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// signed reads the body of a delivery GitHub signed. For any other it answers
+// and reports false.
+func (h *Webhook) signed(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	sig := r.Header.Get("X-Hub-Signature-256")
+	if signature(sig) == nil {
+		http.Error(w, "bad signature", http.StatusUnauthorized)
+		return nil, false
+	}
+	secret, err := h.Store.WebhookSecret(r.Context())
+	if err != nil || len(secret) == 0 {
+		h.log().Error("webhook secret", "err", err)
+		http.Error(w, "the GitHub App is not set up", http.StatusServiceUnavailable)
+		return nil, false
+	}
+	select {
+	case bodies <- struct{}{}:
+		defer func() { <-bodies }()
+	case <-time.After(bodyTime):
+		http.Error(w, "too many deliveries at once", http.StatusServiceUnavailable)
+		return nil, false
+	case <-r.Context().Done():
+		return nil, false
+	}
+	conn := http.NewResponseController(w)
+	_ = conn.SetReadDeadline(time.Now().Add(bodyTime)) // a test's recorder has none
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhook))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "delivery larger than 25 MB", http.StatusRequestEntityTooLarge)
+			return nil, false
+		}
+		http.Error(w, "unreadable body", http.StatusBadRequest)
+		return nil, false
+	}
+	_ = conn.SetReadDeadline(time.Time{}) // or it would end the request while it is handled
+	if !ValidSignature(secret, body, sig) {
+		http.Error(w, "bad signature", http.StatusUnauthorized)
+		return nil, false
+	}
+	return body, true
+}
+
+// signature is the one in GitHub's X-Hub-Signature-256 header, nil if there is none.
+func signature(header string) []byte {
+	hexSig, ok := strings.CutPrefix(header, "sha256=")
+	got, err := hex.DecodeString(hexSig)
+	if !ok || err != nil || len(got) != sha256.Size {
+		return nil
+	}
+	return got
+}
+
 // ValidSignature checks GitHub's X-Hub-Signature-256 header.
 func ValidSignature(secret, body []byte, header string) bool {
-	hexSig, ok := strings.CutPrefix(header, "sha256=")
-	if !ok {
-		return false
-	}
-	got, err := hex.DecodeString(hexSig)
-	if err != nil {
-		return false
-	}
 	m := hmac.New(sha256.New, secret)
 	m.Write(body)
-	return hmac.Equal(got, m.Sum(nil))
+	return hmac.Equal(signature(header), m.Sum(nil))
 }
 
 type repoRef struct {

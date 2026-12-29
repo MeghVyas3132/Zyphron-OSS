@@ -1,16 +1,21 @@
 package github
 
 import (
+	"bufio"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 )
@@ -210,5 +215,48 @@ func TestLatePushIsAcknowledged(t *testing.T) {
 	"repository":{"full_name":"acme/shop"},"installation":{"id":7}}`
 	if code := deliver(h, "push", "late", body, sign(body)); code != http.StatusOK {
 		t.Fatalf("late push: %d", code)
+	}
+}
+
+type unread struct{ t *testing.T }
+
+func (u unread) Read([]byte) (int, error) {
+	u.t.Error("the body was read")
+	return 0, io.EOF
+}
+
+// Anybody can reach the webhook: what cannot be GitHub's costs no memory, and a
+// body that never ends does not stay.
+func TestWebhookDoesNotHoldStrangersBodies(t *testing.T) {
+	h, _, _ := newHook()
+	for _, sig := range []string{"", "sha256=00", "sha256=nothex"} {
+		req := httptest.NewRequest("POST", "/api/github/webhook", unread{t})
+		req.Header.Set("X-Hub-Signature-256", sig)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("signature %q: %d", sig, rec.Code)
+		}
+	}
+
+	old := bodyTime
+	bodyTime = 100 * time.Millisecond
+	defer func() { bodyTime = old }()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: x\r\nX-Hub-Signature-256: %s\r\nContent-Length: 1000\r\n\r\n{", sign("x"))
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no answer to a body that stalls: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || len(bodies) != 0 {
+		t.Fatalf("%d, %d bodies held", resp.StatusCode, len(bodies))
 	}
 }
