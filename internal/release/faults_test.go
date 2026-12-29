@@ -323,6 +323,26 @@ func TestRecreateNeverRunsTwo(t *testing.T) {
 	})
 }
 
+// A command that ended while the owner had paused the release did not time out.
+func TestReleaseCommandThatEndedDuringAPause(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	s.Candidate.ReleaseCommand = []string{"migrate"}
+	h.jobs.wait = make(chan struct{})
+	for range 5 {
+		h.step(s)
+	}
+	s.Action, s.ActionRevision = plan.ActionPause, 1
+	h.step(s)
+	close(h.jobs.wait)
+	time.Sleep(20 * time.Millisecond)
+	h.clock.Advance(time.Hour)
+	s.Action, s.ActionRevision = plan.ActionResume, 2
+	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
+	if h.has(KindFailed) {
+		t.Fatal(h.event(KindFailed).Message)
+	}
+}
+
 func (h *harness) id(release string, n int) string {
 	obs, _ := h.rt.List(context.Background())
 	for _, o := range obs {

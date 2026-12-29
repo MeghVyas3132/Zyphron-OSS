@@ -906,12 +906,6 @@ func (p *pass) ready() error {
 			if !ok {
 				return p.fail("the agent restarted while the release command ran; its outcome is unknown, so the release stops here")
 			}
-			if p.now.Sub(st.CmdSince) > p.commandTimeout() {
-				j.cancel()
-				delete(p.m.jobs, key)
-				return p.fail(fmt.Sprintf("release command %q timed out after %s and was stopped",
-					strings.Join(p.s.Candidate.ReleaseCommand, " "), p.commandTimeout()))
-			}
 			select {
 			case r := <-j.done:
 				delete(p.m.jobs, key)
@@ -922,7 +916,13 @@ func (p *pass) ready() error {
 					return p.fail(fmt.Sprintf("release command %q exited with %d", strings.Join(p.s.Candidate.ReleaseCommand, " "), r.code))
 				}
 				st.Cmd = cmdDone
-			default:
+			default: // asked last: it may have ended in time, while the release was paused
+				if p.now.Sub(st.CmdSince) > p.commandTimeout() {
+					j.cancel()
+					delete(p.m.jobs, key)
+					return p.fail(fmt.Sprintf("release command %q timed out after %s and was stopped",
+						strings.Join(p.s.Candidate.ReleaseCommand, " "), p.commandTimeout()))
+				}
 				return nil
 			}
 		}
