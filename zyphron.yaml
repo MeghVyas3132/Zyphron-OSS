@@ -3,5 +3,3 @@ services:
   server:
     build:
       dockerfile: deploy/server/Dockerfile
-    port: 7800
-    health: /healthz

@@ -22,6 +22,10 @@ and deploys images built elsewhere, for small hosts. The profile is
 `ZYPHRON_PROFILE` in `/etc/zyphron/zyphron.env`, which the agent and server
 units both read; `zyphron server init --profile` sets it too (restart both).
 
+Running the script again upgrades, and keeps the profile, the mirror and the signature
+rule of the first time. `--prefix DIR` installs the program alone, as a CLI for a
+server elsewhere: no units and no containers.
+
 ## The same steps by hand
 
 1. Download `zyphron_<version>_linux_<amd64|arm64>.tar.gz` and `checksums.txt`
@@ -132,10 +136,11 @@ The token needs one permission, Zone, DNS, Edit, for the base domain's zone (in
 Cloudflare: My Profile, API Tokens, the template "Edit zone DNS"). Zyphron stores it
 encrypted, makes the record `*.<domain>` for this server, and gets one certificate
 for `<domain>` and `*.<domain>`, so every new app is online over HTTPS at once.
-Nothing restarts. It marks the records it makes and never changes or removes any
-other: a wildcard record that leads elsewhere is reported, not replaced, and a
+Nothing restarts. It marks the records it makes with this server's own mark and never
+changes or removes any other, another Zyphron's neither: a wildcard record that leads elsewhere is reported, not replaced, and a
 name with a record of its own keeps it. `zyphron cloudflare disconnect` forgets the
-token; the records stay.
+token; the records stay. After the server's address changed, set `ZYPHRON_PUBLIC_IP` and
+connect again: every record it made moves along.
 
 **With another DNS provider**, make a wildcard record `*.<domain>` pointing at the
 IP yourself.
@@ -213,8 +218,11 @@ With Cloudflare connected, a project can sit behind Cloudflare's proxy:
 zyphron projects cloudflare shop on    # or off
 ```
 
-This turns the proxy on for the project's records held in Cloudflare (it lists
-any it cannot change, such as names whose DNS is elsewhere). While it is on,
+This turns the proxy on for every name of the project, and for those of services
+added later. It lists what it leaves alone: names whose DNS is elsewhere, and records
+that still lead to another server. It refuses when a custom domain would stop
+answering: Cloudflare turns away visitors of a CNAME from outside your Cloudflare
+account, so give such a domain an address record first. While it is on,
 the domain checks accept Cloudflare's addresses, and Caddy takes the visitor's
 address from `CF-Connecting-IP`, only on requests coming from Cloudflare.
 
@@ -372,6 +380,10 @@ request runs code in them, so production's secrets stay out. They get only
 the literal values under `preview: env:` in `zyphron.yaml` (point them at a
 test database outside the server: previews cannot reach its containers); `preview: enabled: false` turns previews off. Pull requests from forks are ignored. `zyphron run shop/web`
 runs the deploy branch by hand.
+
+GitHub sends each push once. One that arrives while Zyphron is down is not lost: at
+its start, and every 15 minutes, Zyphron compares the branch with the last push it
+heard of and runs what is missing.
 
 With several services in one repository, `zyphron.yaml` has a section for each, by
 its name in Zyphron; a run whose service is not among them fails:
@@ -649,6 +661,9 @@ zyphron services set shop/web --compress \
   --path '/metrics 404' \
   --path '/assets/* header Cache-Control: public, max-age=31536000'
 ```
+
+Put these rules on the service. A route in a hand-written `plan.json` that names a
+deployed service is refused.
 
 A path rule is one of `PATH NAME:PORT [strip]` (another service or adopted
 container answers; `strip` removes the path's prefix first), `PATH STATUS` (an
