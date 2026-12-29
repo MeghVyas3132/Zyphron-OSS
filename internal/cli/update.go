@@ -109,7 +109,7 @@ func newUpdateEdgeCmd(dir *string) *cobra.Command {
 		}
 		host := &upgrade.Systemd{AlivePath: filepath.Join(*dir, "alive.json"), Server: "http://127.0.0.1:7800", TokenFile: "/etc/zyphron/agent.token", Patience: time.Hour, Log: log} //nolint:gosec // G101: the path of a credential
 		e := &upgrade.Edge{Dir: *dir, System: system, Tag: tag, Log: log, Idle: host.Idle,
-			Hosts: upgrade.CaddyHosts(strings.TrimPrefix(defaultCaddyAdmin, "unix://"))}
+			Hosts: upgrade.CaddyHosts(strings.TrimPrefix(defaultCaddyAdmin, "unix://"), "unix/"+defaultServerSocket)}
 		if !set.unsigned {
 			e.Verify = func(ctx context.Context, ref string) error {
 				cosign, done, err := upgrade.Cosign(ctx, *dir)

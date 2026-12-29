@@ -19,7 +19,7 @@ traffic while they change places:
 2. `handover.sh drain` lets the old edge finish the requests it is answering and what it is sending. It is then stopped, which frees the ports, and Zyphron's Caddy is
    started again with the real ports.
 3. `handover.sh finish` checks that whichever container now publishes 443
-   serves every site, removes the rules, and stops the copy once its requests
+   serves every site the copy still serves, removes the rules, and stops the copy once its requests
    are done.
 
 The undo is the same three steps with the two edges swapped.
@@ -39,7 +39,9 @@ The undo is the same three steps with the two edges swapped.
 `replace.sh IMAGE` uses the same steps to give Zyphron's Caddy another image, and
 goes back to the old one when the new one does not serve every site. An update of
 Zyphron runs it by itself when `deploy/caddy` changed; run again, it goes on where
-an earlier run was cut off. `test/rehearsal/migration.sh` rehearses it.
+an earlier run was cut off. It changes nothing while another edge has port 443 or
+a handover by hand is not finished. The dashboard, which the agent answers, is
+away for some seconds meanwhile; the sites are not. `test/rehearsal/migration.sh` rehearses it.
 
 ## Before
 

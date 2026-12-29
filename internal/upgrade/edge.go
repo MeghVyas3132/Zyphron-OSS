@@ -54,9 +54,11 @@ type Edge struct {
 	// Verify checks the signature of an image given by digest. Nil: unsigned
 	// ones are accepted, and one that is only on this server too.
 	Verify func(ctx context.Context, ref string) error
-	Hosts  func(ctx context.Context) ([]string, error) // that Caddy has
-	Idle   func(ctx context.Context) error             // waits until no deploy runs
-	Log    *slog.Logger
+	// Hosts are those Caddy has, and own the ones among them that the agent
+	// answers: it is stopped while Caddy is replaced.
+	Hosts func(ctx context.Context) (all, own []string, err error)
+	Idle  func(ctx context.Context) error // waits until no deploy runs
+	Log   *slog.Logger
 }
 
 var caddyLine = regexp.MustCompile(`(?m)^\s*image:\s*(\S+/zyphron-caddy):(\S+)`)
@@ -116,7 +118,7 @@ func (e *Edge) replace(ctx context.Context, image string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	hosts, err := e.sites(ctx, filepath.Join(dir, "sites"))
+	hosts, own, err := e.sites(ctx, filepath.Join(dir, "sites"))
 	if err != nil {
 		return err
 	}
@@ -129,7 +131,7 @@ func (e *Edge) replace(ctx context.Context, image string) error {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "bash", replace, image) //nolint:gosec // our own script
-	cmd.Env = append(os.Environ(), "CHECK_HOSTS="+strings.Join(hosts, " "), "SYSTEM="+e.System)
+	cmd.Env = append(os.Environ(), "CHECK_HOSTS="+strings.Join(hosts, " "), "AGENT_HOSTS="+strings.Join(own, " "), "SYSTEM="+e.System)
 	out, err := cmd.CombinedOutput()
 	e.Log.Info("the handover", "output", string(out))
 	if err != nil {
@@ -140,21 +142,22 @@ func (e *Edge) replace(ctx context.Context, image string) error {
 
 // sites are those the new Caddy has to serve. They are written down: a run that
 // goes on where another was cut off may find no Caddy to ask.
-func (e *Edge) sites(ctx context.Context, path string) ([]string, error) {
+func (e *Edge) sites(ctx context.Context, path string) (hosts, own []string, err error) {
 	if e.unfinished(ctx) {
 		if b, err := os.ReadFile(path); err == nil && len(strings.Fields(string(b))) > 0 { //nolint:gosec // the updater's own directory
-			return strings.Fields(string(b)), nil
+			first, second, _ := strings.Cut(string(b), "\n")
+			return strings.Fields(first), strings.Fields(second), nil
 		}
 	}
-	all, err := e.Hosts(ctx)
+	all, own, err := e.Hosts(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("which sites Caddy has: %w", err)
+		return nil, nil, fmt.Errorf("which sites Caddy has: %w", err)
 	}
-	hosts := Serving(ctx, "127.0.0.1", all)
+	hosts = Serving(ctx, "127.0.0.1", all)
 	if len(hosts) == 0 {
-		return nil, errors.New("no site answers over https here, so nothing would show whether the new Caddy works; replace it by hand")
+		return nil, nil, errors.New("no site answers over https here, so nothing would show whether the new Caddy works; replace it by hand")
 	}
-	return hosts, writeFile(path, []byte(strings.Join(hosts, " ")), 0o600)
+	return hosts, own, writeFile(path, []byte(strings.Join(hosts, " ")+"\n"+strings.Join(own, " ")+"\n"), 0o600)
 }
 
 func lastLine(out string, err error) string {
@@ -204,28 +207,67 @@ func serving(ctx context.Context, addr string, hosts []string, conf *tls.Config)
 	return out
 }
 
-// CaddyHosts reads the hosts Caddy has sites for from its admin socket.
-func CaddyHosts(socket string) func(context.Context) ([]string, error) {
-	return func(ctx context.Context) ([]string, error) {
+// CaddyHosts reads the hosts Caddy has sites for from its admin socket, and
+// which of them it sends to the socket door.
+func CaddyHosts(socket, door string) func(context.Context) (all, own []string, err error) {
+	return func(ctx context.Context) ([]string, []string, error) {
 		hc := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return new(net.Dialer).DialContext(ctx, "unix", socket)
 			}}}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://caddy/config/apps/http/servers", nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		resp, err := hc.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer func() { _ = resp.Body.Close() }()
 		var conf any
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&conf); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return hostsIn(conf), nil
+		return hostsIn(conf), hostsTo(conf, door), nil
 	}
+}
+
+// hostsTo collects the hosts of the routes that lead to door.
+func hostsTo(v any, door string) []string {
+	var out []string
+	switch v := v.(type) {
+	case []any:
+		for _, x := range v {
+			out = append(out, hostsTo(x, door)...)
+		}
+	case map[string]any:
+		if m, ok := v["match"]; ok && dials(v["handle"], door) {
+			out = append(out, hostsIn(m)...)
+		}
+		for _, x := range v {
+			out = append(out, hostsTo(x, door)...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// dials: some handler in v has door as an upstream.
+func dials(v any, door string) bool {
+	switch v := v.(type) {
+	case []any:
+		return slices.ContainsFunc(v, func(x any) bool { return dials(x, door) })
+	case map[string]any:
+		if d, ok := v["dial"].(string); ok && d == door {
+			return true
+		}
+		for _, x := range v {
+			if dials(x, door) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hostsIn collects every host matcher of a Caddy configuration.

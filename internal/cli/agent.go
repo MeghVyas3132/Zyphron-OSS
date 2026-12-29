@@ -30,6 +30,7 @@ import (
 // Caddy container at the same path, so app containers cannot reach it.
 const (
 	defaultCaddyAdmin       = "unix:///run/zyphron/caddy/admin.sock"
+	defaultServerSocket     = "/run/zyphron/caddy/server/http.sock"
 	defaultCaddyAdminListen = "unix//run/zyphron/caddy/admin.sock"
 	defaultCaddyProbe       = "unix:///run/zyphron/caddy/probe.sock"
 	defaultCaddyProbeListen = "unix//run/zyphron/caddy/probe.sock"
@@ -156,7 +157,7 @@ func newAgentCmd() *cobra.Command {
 	f.StringVar(&caddyListen, "caddy-admin-listen", defaultCaddyAdminListen, "Caddy admin listen address as Caddy sees it")
 	f.StringVar(&caddyProbe, "caddy-probe", defaultCaddyProbe, `Caddy's readiness-probe endpoint as the agent reaches it ("" = container health only)`)
 	f.StringVar(&caddyProbeListen, "caddy-probe-listen", defaultCaddyProbeListen, "Caddy's readiness-probe listen address as Caddy sees it (never a public address)")
-	f.StringVar(&serverSocket, "caddy-server-socket", "/run/zyphron/caddy/server/http.sock", `where Caddy reaches the server for the dashboard's address: a socket the agent makes, at the same path on the host and in the Caddy container ("" = that address is not served)`)
+	f.StringVar(&serverSocket, "caddy-server-socket", defaultServerSocket, `where Caddy reaches the server for the dashboard's address: a socket the agent makes, at the same path on the host and in the Caddy container ("" = that address is not served)`)
 	f.IntVar(&httpPort, "caddy-http-port", 80, "port Caddy serves HTTP on")
 	f.IntVar(&httpsPort, "caddy-https-port", 443, "port Caddy serves HTTPS on")
 	f.StringVar(&accessLog, "caddy-access-log", "/var/log/zyphron/caddy/access.log",

@@ -19,11 +19,14 @@ DRAIN=${DRAIN:-60}              # seconds a stopped Caddy has to finish requests
 # with a valid certificate before any traffic moves. INSECURE_TLS=1 accepts any
 # certificate (rehearsals with an internal CA only).
 CHECK_HOSTS=${CHECK_HOSTS:-}
+# AGENT_HOSTS: those of them that the agent answers itself (Zyphron's own
+# address). It is stopped in between, so only their certificate counts.
+AGENT_HOSTS=${AGENT_HOSTS:-}
 
 die() { echo "handover: $*" >&2; exit 1; }
 usage() { sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 
-tls=(curl -s -o /dev/null -m 5 -w '%{http_code}')
+tls=(curl -s -o /dev/null -m 5 -w '%{http_code} %{time_appconnect}')
 [[ ${INSECURE_TLS:-0} == 1 ]] && tls+=(-k)
 
 running() { [[ $(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) == true ]]; }
@@ -50,17 +53,34 @@ address() { # NAME 4|6: "" when it has none
   case $a in *[.:]*) echo "$a" ;; esac
 }
 
+# site ADDRESS HOST: it answers there over HTTPS, with a valid certificate.
+site() {
+  local a=$1 h=$2 out code hands
+  [[ $a == *:* ]] && a="[$a]"
+  out=$("${tls[@]}" --resolve "$h:443:$a" "https://$h/" || true)
+  # When the handshake ended: 0 without one, or with a certificate that is not valid.
+  code=${out% *} hands=${out#* }
+  [[ $hands =~ [1-9] ]] || { echo "  $h: no valid certificate on $a" >&2; return 1; }
+  [[ " $AGENT_HOSTS " != *" $h "* ]] || return 0
+  [[ $code != 000 ]] || { echo "  $h: no answer within 5 s on $a" >&2; return 1; }
+  [[ $code != 5* ]] || { echo "  $h answers $code on $a" >&2; return 1; }
+}
 # serves ADDRESS: HTTP answers there, and every site over HTTPS.
 serves() {
   local a=$1 h code
   [[ $a == *:* ]] && a="[$a]"
   code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://$a/" || true)
   [[ $code != 000 ]] || { echo "  no HTTP answer on $a" >&2; return 1; }
+  for h in $CHECK_HOSTS; do site "$1" "$h" || return 1; done
+}
+# still_served ADDRESS: the sites that answer there now. One that is down for
+# visitors anyway says nothing about the edge that takes over.
+still_served() {
+  local h keep=
   for h in $CHECK_HOSTS; do
-    code=$("${tls[@]}" --resolve "$h:443:$a" "https://$h/" || true)
-    [[ $code != 000 ]] || { echo "  $h: no valid TLS answer on $a" >&2; return 1; }
-    [[ $code != 5* ]] || { echo "  $h answers $code on $a" >&2; return 1; }
+    if site "$1" "$h" 2>/dev/null; then keep+=" $h"; else echo "handover: warning: $h does not answer on $TEMP either: not checked" >&2; fi
   done
+  [[ -z $keep ]] || CHECK_HOSTS=${keep# }
 }
 wait_serves() { # ADDRESS SECONDS
   local end=$((SECONDS + $2))
@@ -217,9 +237,22 @@ drain() {
 publisher() {
   local n to=
   while read -r n; do
-    [[ $(docker port "$n" 443/tcp 2>/dev/null) =~ :443($|[[:space:]]) ]] && to=$n
+    # Whatever port it has inside: 443:8443 is common.
+    grep -qE '/tcp -> .*:443$' <<<"$(docker port "$n" 2>/dev/null)" && to=$n
   done < <(docker ps --filter publish=443/tcp --format '{{.Names}}')
   echo "$to"
+}
+
+# forget_udp ADDRESS4 ADDRESS6: the kernel does not see HTTP/3 connections end.
+# Those to a copy that goes would send a visitor's next packets to an address
+# that is gone.
+forget_udp() {
+  if ! command -v conntrack >/dev/null; then
+    echo "handover: warning: conntrack is not installed: visitors on HTTP/3 may wait up to half a minute" >&2
+    return 0
+  fi
+  [[ -z ${1:-} ]] || conntrack -D -f ipv4 -p udp --reply-src "$1" >/dev/null 2>&1 || true
+  [[ -z ${2:-} ]] || conntrack -D -f ipv6 -p udp --reply-src "$2" >/dev/null 2>&1 || true
 }
 
 start_copy() {
@@ -280,7 +313,8 @@ cmd_switch() {
     echo "handover: warning: this host has IPv6 but $(gateway "$TEMP") has not: IPv6 visitors stay with whatever publishes 80/443" >&2
   fi
   # From here on the copy may carry visitors: it goes only after the rules.
-  trap 'remove_rules; docker stop -t "$DRAIN" "$TEMP" >/dev/null; docker rm "$TEMP" >/dev/null' EXIT
+  # shellcheck disable=SC2064 # the addresses as they are now
+  trap "remove_rules; docker stop -t '$DRAIN' '$TEMP' >/dev/null; docker rm '$TEMP' >/dev/null; forget_udp '$a4' '$a6'" EXIT
   if ! { add_rules 4 "$a4" && { [[ -z $a6 ]] || add_rules 6 "$a6"; } && verify_public "$TEMP"; }; then
     die "the sites do not answer through the copy; switching back"
   fi
@@ -306,6 +340,10 @@ cmd_finish() {
   [[ -n $CHECK_HOSTS ]] || die "set CHECK_HOSTS to every site the server has; nothing changed"
   to=$(publisher)
   [[ -n $to ]] || die "no running container publishes port 443; start the edge that takes over first"
+  if running "$TEMP"; then
+    a=$(address "$TEMP" 4)
+    [[ -z $a ]] || still_served "$a"
+  fi
   for v in 4 6; do
     a=$(address "$to" $v)
     [[ -z $a ]] || wait_serves "$a" 30 || die "$to does not serve every site; $TEMP keeps the traffic"
@@ -322,12 +360,7 @@ cmd_finish() {
   docker stop -t "$DRAIN" "$TEMP" >/dev/null
   docker rm "$TEMP" >/dev/null
   remove_rules # those of its drain
-  # The kernel does not see HTTP/3 connections end: forget those to the copy,
-  # or a visitor's next packets would go to an address that is gone.
-  if command -v conntrack >/dev/null; then
-    [[ -z ${temps[0]} ]] || conntrack -D -f ipv4 -p udp --reply-src "${temps[0]}" >/dev/null 2>&1 || true
-    [[ -z ${temps[1]} ]] || conntrack -D -f ipv6 -p udp --reply-src "${temps[1]}" >/dev/null 2>&1 || true
-  fi
+  forget_udp "${temps[0]}" "${temps[1]}"
   echo "finished: $to serves ports 80 and 443"
 }
 
