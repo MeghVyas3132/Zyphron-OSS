@@ -251,12 +251,10 @@ func (s *server) setAddress(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, "publish", fmt.Errorf("address changed, plan not published: %w", err))
 			return
 		}
-		if cf, err := s.cloudflareClient(r.Context()); err == nil && was.Cloudflare {
-			if err := s.proxyOwn(r.Context(), cf, s.pub.base.Host(label), true); err != nil {
-				s.log.Error("cloudflare record", "err", err)
-			}
+		s.syncRecords(r.Context(), false)
+		for _, h := range append(compile.OwnHosts(was, s.pub.base), s.pub.base.Host(was.Label())) {
+			s.dropRecord(r.Context(), h)
 		}
-		s.dropRecord(r.Context(), s.pub.base.Host(was.Label()))
 		s.audit(r, "project.address", map[string]string{"project": project, "from": was.Label(), "to": label})
 	}
 	writeJSON(w, http.StatusOK, address{Subdomain: label, Host: s.pub.base.Host(label), Free: true})

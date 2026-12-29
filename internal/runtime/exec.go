@@ -19,6 +19,12 @@ import (
 // LabelJob marks short-lived job containers. The reconciler ignores them.
 const LabelJob = "zyphron.job"
 
+// The jobs that are an app's own.
+const (
+	LabelCron    = "zyphron.cron"            // <service id>/<job name>
+	LabelCommand = "zyphron.release-command" // <service id>/<release>
+)
+
 // Job is a container run once to completion, such as a backup.
 type Job struct {
 	Image   string
@@ -40,6 +46,7 @@ type Job struct {
 	Labels    map[string]string // added to the job label
 	// SecurityOpt are Docker security options, e.g. no-new-privileges:true.
 	SecurityOpt []string
+	NoLog       bool // Docker keeps no copy of its output (a database dump)
 }
 
 func (j Job) hostConfig() *container.HostConfig {
@@ -65,6 +72,9 @@ func (j Job) hostConfig() *container.HostConfig {
 func (d *Docker) jobHost(ctx context.Context, j Job) *container.HostConfig {
 	hc := j.hostConfig()
 	hc.LogConfig = d.logConfig(ctx)
+	if j.NoLog {
+		hc.LogConfig = container.LogConfig{Type: "none"}
+	}
 	return hc
 }
 
@@ -88,6 +98,9 @@ type Execer interface {
 // StartJob creates and starts a named, detached job container (for example a
 // throwaway database) and returns its id. The caller removes it.
 func (d *Docker) StartJob(ctx context.Context, name string, j Job) (string, error) {
+	if d.OnUse != nil {
+		d.OnUse(j.Image)
+	}
 	cfg := &container.Config{Image: j.Image, Cmd: j.Cmd, Env: envList(j.Env), User: j.User, WorkingDir: j.Workdir,
 		Labels: j.labels()}
 	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: d.jobHost(ctx, j)})
@@ -118,7 +131,13 @@ func (d *Docker) Exec(ctx context.Context, containerName string, cmd []string, s
 		return -1, fmt.Errorf("exec attach: %w", err)
 	}
 	defer att.Close()
+	// The connection is not tied to ctx: a command that hangs without a word would
+	// be waited for for ever.
+	defer context.AfterFunc(ctx, att.Close)()
 	if err := pump(att.HijackedResponse, stdin, stdout, stderr); err != nil {
+		if ctx.Err() != nil {
+			return -1, ctx.Err()
+		}
 		return -1, err
 	}
 	for {
@@ -162,6 +181,9 @@ func (d *Docker) component(ctx context.Context, service string) string {
 // RunJob runs j to completion, streaming stdin in and output out, and removes
 // the container afterwards. When ctx ends the container is killed at once.
 func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if d.OnUse != nil {
+		d.OnUse(j.Image)
+	}
 	cfg := &container.Config{
 		Image: j.Image, Cmd: j.Cmd, Env: envList(j.Env), User: j.User, WorkingDir: j.Workdir,
 		Labels:       j.labels(),
@@ -209,6 +231,7 @@ func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, std
 		return -1, fmt.Errorf("attach job: %w", err)
 	}
 	defer att.Close()
+	defer context.AfterFunc(ctx, att.Close)() // also when Docker does not remove the container
 	wait := d.cli.ContainerWait(ctx, created.ID, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
 	if err := d.Start(ctx, created.ID); err != nil {
 		return -1, err

@@ -354,7 +354,7 @@ func TestE2EReleases(t *testing.T) {
 		var msg struct{ Text string }
 		_ = json.NewDecoder(mresp.Body).Decode(&msg)
 		_ = mresp.Body.Close()
-		for _, s := range []string{"candidate_error_rate", "candidate 5xx", "1.0%"} {
+		for _, s := range []string{"candidate_error_rate", "server error", "1.0%"} {
 			if !strings.Contains(msg.Text, s) {
 				t.Fatalf("email lacks %q:\n%s", s, msg.Text)
 			}

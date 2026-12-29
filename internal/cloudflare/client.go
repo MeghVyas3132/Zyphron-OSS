@@ -39,8 +39,14 @@ type Record struct {
 	TTL     int    `json:"ttl"`
 }
 
-// Ours reports whether Zyphron made the record.
-func (r Record) Ours() bool { return r.Comment == madeBy }
+// Ours reports whether this Zyphron made the record. Another server's in the same
+// zone is not. One without an id, from before there were any, is this server's if
+// it leads here.
+func (c Client) Ours(r Record) bool {
+	return r.Comment == c.comment() || r.Comment == madeBy && (c.Here == nil || c.Here(r))
+}
+
+func (c Client) comment() string { return strings.TrimSpace(madeBy + " " + c.ID) }
 
 func (r Record) address() bool { return r.Type == "A" || r.Type == "AAAA" || r.Type == "CNAME" }
 
@@ -51,6 +57,9 @@ type Client struct {
 	Token string
 	API   string       // "" means DefaultAPI
 	HTTP  *http.Client // nil means a client with a 30 s timeout
+	ID    string       // tells this server's records from another Zyphron's
+	// Here reports whether a record leads to this server.
+	Here func(Record) bool
 }
 
 // Zone returns the closest zone the token can see that holds name.
@@ -108,7 +117,7 @@ func (c Client) Ensure(ctx context.Context, name string, want []Record) (made bo
 		switch {
 		case i >= 0:
 			left = append(left[:i], left[i+1:]...)
-		case h.Ours():
+		case c.Ours(h):
 			old = append(old, h)
 		default:
 			return false, fmt.Errorf("%w: %s is %s", ErrTaken, name, h)
@@ -121,7 +130,7 @@ func (c Client) Ensure(ctx context.Context, name string, want []Record) (made bo
 		}
 	}
 	for _, w := range left {
-		w.ID, w.Name, w.Comment, w.TTL = "", name, madeBy, 1 // 1: automatic
+		w.ID, w.Name, w.Comment, w.TTL = "", name, c.comment(), 1 // 1: automatic
 		if err := c.do(ctx, "POST", "/zones/"+zone+"/dns_records", w, nil); err != nil {
 			return false, fmt.Errorf("create %s %s: %w", name, w, err)
 		}
@@ -158,7 +167,7 @@ func (c Client) RemoveOurs(ctx context.Context, name string) error {
 		return err
 	}
 	for _, h := range have {
-		if h.Ours() {
+		if c.Ours(h) {
 			if err := c.do(ctx, "DELETE", "/zones/"+zone+"/dns_records/"+h.ID, nil, nil); err != nil {
 				return fmt.Errorf("remove %s %s: %w", name, h, err)
 			}

@@ -143,7 +143,12 @@ const filePrefix = "dns-"
 func (k *Keeper) Sync(ctx context.Context, want *plan.DNS, fetch func(context.Context) (Secret, error)) (w *proxy.Wildcard, changed bool, err error) {
 	if want != nil {
 		if err := k.follow(ctx, *want, fetch); err != nil {
-			return k.last, false, err
+			if k.loaded {
+				return k.last, false, err
+			}
+			// After a restart, what the host has is better than nothing.
+			w, changed, _ := k.Sync(ctx, nil, nil)
+			return w, changed, err
 		}
 	}
 	stamp := k.filesStamp()
@@ -203,7 +208,7 @@ func (k *Keeper) follow(ctx context.Context, want plan.DNS, fetch func(context.C
 		}
 		return nil // the host's own settings are not the server's to remove
 	}
-	if err == nil && have != nil && have.Rev == want.Rev {
+	if err == nil && have != nil && have.Rev == want.Rev && have.Domain == want.Domain {
 		return nil
 	}
 	got, err := fetch(ctx)
@@ -213,17 +218,16 @@ func (k *Keeper) follow(ctx context.Context, want plan.DNS, fetch func(context.C
 	return k.Save(got.Settings, got.Secret)
 }
 
-// filesStamp changes whenever either file is written.
+// filesStamp changes whenever what either file holds does. Their times are not
+// enough: two writes can fall in one tick of the disk's clock.
 func (k *Keeper) filesStamp() string {
-	var b strings.Builder
+	h := sha256.New()
 	for _, f := range []string{k.Settings, k.Secret} {
-		if fi, err := os.Stat(f); err == nil {
-			fmt.Fprintf(&b, "%d/%d;", fi.ModTime().UnixNano(), fi.Size())
-		} else {
-			b.WriteString("-;")
-		}
+		b, err := os.ReadFile(f)
+		_, _ = fmt.Fprintf(h, "%v/%d;", err == nil, len(b))
+		_, _ = h.Write(b)
 	}
-	return b.String()
+	return string(h.Sum(nil))
 }
 
 // WriteFile writes b to path with mode perm through a rename, so no reader

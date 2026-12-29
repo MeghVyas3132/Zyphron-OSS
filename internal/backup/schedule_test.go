@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
 
@@ -20,6 +21,8 @@ type sched struct {
 	runs, tests int
 	runErr      error
 	testErr     error
+	there       []Snapshot // in the storage
+	listErr     error
 	evs         []release.Event
 }
 
@@ -34,7 +37,8 @@ func (s *sched) open(config, state string) *Scheduler {
 	return &Scheduler{ConfigPath: config, StatePath: state, Now: func() time.Time { return s.now },
 		Put:    func(evs []release.Event) error { s.evs = append(s.evs, evs...); return nil },
 		backup: func(context.Context, Config) error { s.runs++; return s.runErr },
-		test:   func(context.Context, Config) error { s.tests++; return s.testErr }}
+		test:   func(context.Context, Config) error { s.tests++; return s.testErr },
+		list:   func(context.Context, Config) ([]Snapshot, error) { return s.there, s.listErr }}
 }
 
 func (s *sched) at(d time.Duration) { s.now = s.now.Add(d); s.Tick(context.Background()) }
@@ -191,6 +195,7 @@ func TestSchedulerWithoutADiskForItsState(t *testing.T) {
 	s := &Scheduler{ConfigPath: config, StatePath: filepath.Join(pw, "not-a-directory", "state.json"),
 		Now:    func() time.Time { return now },
 		Put:    func(evs []release.Event) error { events += len(evs); return nil },
+		list:   func(context.Context, Config) ([]Snapshot, error) { return nil, nil },
 		backup: func(context.Context, Config) error { runs++; return errors.New("disk full") },
 		test:   func(context.Context, Config) error { return nil }}
 	for range 5 {
@@ -199,5 +204,70 @@ func TestSchedulerWithoutADiskForItsState(t *testing.T) {
 	}
 	if runs != 1 || events != 1 {
 		t.Fatalf("%d runs and %d events in five minutes, want one each", runs, events)
+	}
+}
+
+// A new server given the old one's storage must not back its empty databases up
+// over the real ones before anybody restored them.
+func TestNewServerLeavesTheOldOnesBackupsAlone(t *testing.T) {
+	s := newSched(t, minimal)
+	s.there, s.listErr = []Snapshot{{Host: "zyphron-0ld", Tags: []string{"zyphron-db-shop"}}}, errors.New("no route")
+	s.at(0)
+	if s.runs != 0 || s.kinds() != KindFailed || !strings.Contains(s.evs[0].Message, "no route") {
+		t.Fatalf("%d backups into a storage nobody could look at, %+v", s.runs, s.evs)
+	}
+	s.listErr, s.evs = nil, nil
+	s.at(25 * time.Hour)
+	s.Scheduler = s.open(s.ConfigPath, s.StatePath) // a restart forgets nothing
+	s.at(2 * time.Hour)
+	if s.runs != 0 || s.kinds() != KindFailed || !strings.Contains(s.evs[0].Message, "another server") || strings.Contains(s.evs[0].Message, "again in an hour") {
+		t.Fatalf("%d backups, %+v", s.runs, s.evs)
+	}
+	st, err := s.Ask(t.Context(), plan.BackupAsk{})
+	if err != nil || !strings.Contains(st.Problem, "another server") {
+		t.Fatalf("%+v %v", st, err)
+	}
+	// The owner says go on; when that one fails, the next follows by itself.
+	s.runErr = errors.New("bucket full")
+	if _, err := s.Ask(t.Context(), plan.BackupAsk{Start: plan.BackupRun}); err != nil {
+		t.Fatal(err)
+	}
+	s.at(time.Second)
+	s.runErr = nil
+	s.at(2 * time.Hour)
+	if st, _ := s.Ask(t.Context(), plan.BackupAsk{}); s.runs != 2 || st.Problem != "" || st.Backup.OK.IsZero() {
+		t.Fatalf("%d backups after the owner said so, %+v", s.runs, st)
+	}
+
+	// Our own there too: `zyphron backup run` was the word.
+	own := newSched(t, minimal)
+	own.there = append(s.there, Snapshot{Host: backupHost, Tags: []string{TagFiles}})
+	if own.at(0); own.runs != 1 {
+		t.Fatal("held back by its own backups")
+	}
+	// An install that backed up before it knew about any of this.
+	old := newSched(t, minimal)
+	if err := os.WriteFile(old.StatePath, []byte(`{"backup":{"ran":"2026-12-25T03:00:00Z","ok":"2026-12-25T03:00:00Z"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old.there = s.there
+	if old.at(0); old.runs != 1 {
+		t.Fatal("an update stopped the backups")
+	}
+}
+
+func TestHostName(t *testing.T) {
+	id := func(s string) string {
+		p := filepath.Join(t.TempDir(), "id")
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return hostName(p)
+	}
+	if a, b := id("0123456789abcdef\n"), id("fedcba9876543210\n"); a == b || a != id("0123456789abcdef") || strings.Contains(a, "0123") {
+		t.Fatal(a, b)
+	}
+	if got := hostName("/nonexistent"); got != "zyphron" || id("") != "zyphron" {
+		t.Fatal(got)
 	}
 }

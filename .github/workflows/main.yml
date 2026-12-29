@@ -73,13 +73,17 @@ jobs:
           REPO: ghcr.io/meghvyas3132/zyphron-caddy
         run: |
           tag=$REPO:$(scripts/caddy-tag.sh)
-          if docker buildx imagetools inspect "$tag" >/dev/null 2>&1; then echo "$tag is there"; else echo "build=$tag" | tee -a "$GITHUB_OUTPUT"; fi
+          if docker buildx imagetools inspect "$tag" >/dev/null 2>&1; then
+            echo "there=$REPO@$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$tag")" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "build=$tag" | tee -a "$GITHUB_OUTPUT"
+          fi
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         if: steps.caddy.outputs.build
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: steps.caddy.outputs.build
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: steps.caddy.outputs.build
+        if: steps.v.outputs.version
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -100,6 +104,15 @@ jobs:
         env:
           IMAGE: ghcr.io/meghvyas3132/zyphron-caddy@${{ steps.push.outputs.digest }}
         run: cosign sign --yes "$IMAGE"
+      # A run that was cut off after the push would leave it unsigned for good,
+      # and servers refuse to install it.
+      - name: sign the Caddy that is there, if nobody did
+        if: steps.caddy.outputs.there
+        env:
+          IMAGE: ${{ steps.caddy.outputs.there }}
+        run: |
+          cosign verify --certificate-identity-regexp "^https://github\\.com/$GITHUB_REPOSITORY/\\.github/workflows/" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$IMAGE" >/dev/null 2>&1 || cosign sign --yes "$IMAGE"
       - name: publish it
         if: steps.v.outputs.version
         env:

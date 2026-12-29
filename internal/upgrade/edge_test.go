@@ -29,13 +29,14 @@ func TestCaddyHosts(t *testing.T) {
 	}
 	srv := &httptest.Server{Listener: l, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { //nolint:gosec // a test
 		_, _ = w.Write([]byte(`{"a":{"routes":[{"match":[{"host":["b.example","a.example"]}],
-			"handle":[{"routes":[{"match":[{"host":["c.example","a.example"]}]}]}]}]}}`))
+			"handle":[{"routes":[{"match":[{"host":["c.example","a.example"]}]}]}]},
+			{"match":[{"host":["zyphron.example"]}],"handle":[{"handler":"subroute","routes":[{"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"unix//door"}]}]}]}]}]}}`))
 	})}}
 	srv.Start()
 	defer srv.Close()
-	got, err := CaddyHosts(sock)(t.Context())
-	if err != nil || !slices.Equal(got, []string{"a.example", "b.example", "c.example"}) {
-		t.Fatal(got, err)
+	got, own, err := CaddyHosts(sock, "unix//door")(t.Context())
+	if err != nil || !slices.Equal(got, []string{"a.example", "b.example", "c.example", "zyphron.example"}) || !slices.Equal(own, []string{"zyphron.example"}) {
+		t.Fatal(got, own, err)
 	}
 }
 
@@ -72,7 +73,7 @@ func TestEdgeLeavesCaddyAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 		e := &Edge{Dir: dir, System: system, Tag: c.tag, Log: slog.New(slog.DiscardHandler),
-			Hosts: func(context.Context) ([]string, error) { return nil, errors.New("not asked") }}
+			Hosts: func(context.Context) ([]string, []string, error) { return nil, nil, errors.New("not asked") }}
 		err := e.Update(t.Context())
 		r, rerr := ReadEdge(dir)
 		if rerr != nil {

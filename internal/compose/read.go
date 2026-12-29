@@ -79,7 +79,13 @@ func Read(ctx context.Context, src Source, app string) ([]Found, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Found{Inspected: in, Image: def})
+		f := Found{Inspected: in, Image: def}
+		if m, ok := src.(interface {
+			MemoryMB(ctx context.Context, id string) (int, error)
+		}); ok && in.Running && in.MemoryMB == 0 {
+			f.UsedMB, _ = m.MemoryMB(ctx, in.ID) // without it the limit is a guess, which the proposal says
+		}
+		out = append(out, f)
 	}
 	return out, nil
 }
@@ -91,17 +97,41 @@ type Call func(ctx context.Context, method, path string, body, out any) error
 // containers on their networks), then sets and deploys each service. It may
 // run again after it failed half-way.
 func Apply(ctx context.Context, call Call, p Proposal, w io.Writer) error {
-	exists := func(err error) bool {
+	if len(p.Unknown) > 0 {
+		return fmt.Errorf("no container or Compose service is called %s", strings.Join(p.Unknown, ", "))
+	}
+	status := func(err error, code int) bool {
 		var s interface{ Status() int }
-		return errors.As(err, &s) && s.Status() == http.StatusConflict
+		return errors.As(err, &s) && s.Status() == code
 	}
-	if err := call(ctx, "POST", "/v1/projects", map[string]string{"name": p.Project}, nil); err != nil && !exists(err) {
-		return err
-	}
+	exists := func(err error) bool { return status(err, http.StatusConflict) }
 	proj := "/v1/projects/" + url.PathEscape(p.Project)
+	// Before anything changes: a service that is there already is the owner's,
+	// unless an import that stopped half-way made it.
+	done := map[string]bool{}
+	for _, s := range p.Services {
+		var rs []struct{ Image, Status string }
+		err := call(ctx, "GET", proj+"/services/"+url.PathEscape(s.Name)+"/releases", nil, &rs)
+		switch {
+		case status(err, http.StatusNotFound):
+		case err != nil:
+			return err
+		case len(rs) > 0 && rs[0].Image != s.Image:
+			return fmt.Errorf("project %s already has a service %s, which runs something else: import into another project (nothing changed)", p.Project, s.Name)
+		case len(rs) > 0:
+			done[s.Name] = rs[0].Status == "promoted" || rs[0].Status == "releasing"
+		}
+	}
+	if err := call(ctx, "POST", "/v1/projects", map[string]string{"name": p.Project}, nil); err != nil && (!exists(err) || !strings.Contains(err.Error(), "exists")) {
+		return err // the address may be somebody else's
+	}
 	for _, a := range p.Adopt {
-		if err := call(ctx, "POST", proj+"/adopted", map[string]string{"name": a.Container}, nil); err != nil && !exists(err) {
-			return fmt.Errorf("adopt %s: %w", a.Container, err)
+		if err := call(ctx, "POST", proj+"/adopted", map[string]string{"name": a.Container}, nil); err != nil {
+			var have struct{ Adopted []plan.Adopted }
+			if exists(err) && call(ctx, "GET", proj+"/adopted", nil, &have) != nil ||
+				!slices.ContainsFunc(have.Adopted, func(x plan.Adopted) bool { return x.Name == a.Container }) {
+				return fmt.Errorf("adopt %s: %w", a.Container, err)
+			}
 		}
 		_, _ = fmt.Fprintf(w, "adopted %s\n", a.Container)
 	}
@@ -114,10 +144,15 @@ func Apply(ctx context.Context, call Call, p Proposal, w io.Writer) error {
 			Networks []string          `json:"networks,omitempty"`
 			MemoryMB int               `json:"memory_mb,omitempty"`
 			CPUs     float64           `json:"cpus,omitempty"`
-		}{s.Port, s.Env, s.Command, s.Volumes, s.Networks, s.MemoryMB, s.CPUs}
+			Replicas int               `json:"replicas,omitempty"`
+		}{s.Port, s.Env, s.Command, s.Volumes, s.Networks, s.MemoryMB, s.CPUs, s.Replicas}
 		svc := proj + "/services/" + url.PathEscape(s.Name)
 		if err := call(ctx, "PUT", svc, body, nil); err != nil {
 			return fmt.Errorf("service %s: %w", s.Name, err)
+		}
+		if done[s.Name] {
+			_, _ = fmt.Fprintf(w, "%s/%s runs the image of %s already\n", p.Project, s.Name, s.Container)
+			continue
 		}
 		if err := call(ctx, "POST", svc+"/deploy", map[string]string{"image": s.Image}, nil); err != nil {
 			return fmt.Errorf("deploy %s: %w", s.Name, err)

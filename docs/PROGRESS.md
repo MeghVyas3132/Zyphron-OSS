@@ -5,6 +5,13 @@ Updated at the end of every work session.
 
 ## Now
 - Phase 1c plan: [plans/2026-12-04-phase-1c-domains-selfdeploy.md](plans/2026-12-04-phase-1c-domains-selfdeploy.md)
+- 2026-12-30: two audits of the whole code, about 200 findings, fixed with a test for each that can have one.
+  The ones that mattered most: an import could start a second database on the same files; an app whose only
+  copy was down answered 404 instead of 503 and the outside watcher called it up; alerts could be lost when the
+  database or the disk failed; the Cloudflare switch missed a project's other services and changed records of
+  other servers; a push made while the server restarted was never deployed; releases failed because Docker had
+  been away; running the installer again lost its settings. New landing page and dashboard. Every e2e suite and
+  the migration rehearsal pass on it. Still never run in production.
 - 2026-12-08: `go-rewrite` merged into `main` (fast-forward) at the owner's request. The older TypeScript
   version was moved off `main` to the deprecated `legacy-typescript` branch. CI green on amd64 + arm64.
 - Phase 1c is done, final review included (standards + spec over `6992bea..HEAD`; fixes listed under Done).

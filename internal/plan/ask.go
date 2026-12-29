@@ -80,6 +80,9 @@ type ExistingApp struct {
 type PowerAsk struct {
 	Container string `json:"container"`
 	Start     bool   `json:"start,omitempty"`
+	// Adopted are the containers a project looks after, whatever they are called
+	// now: they are not to be stopped.
+	Adopted []Adopted `json:"adopted,omitempty"`
 }
 
 // Answer is the agent's reply to an Ask.

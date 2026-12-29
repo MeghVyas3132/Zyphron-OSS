@@ -162,8 +162,7 @@ type HealthCheck struct {
 type Route struct {
 	Hosts     []string   `json:"hosts"`
 	Upstreams []Upstream `json:"upstreams"`
-	// HealthPath enables active health checks on that path (2xx = healthy);
-	// without it only failed requests mark an upstream down.
+	// HealthPath is the page the outside monitor asks for; "" means "/".
 	HealthPath string `json:"health_path,omitempty"`
 	// Preview marks a pull request's preview route (not watched from outside).
 	Preview bool `json:"preview,omitempty"`
@@ -173,6 +172,8 @@ type Route struct {
 	// Internal marks Zyphron's own server's route: Caddy also serves it on the
 	// agent's internal listener, so the agent follows the blue-green switch.
 	Internal bool `json:"internal,omitempty"`
+	// Down is set by the agent: nothing of it runs, so Caddy answers 503.
+	Down bool `json:"down,omitempty"`
 	// HTTP are the header rules and redirects of the route's service.
 	HTTP *HTTPRules `json:"http,omitempty"`
 }

@@ -3,6 +3,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -76,8 +77,16 @@ func TestRestartMarksRunsInterrupted(t *testing.T) {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
 	queued, _ := d.CreateJob(ctx, testJob())
+	// This server's own run goes on, with its job.
+	own, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "api", Trigger: "push", Ref: "main"}, pipelineSteps)
+	mine := testJob()
+	mine.SourceDir = "/var/lib/zyphron/sources/" + own
+	ownJob, err := d.CreateJob(ctx, mine)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	ids, err := d.InterruptRuns(ctx)
+	ids, err := d.InterruptRuns(ctx, []string{own})
 	if err != nil || len(ids) != 1 || ids[0] != id {
 		t.Fatalf("interrupted %v, %v", ids, err)
 	}
@@ -90,8 +99,11 @@ func TestRestartMarksRunsInterrupted(t *testing.T) {
 	if again, err := d.CutOffBefore(ctx, other); err != nil || !again {
 		t.Fatalf("the same commit was cut off before: %v, %v", again, err)
 	}
-	if n, err := d.ActiveRunCount(ctx); err != nil || n != 0 {
-		t.Fatalf("%d runs still active, %v", n, err)
+	if n, err := d.ActiveRunCount(ctx); err != nil || n != 1 {
+		t.Fatalf("%d runs still active, want this server's own, %v", n, err)
+	}
+	if st, _ := d.JobStatus(ctx, ownJob); st.State != JobQueued {
+		t.Fatalf("this server's own job is %s", st.State)
 	}
 	want := map[string]string{"checkout": "passed", "test": "interrupted", "build": "skipped", "release": "skipped"}
 	for _, s := range r.Steps {
@@ -110,6 +122,9 @@ func TestRestartMarksRunsInterrupted(t *testing.T) {
 	}
 	if st, _ := d.JobStatus(ctx, queued); st.State != JobCancelled {
 		t.Fatalf("queued job is %s", st.State)
+	}
+	if ids, err := d.InterruptRuns(ctx, nil); err != nil || len(ids) != 1 || ids[0] != own {
+		t.Fatalf("at a start, with no runs of its own: %v, %v", ids, err)
 	}
 }
 
@@ -139,27 +154,133 @@ func TestActiveRuns(t *testing.T) {
 	ctx := context.Background()
 	live, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
 	done, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
-	_, _ = d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "pr", Ref: "x", PR: 4}, pipelineSteps)
+	pr, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "pr", Ref: "x", PR: 4}, pipelineSteps)
 	_, _ = d.CreateRun(ctx, Run{Project: "shop", Service: "api", Trigger: "push", Ref: "main"}, pipelineSteps)
 	if err := d.SetRunStatus(ctx, done, "passed"); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := d.ActiveRuns(ctx, "shop", "web")
-	if err != nil || len(ids) != 1 || ids[0] != live {
-		t.Fatalf("active runs %v, %v; want [%s]", ids, err, live)
+	for n, want := range map[int]string{0: live, 4: pr} {
+		if ids, err := d.ActiveRuns(ctx, "shop", "web", n); err != nil || len(ids) != 1 || ids[0] != want {
+			t.Fatalf("active runs of %d: %v, %v; want [%s]", n, ids, err, want)
+		}
 	}
 }
 
 func TestSupersededPush(t *testing.T) {
 	d := open(t)
 	ctx := context.Background()
-	_, _ = d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "b", Branch: "main", Before: "a"}, pipelineSteps)
-	for _, c := range []struct {
-		branch, ref string
-		want        bool
-	}{{"main", "a", true}, {"main", "b", false}, {"dev", "a", false}, {"main", "", false}} {
-		if got, err := d.Superseded(ctx, "shop", "web", c.branch, c.ref); err != nil || got != c.want {
-			t.Fatalf("%s@%s: %v, %v", c.ref, c.branch, got, err)
+	push := func(ref, before string) {
+		t.Helper()
+		if _, err := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: ref, Branch: "main", Before: before}, pipelineSteps); err != nil {
+			t.Fatal(err)
 		}
+	}
+	check := func(branch, ref string, want bool) {
+		t.Helper()
+		if got, err := d.Superseded(ctx, "shop", "web", branch, ref); err != nil || got != want {
+			t.Fatalf("%s@%s: %v, %v", ref, branch, got, err)
+		}
+	}
+	push("b", "a")
+	check("main", "a", true)
+	check("main", "b", false)
+	check("dev", "a", false)
+	check("main", "", false)
+	push("a", "b") // forced back
+	check("main", "b", false)
+	push("b", "a") // and forward again
+	push("c", "b")
+	check("main", "b", false) // pushed twice, replaced twice: the next is a third push
+	push("d", "c")
+	push("e", "x")
+	check("main", "x", true)
+}
+
+func TestReplacedRun(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	run := func(branch string) Run {
+		t.Helper()
+		id, err := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "a", Branch: branch}, pipelineSteps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := d.GetRun(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	old, byHand, dev, last := run("main"), run(""), run("dev"), run("main")
+	_ = run("")
+	for _, c := range []struct {
+		r    Run
+		want bool
+	}{{old, true}, {byHand, false}, {dev, false}, {last, false}} {
+		if got, err := d.Replaced(ctx, c.r); err != nil || got != c.want {
+			t.Fatalf("%+v: %v, %v", c.r, got, err)
+		}
+	}
+}
+
+// Of an output without end the beginning and the end are kept, of the run and
+// of its job, and other runs keep theirs.
+func TestEndlessOutputIsCut(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	id, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
+	other, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "api", Trigger: "push", Ref: "main"}, pipelineSteps)
+	if err := d.AppendRunLog(ctx, other, "test", []byte("mine")); err != nil {
+		t.Fatal(err)
+	}
+	job, err := d.CreateJob(ctx, testJob())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := d.ClaimJob(ctx); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	const chunks = 40
+	for i := range chunks {
+		b := bytes.Repeat([]byte{byte('A' + i)}, 512<<10)
+		if err := d.AppendRunLog(ctx, id, "test", b); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.AppendJobLog(ctx, job, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(what string, got [][]byte) {
+		t.Helper()
+		size, notes := 0, 0
+		for _, b := range got {
+			size += len(b)
+			if bytes.Contains(b, []byte("not kept")) {
+				notes++
+			}
+		}
+		if size > keepLogHead+keepLogTail+100 || size < keepLogTail || notes != 1 || got[0][0] != 'A' || got[len(got)-1][0] != 'A'+chunks-1 {
+			t.Fatalf("%s: %d bytes in %d chunks, %d notes", what, size, len(got), notes)
+		}
+	}
+	runLogs, err := d.RunLogs(ctx, id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobLogs, err := d.JobLogs(ctx, job, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a, b [][]byte
+	for _, l := range runLogs {
+		a = append(a, l.Data)
+	}
+	for _, l := range jobLogs {
+		b = append(b, l.Data)
+	}
+	check("run", a)
+	check("job", b)
+	if l, err := d.RunLogs(ctx, other, 0); err != nil || len(l) != 1 || string(l[0].Data) != "mine" {
+		t.Fatalf("another run's output: %+v %v", l, err)
 	}
 }

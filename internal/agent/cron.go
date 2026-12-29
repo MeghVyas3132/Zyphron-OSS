@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cron"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
 
 // Cron event kinds. A failure is reported when a job starts failing (with its
@@ -19,7 +21,7 @@ const (
 	KindCronFailed  = "cron.failed"
 	KindCronSkipped = "cron.skipped"
 	// LabelCron marks a cron job's container: <service id>/<job name>.
-	LabelCron = "zyphron.cron"
+	LabelCron = runtime.LabelCron
 )
 
 const defaultCronTimeout = time.Hour
@@ -33,9 +35,10 @@ type cronRunner struct {
 	last    time.Time // the last minute handled
 	mu      sync.Mutex
 	running map[string]bool
-	skipped map[string]bool // a skip of the current run was reported
+	skipped map[string]time.Time // when a skipped run was last reported
 	failing map[string]bool
 	path    string // keeps failing across restarts ("": in memory)
+	at      string // and the last minute handled
 	wg      sync.WaitGroup
 }
 
@@ -46,13 +49,16 @@ const maxCatchUp = 10 * time.Minute
 // have run just before a restart, so it is not run again.
 func newCronRunner(jobs release.JobRunner, put func([]release.Event) error, started time.Time) *cronRunner {
 	return &cronRunner{jobs: jobs, put: put, last: started.Truncate(time.Minute),
-		running: map[string]bool{}, skipped: map[string]bool{}, failing: map[string]bool{}}
+		running: map[string]bool{}, skipped: map[string]time.Time{}, failing: map[string]bool{}}
 }
 
 // tick starts the jobs due in any minute since the last tick (a late tick
 // loses none, up to maxCatchUp); a job due in several runs once.
 func (c *cronRunner) tick(ctx context.Context, now time.Time, services []plan.Service) {
 	minute := now.Truncate(time.Minute)
+	if c.last.Sub(minute) > 5*time.Minute { // the clock was ahead and has been set right
+		c.last = minute.Add(-time.Minute)
+	}
 	if !minute.After(c.last) {
 		return
 	}
@@ -63,7 +69,12 @@ func (c *cronRunner) tick(ctx context.Context, now time.Time, services []plan.Se
 	case minute.Sub(from) > maxCatchUp:
 		from = minute.Add(-maxCatchUp)
 	}
+	missed := c.last.Add(time.Minute) // before from: too long ago to catch up
+	if c.last.IsZero() || minute.Sub(missed) > 7*24*time.Hour {
+		missed = from
+	}
 	c.last = minute
+	_ = saveJSON(c.at, minute) // at worst a minute is handled again after a crash
 	c.forget(services)
 	for _, s := range services {
 		if s.Stable == nil {
@@ -79,11 +90,95 @@ func (c *cronRunner) tick(ctx context.Context, now time.Time, services []plan.Se
 				continue
 			}
 			for m := from; !m.After(minute); m = m.Add(time.Minute) {
-				if sched.Match(m.In(loc)) {
-					c.start(ctx, s, job)
+				if sched.Due(m, loc) {
+					c.start(ctx, s, job, now)
 					break
 				}
 			}
+			c.missed(s, job, sched, loc, missed, from)
+		}
+	}
+}
+
+// missed says that a job did not run because the server or the agent was away.
+// One that runs every few minutes is not worth a word: it runs again soon.
+func (c *cronRunner) missed(s plan.Service, job plan.CronJob, sched cron.Schedule, loc *time.Location, from, to time.Time) {
+	var first time.Time
+	for m := from; m.Before(to) && first.IsZero(); m = m.Add(time.Minute) {
+		if sched.Due(m, loc) {
+			first = m
+		}
+	}
+	if first.IsZero() {
+		return
+	}
+	n := 0 // a day
+	for m := first; m.Before(first.Add(24 * time.Hour)); m = m.Add(time.Minute) {
+		if sched.Due(m, loc) {
+			n++
+		}
+	}
+	if n > 4 {
+		return
+	}
+	c.event(s, job, KindCronSkipped, fmt.Sprintf("cron %s of %s did not run at %s: Zyphron was not running then. It runs again when it is next due",
+		job.Name, s.ID(), first.In(loc).Format("15:04 on 2 January")))
+}
+
+// keepIn keeps what must survive a restart in dir. Jobs that became due while
+// the agent was away for a moment (an update) then still run.
+func (c *cronRunner) keepIn(dir string) {
+	c.path, c.at = filepath.Join(dir, "cron.json"), filepath.Join(dir, "cron-last.json")
+	if err := loadJSON(c.path, &c.failing); err != nil || c.failing == nil {
+		c.failing = map[string]bool{}
+	}
+	var last time.Time
+	if err := loadJSON(c.at, &last); err == nil && !last.IsZero() && last.Before(c.last) {
+		c.last = last
+	}
+}
+
+// busy names a job that runs ("" for none).
+func (c *cronRunner) busy() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range c.running {
+		return key
+	}
+	return ""
+}
+
+// sweep ends what an agent that was killed left running: nobody waits for its
+// result, and the next run would start beside it.
+func (c *cronRunner) sweep(ctx context.Context, rt runtime.Runtime) {
+	obs, err := rt.List(ctx)
+	if err != nil {
+		return
+	}
+	for _, o := range obs {
+		key := o.Labels[LabelCron]
+		if key == "" {
+			continue
+		}
+		if o.Running {
+			_ = rt.Stop(ctx, o.ID, 10*time.Second)
+		}
+		if rt.Remove(ctx, o.ID) != nil {
+			continue
+		}
+		id, name, _ := strings.Cut(key, "/")
+		c.mu.Lock()
+		was := c.failing[key]
+		c.failing[key] = true
+		_ = saveJSON(c.path, c.failing)
+		c.mu.Unlock()
+		if !was {
+			now := time.Now().UTC()
+			_ = c.put([]release.Event{{ID: fmt.Sprintf("cron-%s-%s-cut-%d", id, name, now.UnixNano()), Service: id, Kind: KindCronFailed, Subject: name,
+				Message: fmt.Sprintf("cron %s of %s was cut off: Zyphron's agent or the server stopped while it ran", name, id), At: now}})
 		}
 	}
 }
@@ -114,19 +209,22 @@ func (c *cronRunner) forget(services []plan.Service) {
 	}
 }
 
-func (c *cronRunner) start(ctx context.Context, s plan.Service, job plan.CronJob) {
+func (c *cronRunner) start(ctx context.Context, s plan.Service, job plan.CronJob, now time.Time) {
 	key := s.ID() + "/" + job.Name
 	c.mu.Lock()
 	if c.running == nil {
-		c.running, c.skipped, c.failing = map[string]bool{}, map[string]bool{}, map[string]bool{}
+		c.running, c.skipped, c.failing = map[string]bool{}, map[string]time.Time{}, map[string]bool{}
 	}
 	if c.running[key] {
-		report := !c.skipped[key] // once per long run, not every minute
-		c.skipped[key] = true
+		last, ok := c.skipped[key]
+		report := !ok || now.Sub(last) >= 24*time.Hour // a job that always takes longer is no news
+		if report {
+			c.skipped[key] = now
+		}
 		c.mu.Unlock()
 		if report {
 			c.event(s, job, KindCronSkipped, fmt.Sprintf("cron %s of %s did not start: its previous run is still going "+
-				"(further runs are skipped until it ends)", job.Name, s.ID()))
+				"(runs that are due meanwhile are skipped)", job.Name, s.ID()))
 		}
 		return
 	}
@@ -150,7 +248,6 @@ func (c *cronRunner) start(ctx context.Context, s plan.Service, job plan.CronJob
 		failed := err != nil || code != 0
 		c.mu.Lock()
 		delete(c.running, key)
-		delete(c.skipped, key)
 		was := c.failing[key]
 		if failed {
 			c.failing[key] = true
@@ -164,6 +261,8 @@ func (c *cronRunner) start(ctx context.Context, s plan.Service, job plan.CronJob
 			why := fmt.Sprintf("exit %d", code)
 			if jctx.Err() == context.DeadlineExceeded {
 				why = "stopped after " + timeout.String()
+			} else if ctx.Err() != nil {
+				why = "cut off: Zyphron's agent stopped"
 			} else if err != nil {
 				why = err.Error()
 			}

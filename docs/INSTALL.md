@@ -22,6 +22,10 @@ and deploys images built elsewhere, for small hosts. The profile is
 `ZYPHRON_PROFILE` in `/etc/zyphron/zyphron.env`, which the agent and server
 units both read; `zyphron server init --profile` sets it too (restart both).
 
+Running the script again upgrades, and keeps the profile, the mirror and the signature
+rule of the first time. `--prefix DIR` installs the program alone, as a CLI for a
+server elsewhere: no units and no containers.
+
 ## The same steps by hand
 
 1. Download `zyphron_<version>_linux_<amd64|arm64>.tar.gz` and `checksums.txt`
@@ -132,10 +136,11 @@ The token needs one permission, Zone, DNS, Edit, for the base domain's zone (in
 Cloudflare: My Profile, API Tokens, the template "Edit zone DNS"). Zyphron stores it
 encrypted, makes the record `*.<domain>` for this server, and gets one certificate
 for `<domain>` and `*.<domain>`, so every new app is online over HTTPS at once.
-Nothing restarts. It marks the records it makes and never changes or removes any
-other: a wildcard record that leads elsewhere is reported, not replaced, and a
+Nothing restarts. It marks the records it makes with this server's own mark and never
+changes or removes any other, another Zyphron's neither: a wildcard record that leads elsewhere is reported, not replaced, and a
 name with a record of its own keeps it. `zyphron cloudflare disconnect` forgets the
-token; the records stay.
+token; the records stay. After the server's address changed, set `ZYPHRON_PUBLIC_IP` and
+connect again: every record it made moves along.
 
 **With another DNS provider**, make a wildcard record `*.<domain>` pointing at the
 IP yourself.
@@ -213,8 +218,11 @@ With Cloudflare connected, a project can sit behind Cloudflare's proxy:
 zyphron projects cloudflare shop on    # or off
 ```
 
-This turns the proxy on for the project's records held in Cloudflare (it lists
-any it cannot change, such as names whose DNS is elsewhere). While it is on,
+This turns the proxy on for every name of the project, and for those of services
+added later. It lists what it leaves alone: names whose DNS is elsewhere, and records
+that still lead to another server. It refuses when a custom domain would stop
+answering: Cloudflare turns away visitors of a CNAME from outside your Cloudflare
+account, so give such a domain an address record first. While it is on,
 the domain checks accept Cloudflare's addresses, and Caddy takes the visitor's
 address from `CF-Connecting-IP`, only on requests coming from Cloudflare.
 
@@ -224,12 +232,14 @@ Every app container has a memory and a CPU limit. A service that sets none gets
 its stack's, from what its build detected: Node and Python apps 512 MB and half
 a CPU, Go and static sites 256 MB and half a CPU; anything
 else the server's default memory and one CPU. `zyphron services set` overrides
-them (`--memory`, `--cpus`).
+them (`--memory`, `--cpus`). Its release command and cron jobs run under the same limits.
 
 A service OOM-killed three times within 30 minutes gets half again as much
 memory (once an hour at most, up to `--max-memory`, by default four times its limit
 and never past the server's memory budget), if the host and the server's memory budget have room;
-otherwise an incident is opened. Both are emailed.
+otherwise an incident is opened. Both are emailed. The copies that run get it at once,
+without a restart, as they do when you raise `--memory`; a lower limit applies with the
+next deploy.
 
 The agent also watches the host every 30 seconds. Under 10 % of memory
 available, under 10 % free where Docker keeps its data or on `/var/lib/zyphron` (`--watch-disk`), or
@@ -369,7 +379,22 @@ Previews do not get the service's environment: anyone who can open a pull
 request runs code in them, so production's secrets stay out. They get only
 the literal values under `preview: env:` in `zyphron.yaml` (point them at a
 test database outside the server: previews cannot reach its containers); `preview: enabled: false` turns previews off. Pull requests from forks are ignored. `zyphron run shop/web`
-runs the deploy branch by hand. The app's private key and webhook secret are
+runs the deploy branch by hand.
+
+GitHub sends each push once. One that arrives while Zyphron is down is not lost: at
+its start, and every 15 minutes, Zyphron compares the branch with the last push it
+heard of and runs what is missing.
+
+With several services in one repository, `zyphron.yaml` has a section for each, by
+its name in Zyphron; a run whose service is not among them fails:
+
+```yaml
+services:
+  web: {build: {context: web}}
+  api: {build: {dockerfile: api/Dockerfile}}
+```
+
+The app's private key and webhook secret are
 stored encrypted with the master key (`/etc/zyphron/secrets/master.key`).
 
 ## Zyphron updating itself
@@ -404,7 +429,9 @@ What an update does, whoever started it:
    Both must run for 20 seconds without a restart, in touch with each other, and
    the agent may have no trouble the old one did not have.
 5. If they do not, the old version returns by itself, and you get an email that
-   says why. Zyphron does not try that version again unless you ask.
+   says why. Zyphron does not try that version again unless you ask. An update
+   that failed before anything changed, such as a download, is tried again after
+   an hour, then once a day.
 6. If the version comes with another Caddy, that is replaced last. A copy of the
    running one takes over new connections while the old one finishes its answers,
    and the new one must serve every site that answers now before it gets the
@@ -419,6 +446,7 @@ the machine is up again.
 
 To go back on purpose, use `zyphron agent upgrade --version v… --allow-downgrade`
 and restart `zyphron-server`; a version works with the database of the next one.
+The version you left is not installed by itself again, the one after it is.
 A private mirror (`--release-url`) offers versions in `channels.json`, such as
 `{"stable": "0.3.0"}`. One that serves builds nobody signed needs
 `ZYPHRON_UNSIGNED_UPDATES=1` in `/etc/zyphron/zyphron.env`.
@@ -450,13 +478,17 @@ Zyphron's server can run as project `zyphron`, service `server`: every push to
 its repository is tested, built (`deploy/server/Dockerfile`) and released
 blue-green by Zyphron itself, with the agent as keeper. Before the switch the
 new server's `/healthz` (which pings Postgres) must answer 200 on its own
-address; after it, the agent's next long-poll, now through the new server,
-must succeed. If either fails within a minute the previous server keeps or
-takes back the traffic, the failed one is stopped and kept for inspection, and
-the owner is emailed. Migrations only add (a test refuses `drop`, `rename` or
+address, within a minute of its container's start; after it, the agent's next
+long-poll, now through the new server, must succeed within another minute. If
+either fails the previous server keeps or takes back the traffic, the failed one
+is stopped and kept for inspection, and the owner is emailed. Migrations only add (a test refuses `drop`, `rename` or
 a type change without a `-- contract: <release>` comment), so the previous
 server always works against the newer schema. The server answers at the base
 domain and `zyphron.<domain>`.
+
+The previous server stays warm for 15 minutes and finishes the builds it was
+working on. One that it does not finish in that time is started over by the new
+server, unless its branch has a newer commit by then.
 
 Switching an install from the host server to the container (once):
 
@@ -466,6 +498,7 @@ zyphron services set zyphron/server --port 7800 --health-path /healthz \
   --env ZYPHRON_DOMAIN=zyphron.example --env ZYPHRON_PUBLIC_IP=203.0.113.7   # and the mail settings
 zyphron services link zyphron/server --repo <owner>/Zyphron-OSS
 zyphron run zyphron/server            # the host server builds and releases the container
+zyphron releases zyphron/server       # go on only when it says promoted
 # then: stop the host server, let Caddy serve the agent's door on 127.0.0.1:7800
 sudo systemctl disable --now zyphron-server
 # in /etc/zyphron/system.yaml, zyphron-caddy ports: add {host_ip: 127.0.0.1, host: 7800, container: 7800}
@@ -592,6 +625,14 @@ sudo install -m 0644 deploy/systemd/zyphron-watch.service /etc/systemd/system/
 sudo systemctl enable --now zyphron-watch
 ```
 
+If the watcher's token or the agent's may have leaked, make a new one, put it in
+place of the old one and revoke that on the Zyphron server:
+
+```sh
+sudo zyphron server token list                   # every kind, and when each was last used
+sudo zyphron server token revoke 7
+```
+
 ## Header rules, redirects, paths and compression
 
 Each service can have header rules and redirects, which Caddy applies to all of
@@ -621,9 +662,13 @@ zyphron services set shop/web --compress \
   --path '/assets/* header Cache-Control: public, max-age=31536000'
 ```
 
+Put these rules on the service. A route in a hand-written `plan.json` that names a
+deployed service is refused.
+
 A path rule is one of `PATH NAME:PORT [strip]` (another service or adopted
 container answers; `strip` removes the path's prefix first), `PATH STATUS` (an
-empty answer) or `PATH header NAME: VALUE`. The name is the one
+empty answer) or `PATH header NAME: VALUE`, which wins over a `--response-header`
+of the same name. The name of the container is the one
 `zyphron adopted list` or the plan shows. Requests get 503 while nothing runs
 behind it.
 
@@ -655,7 +700,8 @@ name networks that an older agent does not create.
 
 **From the dashboard.** Open *Backups*, give the address of an S3 bucket and its
 keys (or a folder, such as a mounted disk), and Zyphron does the rest: it finds the
-Postgres databases, volumes and writable folders of the containers that run,
+Postgres databases (every one in a server that has tables), volumes and writable
+folders of the containers that run,
 backs all of them up at once and then every night, and tests a restore now and
 every week. The page says when something new is not backed up. Another kind of
 database (MySQL, MongoDB, Redis) is copied as files while it runs, which may not
@@ -663,7 +709,9 @@ restore: give it a dump of its own.
 
 **Save the recovery file** the page offers and keep it somewhere else. On a new
 server, set backups up with the same place and keys and the password from that
-file, and the list of backups is back.
+file, and the list of backups is back. The new server makes no backup of its own
+until you press *Back up now*: its empty databases would be the latest backup, and
+push the real ones out. Restore first (see [Restoring](#restoring)).
 
 The page also backs up, tests a restore, and restores a copy next to the live
 database, each with a click. The same through the API: `GET` and `POST /v1/backups`.
@@ -726,7 +774,10 @@ was off runs when it is back. Old snapshots are removed after each backup.
 A failure is emailed at once, retried every hour, emailed again each day it
 lasts, and once more when it passes. Each source is backed up whatever happens
 to the others, and a path or volume that does not exist is a failure, not an
-empty backup.
+empty backup: the others are backed up, and the message names it. When a file
+cannot be read, the backup of the files is marked `zyphron-files-incomplete`: it
+takes no complete one's place, and is restored only with `--snapshot`. A backup
+folder inside a folder that is backed up is left out of it.
 
 `zyphron backup test` restores Zyphron's database (it must have
 `schema_migrations` rows) and each listed database (it must have tables) into
@@ -743,7 +794,10 @@ sudo zyphron backup restore-files /root/restored   # src/<path> and volumes/<nam
 
 A restore never touches the live database: it fills a new one next to it, in
 the same Postgres, and refuses one that has tables. If it fails, nothing is
-left behind. Check the restored database, then switch, with the app stopped:
+left behind. A database you left out of the backups since, or that another
+server backed up, goes into the Postgres that runs here under the same name; if
+there is none, say which one: `zyphron backup restore shop --container <name>`.
+Check the restored database, then switch, with the app stopped:
 
 ```sql
 -- in psql, connected to the database "postgres"
@@ -757,4 +811,8 @@ place for you: copy what you need out of the directory.
 
 On a new server: install Zyphron, write `backup.yaml` with the same repository
 and password, run `backup restore-files` and put `master.key` back, then
-restore the databases. Rebuilding a whole server with one command is not built.
+restore the databases. While the storage holds only another server's backups the
+agent makes none, and says so by email and on the *Backups* page; `sudo zyphron
+backup run`, once everything is back, is what starts them. Do not run it before:
+the latest backup would then be the empty server's, and you would have to name the
+right one with `--snapshot`. Two servers that both run need a place each. Rebuilding a whole server with one command is not built.

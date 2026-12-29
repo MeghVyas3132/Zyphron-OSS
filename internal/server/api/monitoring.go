@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -85,8 +86,11 @@ func (s *server) mountMonitoring(mux *http.ServeMux, st *MonitoringStore) {
 			return
 		}
 		out := map[string]any{"on": m != nil && m.On, "needs_mb": plan.MonitoringNeedsMB}
+		if m != nil {
+			out["keep_days"] = m.KeepDays
+		}
 		if m != nil && m.On {
-			out["url"], out["keep_days"], out["state"] = "https://"+s.pub.base.Host(grafanaLabel), m.KeepDays, "starting"
+			out["url"], out["state"] = "https://"+s.pub.base.Host(grafanaLabel), "starting"
 			if a, err := s.ops.AgentStatus(r.Context()); err == nil && a.Monitoring != nil {
 				out["state"], out["why"] = a.Monitoring.State, a.Monitoring.Why
 			}
@@ -102,10 +106,7 @@ func (s *server) mountMonitoring(mux *http.ServeMux, st *MonitoringStore) {
 		if !decode(w, r, &q) {
 			return
 		}
-		if q.KeepDays == 0 {
-			q.KeepDays = 14
-		}
-		if q.KeepDays < 1 || q.KeepDays > 90 {
+		if q.KeepDays < 0 || q.KeepDays > 90 {
 			writeError(w, http.StatusUnprocessableEntity, "metrics and logs are kept for 1 to 90 days")
 			return
 		}
@@ -119,7 +120,9 @@ func (s *server) mountMonitoring(mux *http.ServeMux, st *MonitoringStore) {
 		next := Monitoring{On: q.On, KeepDays: q.KeepDays}
 		if was != nil {
 			next.Password = was.Password
+			next.KeepDays = cmp.Or(q.KeepDays, was.KeepDays) // not said: as it was, and nothing older is deleted
 		}
+		next.KeepDays = cmp.Or(next.KeepDays, 14)
 		if next.Password == "" {
 			next.Password = rand.Text()
 		}

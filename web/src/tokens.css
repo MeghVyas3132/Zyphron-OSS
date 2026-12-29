@@ -1,0 +1,35 @@
+/* Colours and type shared by every page. The ribbon and the ink are one
+   petrol blue; green, amber and red only ever mean a state. */
+@font-face { font-family: 'Atkinson'; src: url('/static/fonts/atkinson.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: 'Atkinson Mono'; src: url('/static/fonts/atkinson-mono.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
+
+:root {
+  --ground: #f2f7f8;
+  --surface: #ffffff;
+  --well: #e6eff1;
+  --ink: #0b2a35;
+  --ink-soft: #47616b;
+  --rule: #d6e2e5;
+  --edge: #8ba3ac;
+  --flow: #2b7d97;
+  --flow-soft: #a9cfdb;
+  --deep: #0e3b4b;
+  --go: #0f7a50;
+  --wait: #8f5400;
+  --wait-lamp: #eb9a10;
+  --stop: #c02c2a;
+  --stop-soft: #fbeceb;
+  --text: 'Atkinson', system-ui, sans-serif;
+  --mono: 'Atkinson Mono', ui-monospace, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mark { width: 1.625em; height: 1.625em; flex: none; }
+.mark rect { fill: #0e3b4b; }
+.mark path { fill: none; stroke-linecap: round; }
+.mark-main { stroke: #fff; stroke-width: 6; }
+.mark-branch { stroke: #ffc44d; stroke-width: 3.5; }
+.wordmark { display: inline-flex; align-items: center; gap: 0.5rem; font: 700 1.125rem/1 var(--text); letter-spacing: -0.01em; color: var(--ink); text-decoration: none; }
+
+.skip { position: absolute; left: 1rem; top: -4rem; z-index: 60; padding: 0.5rem 1rem; border-radius: 0.5rem; background: var(--ink); color: var(--ground); }
+.skip:focus { top: 0.5rem; }

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/agent/resources"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
@@ -22,7 +23,8 @@ import (
 
 // Feed kinds of the caretaker. The incidents have a ".resolved" counterpart.
 const (
-	KindServiceDown   = "incident.service_down"   // no copy serves, or a copy stays broken
+	KindServiceDown   = "incident.service_down"   // no copy serves: time the service was away
+	KindCopyDown      = "incident.copy_down"      // a copy stays broken; others serve
 	KindErrorsHigh    = "incident.errors_high"    // visitors get server errors, with no release running
 	KindDockerDown    = "incident.docker_down"    // the agent cannot reach Docker
 	KindEdgeDown      = "incident.edge_down"      // no app at all answers through Caddy
@@ -54,19 +56,20 @@ type Caretaker struct {
 	Grace    time.Duration // time a restarted copy gets to come up (default 2 min)
 	Every    time.Duration // how often Run looks (default 15 s)
 	Settle   time.Duration // answering this long is recovered (default 30 s)
-	Restarts int           // restarts per incident before giving up (default 3), then one an hour
+	Restarts int           // restarts of a copy before giving up (default 3), then one an hour
 
 	st     *careState
 	began  time.Time            // first Tick: the error-rate window is empty before it
 	since  map[string]time.Time // container name -> failing since
 	okFrom map[string]time.Time // service -> every copy ready since
+	upFrom map[string]time.Time // service -> some copy ready since
 	seen   map[string]bool      // containers seen before: a new one gets Grace
 	acted  bool                 // this Tick restarted something
 }
 
 type careState struct {
 	Open       map[string]time.Time   `json:"open,omitempty"`     // "<kind> <service>" -> opened
-	Restarted  map[string][]time.Time `json:"restarts,omitempty"` // service -> restarts of this spell
+	Restarted  map[string][]time.Time `json:"restarts,omitempty"` // copy -> restarts of this spell
 	GaveUp     map[string]bool        `json:"gave_up,omitempty"`
 	DockerFrom time.Time              `json:"docker_from,omitzero"` // Docker unreachable since
 }
@@ -106,6 +109,7 @@ func (c *Caretaker) defaults() {
 		}
 		c.began = c.Now()
 		c.since, c.okFrom, c.seen = map[string]time.Time{}, map[string]time.Time{}, map[string]bool{}
+		c.upFrom = map[string]time.Time{}
 	}
 	if c.st.Open == nil {
 		c.st.Open = map[string]time.Time{}
@@ -246,13 +250,26 @@ func (c *Caretaker) Tick(ctx context.Context, services []plan.Service, system []
 	// A service that was removed has no incident any more.
 	for key := range maps.Clone(c.st.Open) {
 		kind, svc, _ := strings.Cut(key, " ")
-		if (kind == KindServiceDown || kind == KindErrorsHigh) && !known[svc] {
+		if (kind == KindServiceDown || kind == KindCopyDown || kind == KindErrorsHigh) && !known[svc] {
 			closeIt(svc, kind, "the service was removed")
 		}
 	}
-	maps.DeleteFunc(c.st.Restarted, func(svc string, _ []time.Time) bool { return !known[svc] })
+	live := map[string]bool{}
+	for _, s := range services {
+		if s.Stable != nil {
+			for i := 1; i <= s.ReplicaCount(); i++ {
+				live[fmt.Sprintf("%s-%s-%d", s.ID(), s.Stable.ReleaseID, i)] = true
+			}
+		}
+	}
+	// Restarts count towards the limit for an hour after the last, so a copy
+	// that hangs again and again is reported and not restarted for ever.
+	maps.DeleteFunc(c.st.Restarted, func(name string, at []time.Time) bool {
+		return !live[name] || c.since[name].IsZero() && now.Sub(at[len(at)-1]) > time.Hour
+	})
 	maps.DeleteFunc(c.st.GaveUp, func(svc string, _ bool) bool { return !known[svc] })
 	maps.DeleteFunc(c.okFrom, func(svc string, _ time.Time) bool { return !known[svc] })
+	maps.DeleteFunc(c.upFrom, func(svc string, _ time.Time) bool { return !known[svc] })
 	gone := func(name string) bool { _, ok := byName[name]; return !ok }
 	maps.DeleteFunc(c.seen, func(name string, _ bool) bool { return gone(name) })
 	maps.DeleteFunc(c.since, func(name string, _ time.Time) bool {
@@ -346,19 +363,21 @@ func (c *Caretaker) service(ctx context.Context, now time.Time, s plan.Service, 
 			}
 		}
 	}
+	if ready == 0 {
+		if !unsure {
+			delete(c.upFrom, id)
+		}
+	} else if c.upFrom[id].IsZero() {
+		c.upFrom[id] = now
+	}
 	if allReady {
 		if c.okFrom[id].IsZero() {
 			c.okFrom[id] = now
 		}
 		if now.Sub(c.okFrom[id]) >= c.Settle {
 			closeIt(id, KindServiceDown, "every copy answers again")
+			closeIt(id, KindCopyDown, "every copy answers again")
 			delete(c.st.GaveUp, id)
-			// Restarts count towards the limit for an hour, so a copy that hangs
-			// again and again is reported and not restarted for ever.
-			c.st.Restarted[id] = slices.DeleteFunc(c.st.Restarted[id], func(at time.Time) bool { return now.Sub(at) > time.Hour })
-			if len(c.st.Restarted[id]) == 0 {
-				delete(c.st.Restarted, id)
-			}
 		}
 		return
 	}
@@ -368,24 +387,33 @@ func (c *Caretaker) service(ctx context.Context, now time.Time, s plan.Service, 
 	}
 	bad := held[0]
 	copies := fmt.Sprintf("%d of %d copies serve", ready, len(list))
-	if ready == 0 && !unsure {
-		open(id, KindServiceDown, fmt.Sprintf("%s is down: %s", id, bad.why), nil)
+	broken := KindCopyDown
+	if _, down := c.st.Open[KindServiceDown+" "+id]; ready == 0 && (down || !unsure) {
+		broken = KindServiceDown
+		if !unsure {
+			open(id, KindServiceDown, fmt.Sprintf("%s is down: %s", id, bad.why), nil)
+		}
+	} else if down && ready > 0 && now.Sub(c.upFrom[id]) >= c.Settle { // visitors are served again
+		closeIt(id, KindServiceDown, fmt.Sprintf("%s answers again (%s)", id, copies))
 	}
 	restarter, can := c.RT.(Restarter)
 	// A stopped or missing copy is started again by the release machine.
-	i := slices.IndexFunc(held, func(x copyState) bool { return x.running })
+	i := slices.IndexFunc(held, func(x copyState) bool { return x.running && len(c.st.Restarted[x.name]) < c.Restarts })
+	if i < 0 { // all had their share
+		i = slices.IndexFunc(held, func(x copyState) bool { return x.running })
+	}
 	if s.NoHeal || !can || i < 0 {
-		open(id, KindServiceDown, fmt.Sprintf("a copy of %s is broken: %s (%s)", id, bad.why, copies), nil)
+		open(id, broken, fmt.Sprintf("a copy of %s is broken: %s (%s)", id, bad.why, copies), nil)
 		return
 	}
 	bad = held[i]
-	past := c.st.Restarted[id]
+	past := c.st.Restarted[bad.name]
 	if n := len(past); n >= c.Restarts {
 		if !c.st.GaveUp[id] {
 			c.st.GaveUp[id] = true
-			open(id, KindServiceDown, fmt.Sprintf("a copy of %s is broken: %s (%s)", id, bad.why, copies), nil)
+			open(id, broken, fmt.Sprintf("a copy of %s is broken: %s (%s)", id, bad.why, copies), nil)
 			add(id, KindCareGaveUp, fmt.Sprintf("%s was restarted %d times and still fails: %s. It needs you: look at its logs (docker logs %s), what it depends on, or go back to an earlier release. Zyphron now tries once an hour",
-				id, n, bad.why, bad.name), nil)
+				bad.name, n, bad.why, bad.name), nil)
 		}
 		if now.Sub(past[n-1]) < time.Hour {
 			return
@@ -397,11 +425,11 @@ func (c *Caretaker) service(ctx context.Context, now time.Time, s plan.Service, 
 	c.acted = true
 	if err := restarter.Restart(ctx, bad.id, 30*time.Second); err != nil {
 		c.Log.Error("restart", "container", bad.name, "err", err)
-		open(id, KindServiceDown, fmt.Sprintf("a copy of %s is broken (%s) and could not be restarted: %v", id, bad.why, err), nil)
+		open(id, broken, fmt.Sprintf("a copy of %s is broken (%s) and could not be restarted: %v", id, bad.why, err), nil)
 		c.since[bad.name] = now // try again after Hold
 		return
 	}
-	c.st.Restarted[id] = append(past, now)
+	c.st.Restarted[bad.name] = append(past, now)
 	c.since[bad.name] = now.Add(c.Grace - c.Hold)
 	add(id, KindCareRestarted, fmt.Sprintf("restarted %s: %s (%s)", bad.name, bad.why, copies), nil)
 }
@@ -416,7 +444,8 @@ func (c *Caretaker) errorRate(now time.Time, s plan.Service, open func(service, 
 	case st.Requests >= errMinRequests && st.ErrorRate >= errRate:
 		open(s.ID(), KindErrorsHigh, fmt.Sprintf("%.1f%% of %d requests to %s in 10 minutes ended in a server error, with no release running", st.ErrorRate*100, st.Requests, s.ID()),
 			map[string]float64{"requests": float64(st.Requests), "error_rate": st.ErrorRate, "p95_ms": float64(st.P95.Milliseconds())})
-	case st.ErrorRate < errRate/2 && now.Sub(c.began) >= errWindow:
+	// No visitors are no proof that it works again.
+	case st.Requests > 0 && st.ErrorRate < errRate/2 && now.Sub(c.began) >= errWindow:
 		closeIt(s.ID(), KindErrorsHigh, "server errors are back to normal")
 	}
 }
@@ -458,7 +487,9 @@ func (c *Caretaker) components(ctx context.Context, now time.Time, system []plan
 // urgent says which events the agent emails itself, before queueing them: the
 // server that would may be what is down.
 func urgent(e release.Event) bool {
-	return strings.HasPrefix(e.Kind, KindDockerDown) || strings.HasPrefix(e.Kind, KindEdgeDown) || strings.HasPrefix(e.Kind, KindComponentDown)
+	return strings.HasPrefix(e.Kind, KindDockerDown) || strings.HasPrefix(e.Kind, KindEdgeDown) || strings.HasPrefix(e.Kind, KindComponentDown) ||
+		// Postgres stops on a full disk, and with it the server that would send this.
+		strings.HasPrefix(e.Kind, resources.KindDiskLow) || strings.HasPrefix(e.Kind, resources.KindInodesLow)
 }
 
 // loadJSON reads a state file into v; a missing one ("" too) leaves v as it is.

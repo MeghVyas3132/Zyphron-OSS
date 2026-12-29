@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
@@ -42,8 +44,12 @@ type Inspected struct {
 	// Special are settings a Zyphron service has no word for, such as
 	// "privileged", in words for people.
 	Special []string
+	// Lost are the lesser ones: a service runs without them, and is told so.
+	Lost []string
 	// Hardened is no-new-privileges, which a service does not set either.
-	Hardened bool
+	Hardened   bool
+	StopSignal string
+	HealthTest []string
 }
 
 // ImageDefaults is what an image sets itself: a container's settings equal
@@ -54,6 +60,8 @@ type ImageDefaults struct {
 	Env        []string
 	User       string
 	WorkingDir string
+	StopSignal string
+	Health     []string // its health check
 }
 
 // Adopter is what the agent needs for containers it did not create and must
@@ -90,6 +98,9 @@ func (d *Docker) Inspect(ctx context.Context, ref string) (Inspected, error) {
 		slices.Sort(in.Exposed)
 	}
 	for _, m := range c.Mounts {
+		if m.Type == mount.TypeTmpfs || m.Source == "" && m.Name == "" {
+			continue // special names it
+		}
 		src := m.Source
 		if m.Name != "" {
 			src = m.Name
@@ -128,6 +139,16 @@ func (d *Docker) Inspect(ctx context.Context, ref string) (Inspected, error) {
 		in.MemoryMB = int(hc.Memory / (1024 * 1024))
 		in.CPUs = float64(hc.NanoCPUs) / 1e9
 		in.Special, in.Hardened = special(hc)
+		in.Lost = lost(c.Config, hc, c.ID)
+		if c.Config != nil {
+			in.StopSignal = c.Config.StopSignal
+			if t := c.Config.StopTimeout; t != nil && *t > stopSeconds {
+				in.Special = append(in.Special, fmt.Sprintf("stop_grace_period %ds", *t))
+			}
+			if h := c.Config.Healthcheck; h != nil {
+				in.HealthTest = h.Test
+			}
+		}
 	}
 	if st := c.State; st != nil {
 		in.Running = st.Running
@@ -161,7 +182,8 @@ func special(hc *container.HostConfig) (out []string, hardened bool) {
 	add(len(hc.CapDrop) > 0, "cap_drop "+strings.Join(hc.CapDrop, " "))
 	add(len(hc.GroupAdd) > 0, "group_add "+strings.Join(hc.GroupAdd, " "))
 	add(hc.ReadonlyRootfs, "read_only")
-	add(len(hc.Tmpfs) > 0, "tmpfs")
+	add(len(hc.Tmpfs) > 0 || slices.ContainsFunc(hc.Mounts, func(m mount.Mount) bool { return m.Type == mount.TypeTmpfs }), "tmpfs")
+	add(slices.ContainsFunc(hc.Mounts, func(m mount.Mount) bool { return m.VolumeOptions != nil && m.VolumeOptions.Subpath != "" }), "a volume's subpath")
 	add(len(hc.Sysctls) > 0, "sysctls")
 	add(len(hc.Ulimits) > 0, "ulimits")
 	add(hc.ShmSize != 0 && hc.ShmSize != 64<<20, "shm_size")
@@ -173,6 +195,43 @@ func special(hc *container.HostConfig) (out []string, hardened bool) {
 		out = append(out, "security_opt "+o)
 	}
 	return out, hardened
+}
+
+// stopSeconds is what every version of a service gets to finish its work.
+const stopSeconds = 30
+
+// lost lists what a service does without, though it mostly runs as well.
+func lost(c *container.Config, hc *container.HostConfig, id string) (out []string) {
+	add := func(set bool, what string) {
+		if set {
+			out = append(out, what)
+		}
+	}
+	add(hc.Init != nil && *hc.Init, "init")
+	add(hc.PidsLimit != nil && *hc.PidsLimit > 0, "pids_limit")
+	add(hc.CpusetCpus != "", "cpuset")
+	add(hc.OomScoreAdj != 0, "oom_score_adj")
+	if c != nil {
+		add(c.Hostname != "" && !strings.HasPrefix(id, c.Hostname), "hostname "+c.Hostname)
+		add(c.Tty || c.OpenStdin, "terminal (tty, stdin_open)")
+	}
+	return out
+}
+
+// MemoryMB is what container id uses now, without what the kernel can drop.
+func (d *Docker) MemoryMB(ctx context.Context, id string) (int, error) {
+	ctx, cancel := d.within(ctx, 0)
+	defer cancel()
+	res, err := d.cli.ContainerStats(ctx, id, client.ContainerStatsOptions{})
+	if err != nil {
+		return 0, fmt.Errorf("memory of %s: %w", id, err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var st container.StatsResponse
+	if err := json.NewDecoder(res.Body).Decode(&st); err != nil {
+		return 0, fmt.Errorf("memory of %s: %w", id, err)
+	}
+	return int((st.MemoryStats.Usage - min(st.MemoryStats.Usage, st.MemoryStats.Stats["inactive_file"])) >> 20), nil //nolint:gosec // megabytes
 }
 
 // Connect attaches container id to network; already attached is not an error.
@@ -230,6 +289,10 @@ func (d *Docker) ImageDefaults(ctx context.Context, image string) (ImageDefaults
 	if res.Config == nil {
 		return ImageDefaults{}, nil
 	}
-	return ImageDefaults{Command: res.Config.Cmd, Entrypoint: res.Config.Entrypoint, Env: res.Config.Env,
+	var health []string
+	if h := res.Config.Healthcheck; h != nil {
+		health = h.Test
+	}
+	return ImageDefaults{StopSignal: res.Config.StopSignal, Health: health, Command: res.Config.Cmd, Entrypoint: res.Config.Entrypoint, Env: res.Config.Env,
 		User: res.Config.User, WorkingDir: res.Config.WorkingDir}, nil
 }

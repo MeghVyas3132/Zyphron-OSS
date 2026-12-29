@@ -50,6 +50,29 @@ func (d *DB) LinksForRepo(ctx context.Context, repo string) ([]RepoLink, error) 
 	return out, rows.Err()
 }
 
+// LastPushes are the linked services that a push deployed before, with the commit
+// of the newest push to the branch they deploy.
+func (d *DB) LastPushes(ctx context.Context) (links []RepoLink, shas []string, err error) {
+	rows, err := d.pool.Query(ctx, `select p.name, s.name, s.repo, s.deploy_branch, r.ref from services s
+		join projects p on p.id = s.project_id
+		join lateral (select ref from runs where project = p.name and service = s.name and branch = s.deploy_branch and trigger = 'push'
+			and pr = 0 and lower(repo) = lower(s.repo) order by created_at desc, id desc limit 1) r on true
+		where s.preview_pr is null order by p.name, s.name`)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var l RepoLink
+		var sha string
+		if err := rows.Scan(&l.Project, &l.Service, &l.Repo, &l.Branch, &sha); err != nil {
+			return nil, nil, err
+		}
+		links, shas = append(links, l), append(shas, sha)
+	}
+	return links, shas, rows.Err()
+}
+
 // FirstDelivery records a webhook delivery id and reports whether it is new.
 // Ids older than a week are forgotten (GitHub redelivers within days).
 func (d *DB) FirstDelivery(ctx context.Context, id string) (bool, error) {

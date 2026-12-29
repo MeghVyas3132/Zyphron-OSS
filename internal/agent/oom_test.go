@@ -80,3 +80,35 @@ func TestHeadroomFromMeminfo(t *testing.T) {
 		t.Fatalf("unreadable: %d", got)
 	}
 }
+
+// A raise the server did not make is asked for again, and nobody is told that
+// there was one.
+func TestOOMFailedRaiseIsNoRaise(t *testing.T) {
+	asked := 0
+	h := &oomHandler{Rule: resources.NewOOMRule(), Headroom: func() int { return 4096 },
+		Raise: func(context.Context, string, int, string) error { asked++; return errors.New("connection refused") }}
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	for i := range 6 {
+		for _, e := range h.Kill(context.Background(), oomPlan(), "shop-web", at.Add(time.Duration(i)*time.Minute)) {
+			if strings.Contains(e.Message, "already raised") {
+				t.Fatal(e.Message)
+			}
+		}
+	}
+	if asked != 2 {
+		t.Fatalf("asked %d times", asked)
+	}
+}
+
+// An app that is killed all day is one email, not one for every three kills.
+func TestOOMIncidentIsNotRepeated(t *testing.T) {
+	h := &oomHandler{Rule: resources.NewOOMRule(), Headroom: func() int { return 0 }}
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	n := 0
+	for i := range 25 * 60 {
+		n += len(h.Kill(t.Context(), oomPlan(), "shop-web", at.Add(time.Duration(i)*time.Minute)))
+	}
+	if n != 2 {
+		t.Fatalf("%d incidents in 25 hours", n)
+	}
+}

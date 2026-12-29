@@ -4,83 +4,70 @@
 [![security](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/security.yml)
 [![nightly](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/nightly.yml/badge.svg)](https://github.com/MeghVyas3132/Zyphron-OSS/actions/workflows/nightly.yml)
 
-**The smart SRE for people who don’t have one.**
+**Sleep through the bad deploy.** Zyphron runs your apps on your own Linux server and
+looks after them the way an SRE would. When a release does worse than the one before
+it, Zyphron takes it back. You read about it in the morning.
 
-Zyphron is open source and runs on your own Linux server (amd64 or arm64). It does
-what you would otherwise hire an SRE for. Push to GitHub and your app is tested, built and live at
-`app.<your-domain>`, or on any other domain you own, with HTTPS.
-Then Zyphron runs production the way an SRE team would, using rules rather than
-guesswork: canary releases that promote or roll themselves back based on real
-error rates and latency, zero-downtime deploys, incidents with timelines, and
-off-server backups that are actually restore-tested.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/board-dark.webp">
+  <img src="docs/img/board.webp" alt="The Zyphron dashboard: each app is a ribbon of its last 24 hours of visitors. One app has a release that is being tried on 5% of them.">
+</picture>
 
-> **Status (2026-12-28): v0.2.1 is the first public release of the Go version.**
-> Deploys, CI/CD, self-judging releases, domains and HTTPS, backups, the dashboard, self-deploy and
-> the tools to move a running server in (phases 0–2) are built and tested on amd64
-> and arm64 against real Docker, Postgres and Caddy. It has not run in
-> production yet: moving a first production server onto it is next. Features marked *planned* below are not built.
->
-> The older TypeScript version of Zyphron is deprecated and kept on the
-> [`legacy-typescript`](https://github.com/MeghVyas3132/Zyphron-OSS/tree/legacy-typescript)
-> branch for reference only.
+It is for people who run one to five servers and have nobody on call. It works by rules
+you can read and change, not by guessing: no language model decides anything.
 
-## What Zyphron does
+> **Status, December 2026.** Everything below that is not marked *planned* is built and
+> tested against real Docker, Postgres and Caddy, on amd64 and arm64. **It has not run in
+> production yet.** Moving a first production server onto it is next.
 
-**Deploy anything.** Any Dockerfile, a `zyphron.yaml`, or a detected framework
-(Next.js, Nuxt, SvelteKit, Vite, Express, Fastify, NestJS, Bun, Django, Flask,
-FastAPI, Go), or a pre-built image, built for amd64 and arm64. Services take
-volumes, extra networks and cron jobs.
+## Try it
 
-**CI/CD run by Zyphron, not by you.** Install the Zyphron GitHub App on a repo.
-A push to the main branch is tested, built and released. A pull request gets its
-tests, a build and a preview URL (`pr-42-app.example.com`), with results posted
-back to GitHub as checks and deployments. No workflow files to write.
+On Ubuntu 22.04 or 24.04, or Debian 12 or 13, with Docker:
 
-**Releases that judge themselves.** Blue-green, canary (5% → 25% → 50% → 100%) and
-rolling releases. At every step Zyphron compares the new version's error rate and
-p95 latency with the stable one. If they hold, it promotes; if not, it rolls back
-in seconds and emails you the numbers that triggered it.
+```sh
+curl -fsSLO https://raw.githubusercontent.com/MeghVyas3132/Zyphron-OSS/main/install.sh
+sh install.sh --dry-run     # lists every step and changes nothing
+sudo sh install.sh          # add --profile lite on a 2 GB server
+```
 
-**Zero downtime for everything Zyphron does:** deploys, rollbacks, scaling, domain
-and config changes, for single apps and multi-service stacks.
+No domain yet? Apps get `sslip.io` names that work at once. The
+[install guide](docs/INSTALL.md) has the rest: your domain, HTTPS, GitHub, backups.
 
-**Domains and HTTPS.** Every project gets `<project>.<your-domain>`, covered by a
-wildcard certificate through your DNS provider's API (Cloudflare, Route 53,
-Hetzner, deSEC, Gandi, Namecheap), or per-host certificates without one.
-No domain yet? `sslip.io` names work out of the box. Add any other domain:
-Zyphron shows the DNS record to create, checks it and issues the certificate.
+## What it does
 
-**Import a running server without restarting anything.** `zyphron import compose`
-reads a running Compose project: stateless services move to Zyphron releases
-running the same image, env and networks; databases and other stateful
-containers are adopted as they are, then backed up, monitored and routed by
-Zyphron, without ever being restarted. [Runbook](docs/MIGRATION.md).
+**Releases that judge themselves.** A new version gets 5% of the visitors, then 25, 50
+and 100. At each step its errors and its 95th percentile response time are compared with
+the old version's. If it is worse, everyone is back on the old one, and an email has the
+numbers. Blue-green and rolling releases are there too.
 
-**What an app needs around it, set up for you.** Load balancing with health
-checks, scheduled jobs, encrypted settings, and a private image registry that keeps
-the versions you can roll back to. Databases you already run are backed up and
-watched. Logs are searched from the dashboard, and one switch adds Grafana,
-longer log search and traces.
+**Push to deploy.** Install the GitHub App on a repository. A push is tested, built and
+released; a pull request gets its own address. Zyphron finds out how to build Next.js,
+Nuxt, SvelteKit, Vite, Express, Fastify, NestJS, Bun, Django, Flask, FastAPI and Go. Any
+Dockerfile works, and so does a ready image.
 
-**SRE in the box.** The agent checks every copy of every
-app around the clock, restarts one that hangs, and tells you when that does not
-help. Incidents with timelines, a weekly report, memory raised after OOM kills,
-warnings before a disk fills or a certificate expires, for failed system units,
-pending reboots and security updates, old images cleaned up, and `zyphron watch`, an
-outside-in watcher on a second machine. Each app has an objective and an error
-budget, gets more copies under load, and can have a public status page. The longer it
-runs, the better it knows what is usual for each app. It works by rules, not by a
-language model, and says what it did each time. On your word it tries an app out: how
-many requests it carries, and what visitors notice when a copy crashes or hangs. Every automatic decision, from a rollback to raising a
-memory limit, is emailed and shown in the dashboard.
+**Someone on call.** Every copy of every app is checked every 15 seconds. One that hangs
+is restarted, one that runs out of memory gets a higher limit, and you are told when
+neither helps. You get incidents with timelines, error budgets, more copies under load,
+warnings before a disk fills or a certificate expires, and a report on Mondays.
+`zyphron watch` on a second machine looks from outside.
 
-**Disaster-proof.** Encrypted off-server backups (restic, to any S3-compatible
-store, SFTP or a local disk) of Zyphron's database and adopted databases, each
-with automated restore tests. Planned (phase 4): `zyphron restore` to rebuild a
-whole server from them.
+**Backups that are tried.** Encrypted, off the server, to S3, SFTP or a disk, with
+[restic](https://restic.net). Zyphron restores them by itself to see that they work.
 
-**Zyphron deploys Zyphron.** It can run as its own project.
-If a self-update goes bad, its agent reverts it automatically.
+**Move in while everything runs.** `zyphron import compose` reads a running Compose
+project, starts its web services again beside the old ones and moves the visitors over.
+Databases stay where they are and are never restarted. In the
+[rehearsal](test/rehearsal/migration.sh) a whole server moved in under constant load:
+18,648 requests, none failed. [Runbook](docs/MIGRATION.md)
+
+**Names and HTTPS.** Each project gets `<project>.<your-domain>`, and you can add any
+other domain. With Cloudflare connected, Zyphron makes the DNS records itself.
+
+**Try it before your visitors do.** On your word it finds out how many requests an app
+carries, and what people notice when a copy crashes or hangs.
+
+**It updates itself.** Zyphron can deploy its own server. If the update is bad, the
+agent puts the old one back.
 
 ## How it is different
 
@@ -120,18 +107,12 @@ Rows marked *planned* are not built yet.
 - **Traffic never flows through the Zyphron server.** If the dashboard crashes,
   every app keeps serving and a rollback in progress still finishes.
 
-## Who it's for
+## What it is not
 
-Anyone running their own server. Each install has one owner; there are no
-sign-ups and no other people's code inside an install. Version 1
-counts as done only when a real production server with live apps runs through
-Zyphron with zero failed requests.
-
-Install: one command on Ubuntu 22.04/24.04 or
-Debian 12/13 with Docker, a `lite` profile for 2 GB servers and a `full` profile
-for larger ones. No telemetry; the only thing it looks up by itself is whether a newer Zyphron is out. See [INSTALL](docs/INSTALL.md).
-
-Details: [architecture](docs/ARCHITECTURE.md) · [full design](docs/design/2026-12-04-zyphron-design.md).
+- Not a cluster. One server today; up to five in one dashboard is planned.
+- Not a hosting service. Each install has one owner and no sign-ups.
+- Not a paid product with a free edition. Every feature is here, and there is no telemetry.
+  The only thing it looks up by itself is whether a newer Zyphron is out.
 
 ## Roadmap
 

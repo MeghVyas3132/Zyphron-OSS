@@ -63,9 +63,12 @@ type Poller struct {
 	Publish  func(ctx context.Context) error // recompile the plan after routing changes
 	Added    <-chan struct{}                 // a new domain, which is checked at once
 	Log      *slog.Logger
+
+	unpublished bool // routes changed and Publish has not succeeded since
 }
 
-// CheckAll checks every domain that is due and publishes once if any route changed.
+// CheckAll checks every domain that is due and publishes once if any route
+// changed, now or the last time when publishing failed.
 func (p *Poller) CheckAll(ctx context.Context) error {
 	now := p.now()
 	ds, err := p.Store.Domains(ctx)
@@ -74,7 +77,6 @@ func (p *Poller) CheckAll(ctx context.Context) error {
 	}
 	var errs []error
 	var evs []release.Event
-	changed := false
 	for _, d := range ds {
 		if d.Status != StatusPending && now.Sub(d.CheckedAt) < p.recheck() {
 			continue
@@ -86,7 +88,7 @@ func (p *Poller) CheckAll(ctx context.Context) error {
 			continue
 		}
 		if Routed(next) != Routed(d.Status) {
-			changed = true
+			p.unpublished = true
 		}
 		if kind != "" {
 			evs = append(evs, event(d, kind, why, now))
@@ -95,8 +97,10 @@ func (p *Poller) CheckAll(ctx context.Context) error {
 	if len(evs) > 0 && p.Feed != nil {
 		p.Feed(ctx, evs)
 	}
-	if changed && p.Publish != nil {
-		errs = append(errs, p.Publish(ctx))
+	if p.unpublished && p.Publish != nil {
+		err := p.Publish(ctx)
+		p.unpublished = err != nil
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }

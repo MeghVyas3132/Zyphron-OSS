@@ -24,6 +24,10 @@ const Every = 10 * time.Second
 // service: its last access log lines come after it.
 const nameKept = 10 * time.Minute
 
+// gap is the longest time between two readings of which the second still tells
+// what happened when.
+const gap = 5 * time.Minute
+
 // Recorder adds readings up to one point per subject and minute.
 type Recorder struct {
 	Root  string // "" for the real /proc and /sys
@@ -32,13 +36,21 @@ type Recorder struct {
 
 	mu      sync.Mutex
 	names   map[string]named // container -> its subject
-	prev    map[string]counters
+	prev    map[string]before
+	listed  time.Time      // the containers were last known
+	killed  map[string]int // container id -> OOM kills Docker told of since its last reading
 	host    *counters
 	last    time.Time // of the readings
 	minute  time.Time
 	covered float64 // seconds of the minute the readings cover
 	partial bool    // it began before this recorder did
 	acc     map[string]*sum
+}
+
+// before is what a container had counted at at.
+type before struct {
+	counters
+	at time.Time
 }
 
 type named struct {
@@ -83,11 +95,25 @@ func (r *Recorder) Request(s metrics.Sample) {
 	if s.Status >= 500 {
 		t.p.Errors++
 	}
+	if s.Stream {
+		return // open for as long as the visitor stayed
+	}
 	b := plan.LatencyBucket(s.Duration)
 	for len(t.p.Latency) <= b {
 		t.p.Latency = append(t.p.Latency, 0)
 	}
 	t.p.Latency[b]++
+}
+
+// Killed notes an OOM kill of container id. The kernel's own count goes away with
+// the container's main process.
+func (r *Recorder) Killed(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.killed == nil {
+		r.killed = map[string]int{}
+	}
+	r.killed[id]++
 }
 
 // SubjectOf is what o's numbers are kept under, "" for a job's container.
@@ -111,7 +137,8 @@ func (r *Recorder) Read(ctx context.Context, now time.Time) []plan.MetricPoint {
 	}
 	var rs []reading
 	for _, o := range cs {
-		if subject := SubjectOf(o); o.Running && subject != "" {
+		// A paused one goes on counting where it was.
+		if subject := SubjectOf(o); (o.Running || o.State == "paused") && subject != "" {
 			if c, ok := f.container(o.ID); ok {
 				rs = append(rs, reading{o.ID, subject, c})
 			}
@@ -146,13 +173,13 @@ func (r *Recorder) Read(ctx context.Context, now time.Time) []plan.MetricPoint {
 		}
 	}
 	took := now.Sub(r.last).Seconds()
-	first := r.last.IsZero() || took <= 0 || took > 5*time.Minute.Seconds() // or the machine slept
+	first := r.last.IsZero() || took <= 0 || took > gap.Seconds() // or the machine slept
 	r.last = now
 	if !first {
 		r.covered += took
 	}
 
-	next := map[string]counters{}
+	next := map[string]before{}
 	type level struct {
 		cpu    float64
 		mem    int64
@@ -160,7 +187,7 @@ func (r *Recorder) Read(ctx context.Context, now time.Time) []plan.MetricPoint {
 	}
 	now10 := map[string]*level{}
 	for _, c := range rs {
-		next[c.id] = c.counters
+		next[c.id] = before{c.counters, now}
 		s, l := r.of(c.subject), now10[c.subject]
 		if l == nil {
 			l = &level{}
@@ -170,14 +197,23 @@ func (r *Recorder) Read(ctx context.Context, now time.Time) []plan.MetricPoint {
 		l.copies++
 		s.p.MemLimit = c.memLimit
 		was, seen := r.prev[c.id]
-		if first {
+		if again := seen && (c.cpu < was.cpu || !os.SameFile(c.dir, was.dir)); again || !seen {
+			if again {
+				s.p.Restarts++
+			}
+			was = before{at: r.listed} // it did not run then
+		}
+		// Readings can fail for a while. Of what it did meanwhile, this minute gets
+		// its own part.
+		since := now.Sub(was.at)
+		if was.at.IsZero() || since <= 0 || since > gap {
 			continue
 		}
-		if seen && (c.cpu < was.cpu || !os.SameFile(c.dir, was.dir)) {
-			s.p.Restarts++
-			was = counters{}
-		}
-		l.cpu += s.add(c.counters, was) / took
+		cpu := s.add(c.counters, was.counters) / since.Seconds()
+		s.cpu += cpu * min(since.Seconds(), r.covered)
+		l.cpu += cpu
+		s.p.OOM += max(int(c.oom-was.oom), r.killed[c.id])
+		delete(r.killed, c.id)
 	}
 	for subject, l := range now10 {
 		s := r.of(subject)
@@ -185,13 +221,26 @@ func (r *Recorder) Read(ctx context.Context, now time.Time) []plan.MetricPoint {
 		s.p.Copies = max(s.p.Copies, l.copies)
 	}
 	if err == nil {
-		r.prev = next
+		for _, o := range cs {
+			if n := r.killed[o.ID]; n > 0 && SubjectOf(o) != "" {
+				r.of(SubjectOf(o)).p.OOM += n // it does not run now
+			}
+			// One that Docker is about to start again runs for the second time then.
+			if was, ok := r.prev[o.ID]; ok && now.Sub(was.at) < nameKept {
+				if _, ok := next[o.ID]; !ok {
+					next[o.ID] = was
+				}
+			}
+		}
+		r.prev, r.killed, r.listed = next, nil, now
 	}
 	if hostOK {
 		s := r.of(plan.SubjectHost)
 		cpu := 0.0
 		if !first && r.host != nil && host.cpu >= r.host.cpu {
-			cpu = s.add(host, *r.host) / took
+			used := s.add(host, *r.host)
+			s.cpu += used
+			cpu = used / took
 		}
 		s.level(cpu, host.mem)
 		s.p.MemLimit = host.memLimit
@@ -212,17 +261,14 @@ func (r *Recorder) Read(ctx context.Context, now time.Time) []plan.MetricPoint {
 	return out
 }
 
-// add takes what c counted since was, and returns the CPU seconds.
+// add takes what c counted since was, but for the CPU seconds, which it returns.
 func (s *sum) add(c, was counters) float64 {
-	cpu := math.Max(c.cpu-was.cpu, 0)
-	s.cpu += cpu
 	s.p.Throttled += math.Max(c.throttled-was.throttled, 0)
 	s.p.NetRx += max(c.rx-was.rx, 0)
 	s.p.NetTx += max(c.tx-was.tx, 0)
 	s.p.DiskRead += max(c.rd-was.rd, 0)
 	s.p.DiskWrite += max(c.wr-was.wr, 0)
-	s.p.OOM += int(max(c.oom-was.oom, 0))
-	return cpu
+	return math.Max(c.cpu-was.cpu, 0)
 }
 
 func (s *sum) level(cpu float64, mem int64) {

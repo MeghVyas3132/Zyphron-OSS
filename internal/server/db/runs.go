@@ -95,7 +95,35 @@ func (d *DB) SetStepStatus(ctx context.Context, id, step, status string) error {
 
 // AppendRunLog stores output of a run's step.
 func (d *DB) AppendRunLog(ctx context.Context, id, step string, chunk []byte) error {
-	_, err := d.pool.Exec(ctx, `insert into run_logs (run_id, step, chunk) values ($1, $2, $3)`, id, step, chunk)
+	var seq int64
+	if err := d.pool.QueryRow(ctx, `insert into run_logs (run_id, step, chunk) values ($1, $2, $3) returning seq`, id, step, chunk).Scan(&seq); err != nil {
+		return err
+	}
+	return d.trimLog(ctx, "run_logs", "run_id", "chunk", id, seq, len(chunk))
+}
+
+// How much of the output of a run, or of a job, is kept: its beginning and its
+// end. A test that writes without end must not fill the disk.
+const (
+	keepLogHead = 2 << 20
+	keepLogTail = 8 << 20
+)
+
+// trimLog drops what is too much of id's output in table and says so in its
+// place. It looks after every big chunk, and now and then after a small one.
+func (d *DB) trimLog(ctx context.Context, table, key, data, id string, seq int64, size int) error {
+	if size < 64<<10 && seq%64 != 0 {
+		return nil
+	}
+	_, err := d.pool.Exec(ctx, `with sized as (
+			select seq, sum(length(`+data+`)) over (order by seq) as head, sum(length(`+data+`)) over (order by seq desc) as tail
+			from `+table+` where `+key+` = $1
+		), gone as (
+			select seq from sized where head > $2 and tail > $3
+		), note as (
+			update `+table+` set `+data+` = $4 where seq = (select min(seq) from gone)
+		) delete from `+table+` where seq in (select seq from gone) and seq > (select min(seq) from gone)`,
+		id, keepLogHead, keepLogTail, []byte("\n=> too much output: the middle of it is not kept\n"))
 	return err
 }
 
@@ -175,19 +203,24 @@ func (d *DB) RunLogs(ctx context.Context, id string, after int64) ([]RunLogChunk
 	})
 }
 
-// Superseded reports whether a run on branch was a push that replaced ref.
+// Superseded reports whether a run on branch was a push that replaced ref,
+// before ref's own push arrived. A commit can be pushed again after it was
+// replaced (a force push back, then forward): each push of it is replaced once
+// at most, so ref is out of date when it was replaced more often than it was
+// pushed. Runs started by hand or over have no before_sha and do not count.
 func (d *DB) Superseded(ctx context.Context, project, service, branch, ref string) (bool, error) {
 	var stale bool
-	err := d.pool.QueryRow(ctx, `select exists (select 1 from runs where project = $1 and service = $2 and branch = $3
-		and before_sha = $4 and before_sha <> '')`, project, service, branch, ref).Scan(&stale)
+	err := d.pool.QueryRow(ctx, `select $4::text <> '' and
+			count(*) filter (where before_sha = $4) > count(*) filter (where ref = $4 and before_sha <> '')
+		from runs where project = $1 and service = $2 and branch = $3`, project, service, branch, ref).Scan(&stale)
 	return stale, err
 }
 
-// ActiveRuns returns the ids of service's unfinished production runs (pull
-// request runs push to their own repository).
-func (d *DB) ActiveRuns(ctx context.Context, project, service string) ([]string, error) {
-	rows, err := d.pool.Query(ctx, `select id from runs where project = $1 and service = $2 and pr = 0
-		and status in (`+activeStatuses+`)`, project, service)
+// ActiveRuns returns the ids of service's unfinished runs: of pull request pr
+// (they push to their own repository), or (0) of production.
+func (d *DB) ActiveRuns(ctx context.Context, project, service string, pr int) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `select id from runs where project = $1 and service = $2 and pr = $3
+		and status in (`+activeStatuses+`)`, project, service, pr)
 	if err != nil {
 		return nil, err
 	}
@@ -196,26 +229,30 @@ func (d *DB) ActiveRuns(ctx context.Context, project, service string) ([]string,
 
 // InterruptRuns marks the runs left active by a server that stopped as
 // interrupted: the running step interrupted, the steps after it skipped, and
-// their jobs cancelled. It is called at server start, before any new run.
-func (d *DB) InterruptRuns(ctx context.Context) ([]string, error) {
+// their jobs cancelled. keep are the runs of the server that asks.
+func (d *DB) InterruptRuns(ctx context.Context, keep []string) ([]string, error) {
+	if keep == nil {
+		keep = []string{} // null would match nothing
+	}
 	var ids []string
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `update steps set
 			status = case when status = 'running' then 'interrupted' else 'skipped' end,
 			finished_at = now()
-			where status in (`+activeStatuses+`) and run_id in (select id from runs where status in (`+activeStatuses+`))`); err != nil {
+			where status in (`+activeStatuses+`) and run_id in (select id from runs where status in (`+activeStatuses+`) and id <> all($1))`, keep); err != nil {
 			return err
 		}
-		// Jobs belong to runs only, and no run is newer than this restart: every
-		// job still active is a cut-off run's. Its agent stops it on its next report.
+		// Jobs belong to runs only, by the checkout they use, which is named
+		// after the run. The agent stops one on its next report.
 		if _, err := tx.Exec(ctx, `update jobs set
 			state = case when state = 'queued' then 'cancelled' else 'cancelling' end,
 			finished_at = case when state = 'queued' then now() else finished_at end
-			where state in ('queued', 'running')`); err != nil {
+			where state in ('queued', 'running')
+				and regexp_replace(coalesce(spec->>'source_dir', ''), '^.*/', '') <> all($1)`, keep); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `update runs set status = 'interrupted', finished_at = now() where status in (`+activeStatuses+`)
-			returning id`)
+			and id <> all($1) returning id`, keep)
 		if err != nil {
 			return err
 		}
@@ -238,5 +275,13 @@ func (d *DB) CutOffBefore(ctx context.Context, r Run) (bool, error) {
 	var yes bool
 	err := d.pool.QueryRow(ctx, `select exists (select 1 from runs where project = $1 and service = $2 and ref = $3
 		and status = 'interrupted' and id <> $4 and created_at > now() - interval '1 day')`, r.Project, r.Service, r.Ref, r.ID).Scan(&yes)
+	return yes, err
+}
+
+// Replaced reports whether r's branch has a newer run.
+func (d *DB) Replaced(ctx context.Context, r Run) (bool, error) {
+	var yes bool
+	err := d.pool.QueryRow(ctx, `select exists (select 1 from runs where project = $1 and service = $2 and branch = $3
+		and branch <> '' and created_at > $4)`, r.Project, r.Service, r.Branch, r.CreatedAt).Scan(&yes)
 	return yes, err
 }

@@ -267,13 +267,14 @@ const (
 )
 
 // Missing reports whether far fewer requests than usual came in the last half
-// hour, and what was usual. back is true once enough come again.
+// hour, and what was usual. back is true once enough come again: a quiet hour, in
+// which few are usual, tells nothing.
 func (l Learned) Missing(got int, now time.Time) (missing, back bool, usual float64) {
 	a, ok1 := l.At(now.Add(-trafficWindow))
 	b, ok2 := l.At(now)
 	if !ok1 || !ok2 {
-		return false, true, 0
+		return false, true, 0 // nothing is known, so nothing is missing
 	}
 	usual = min(a, b) * trafficWindow.Minutes() // the lower of two hours at a change
-	return usual >= trafficLeast && float64(got) < usual/10, usual < trafficLeast || float64(got) >= usual*0.3, usual
+	return usual >= trafficLeast && float64(got) < usual/10, usual >= trafficLeast && float64(got) >= usual*0.3, usual
 }

@@ -60,7 +60,7 @@ func (h *handler) backups(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Shown = d.Snapshots[:min(len(d.Snapshots), 60)]
 	d.Older = len(d.Snapshots) - len(d.Shown)
-	h.show(w, "backups", "Backups", "backups", d)
+	h.show(w, "backups", "Backups", "machine", d)
 }
 
 // when says a schedule in words; an unusual one stays as it is.
@@ -113,7 +113,11 @@ Password:        %s
 If the server is lost:
 1. Install Zyphron on a new server.
 2. On its Backups page, set up backups with the same place and keys, and put
-   the password above under "There are backups there already".
-3. Restore from the list. The files of /etc/zyphron, with the master key, are
-   in the backup too: sudo zyphron backup restore-files /root/restored
+   the password above under "There are backups there already". The new server
+   leaves them alone, and makes none, until you press "Back up now".
+3. The files of /etc/zyphron, with the master key, are in the backup:
+   sudo zyphron backup restore-files /root/restored
+4. Start the databases of your apps, empty, under their old names. Then restore
+   from the list.
+5. When everything is back, press "Back up now".
 `

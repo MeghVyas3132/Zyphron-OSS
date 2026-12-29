@@ -1,10 +1,12 @@
 {{define "body"}}{{with .Data}}
 <div class="page-head"><div><h1>Activity{{if .Service}} of {{.Service}}{{end}}</h1><p>Every decision Zyphron took, with the numbers behind it.</p></div>
+</div>
+{{template "activity-tabs" "all"}}
 <nav class="filter" aria-label="Show">{{$svc := .Service}}
-  <a href="?service={{$svc}}"{{if eq .Show ""}} aria-current="true"{{end}}>Everything</a>
+  <a href="?service={{$svc}}"{{if eq .Show ""}} aria-current="true"{{end}}>All</a>
   <a href="?show=releases&amp;service={{$svc}}"{{if eq .Show "releases"}} aria-current="true"{{end}}>Releases</a>
   <a href="?show=problems&amp;service={{$svc}}"{{if eq .Show "problems"}} aria-current="true"{{end}}>Problems</a>
-</nav></div>
-{{if .Events}}<ul class="events events-full">{{range .Events}}{{template "event" .}}{{end}}</ul>{{else}}<p class="muted">{{if eq .Show "problems"}}No problems on record.{{else}}Nothing has happened yet.{{end}}</p>{{end}}
+</nav>
+{{if .Events}}<ul class="events">{{range .Events}}{{template "event" .}}{{end}}</ul>{{else}}<p class="muted">{{if eq .Show "problems"}}No problems on record.{{else}}Nothing has happened yet.{{end}}</p>{{end}}
 <p class="actions">{{if .Before}}<a class="btn" data-variant="outline" href="?show={{.Show}}&amp;service={{.Service}}">Newest</a>{{end}}{{if .Older}}<a class="btn" data-variant="outline" href="?show={{.Show}}&amp;service={{.Service}}&amp;before={{.Older}}">Older</a>{{end}}</p>
 {{end}}{{end}}

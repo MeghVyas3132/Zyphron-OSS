@@ -1,16 +1,23 @@
 package github
 
 import (
+	"bufio"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 )
@@ -72,7 +79,10 @@ func (s *starter) Start(_ context.Context, r pipeline.Request) (string, error) {
 
 type closer struct{ prs []int }
 
-func (c *closer) ClosePR(_ context.Context, _ Link, pr int) { c.prs = append(c.prs, pr) }
+func (c *closer) ClosePR(_ context.Context, _ Link, pr int) error {
+	c.prs = append(c.prs, pr)
+	return nil
+}
 
 func newHook() (*Webhook, *starter, *closer) {
 	st, cl := &starter{}, &closer{}
@@ -210,5 +220,100 @@ func TestLatePushIsAcknowledged(t *testing.T) {
 	"repository":{"full_name":"acme/shop"},"installation":{"id":7}}`
 	if code := deliver(h, "push", "late", body, sign(body)); code != http.StatusOK {
 		t.Fatalf("late push: %d", code)
+	}
+}
+
+type unread struct{ t *testing.T }
+
+func (u unread) Read([]byte) (int, error) {
+	u.t.Error("the body was read")
+	return 0, io.EOF
+}
+
+// Anybody can reach the webhook: what cannot be GitHub's costs no memory, and a
+// body that never ends does not stay.
+func TestWebhookDoesNotHoldStrangersBodies(t *testing.T) {
+	h, _, _ := newHook()
+	for _, sig := range []string{"", "sha256=00", "sha256=nothex"} {
+		req := httptest.NewRequest("POST", "/api/github/webhook", unread{t})
+		req.Header.Set("X-Hub-Signature-256", sig)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("signature %q: %d", sig, rec.Code)
+		}
+	}
+
+	old := bodyTime
+	bodyTime = 100 * time.Millisecond
+	defer func() { bodyTime = old }()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: x\r\nX-Hub-Signature-256: %s\r\nContent-Length: 1000\r\n\r\n{", sign("x"))
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no answer to a body that stalls: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || len(bodies) != 0 {
+		t.Fatalf("%d, %d bodies held", resp.StatusCode, len(bodies))
+	}
+}
+
+// A push made while the server was away is found and deployed, once.
+func TestCatchUpDeploysMissedPushes(t *testing.T) {
+	const head = "2222222222222222222222222222222222222222"
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/installation"):
+			_, _ = w.Write([]byte(`{"id":7}`))
+		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
+			_, _ = w.Write([]byte(`{"token":"tok","expires_at":"2099-01-01T00:00:00Z"}`))
+		case r.URL.Path == "/repos/acme/shop/git/ref/heads/fix/a#1": // as GitHub reads it
+			_, _ = w.Write([]byte(`{"object":{"sha":"3333"}}`))
+		case r.URL.Path == "/repos/acme/shop/git/ref/heads/main":
+			asked++
+			_, _ = w.Write([]byte(`{"object":{"sha":"` + head + `"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, st, _ := newHook()
+	app := &App{ID: 1, Key: key, API: srv.URL}
+	web := Link{Project: "shop", Service: "web", Repo: "acme/shop", Branch: "main"}
+	list := []Pushed{{Link: web, SHA: "1111"}, {Link: Link{Project: "shop", Service: "worker", Repo: "Acme/Shop", Branch: "main"}, SHA: head},
+		{Link: Link{Project: "blog", Service: "web", Repo: "acme/blog", Branch: "main"}, SHA: "1111"}}
+	look := func(context.Context) ([]Pushed, error) { return list, nil }
+	if err := h.CatchUp(t.Context(), app, look, 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.reqs) != 1 || st.reqs[0].Service != "web" || st.reqs[0].Ref != head || st.reqs[0].Before != "1111" || st.reqs[0].Installation != 7 || asked != 2 {
+		t.Fatalf("asked %d times, started %+v", asked, st.reqs)
+	}
+	if sha, _, err := app.Head(t.Context(), "acme/shop", "fix/a#1"); err != nil || sha != "3333" {
+		t.Fatalf("a branch with a # in its name: %q, %v", sha, err)
+	}
+	// Its webhook came while Zyphron waited.
+	n := 0
+	if err := h.CatchUp(t.Context(), app, func(context.Context) ([]Pushed, error) {
+		if n++; n == 2 {
+			return []Pushed{{Link: web, SHA: head}}, nil
+		}
+		return list, nil
+	}, 0); err != nil || len(st.reqs) != 1 {
+		t.Fatalf("%v, %+v", err, st.reqs)
 	}
 }

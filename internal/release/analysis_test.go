@@ -31,7 +31,9 @@ func TestJudge(t *testing.T) {
 	}{
 		{"healthy", stable, stats(200, 0, 210*ms), time.Minute, Continue, nil},
 		{"5xx above absolute and relative", stats(1000, 3, 200*ms), stats(200, 9, 200*ms), time.Minute, Breach,
-			[]string{"4.5%", "max(1.0%, 2×0.3%)"}},
+			[]string{"4.5%", "limit is 1.0%"}},
+		{"5xx above twice the old version's", stats(1000, 20, 200*ms), stats(200, 9, 200*ms), time.Minute, Breach,
+			[]string{"4.5%", "4.0% (2 times the old version's 2.0%)"}},
 		{"5xx 0.8% under the 1% floor", stable, stats(1000, 8, 200*ms), time.Minute, Continue, nil},
 		{"p95 1.6x + 150ms", stable, stats(200, 0, 470*ms), time.Minute, Breach, []string{"470ms", "400ms"}},
 		{"p95 1.4x", stable, stats(200, 0, 280*ms), time.Minute, Continue, nil},
@@ -42,7 +44,7 @@ func TestJudge(t *testing.T) {
 		{"stable idle: absolute 5xx breach", stats(0, 0, 0), stats(200, 4, 10*ms), time.Minute, Breach, []string{"2.0%", "1.0%"}},
 		// Not in the plan's table: a candidate failing every request must not wait
 		// out the low-traffic limit and then be promoted on health.
-		{"low traffic but already certain breach", stable, stats(10, 10, 10*ms), time.Second, Breach, []string{"10 of"}},
+		{"low traffic but already certain breach", stable, stats(10, 10, 10*ms), time.Second, Breach, []string{"10 of the first 10"}},
 		{"one early 5xx is not a certain breach", stable, stats(10, 1, 10*ms), time.Second, Wait, nil},
 		{"low traffic, limit reached, errors over limit", stable, stats(10, 1, 10*ms), 10 * time.Minute, Breach, nil},
 	}

@@ -160,16 +160,11 @@ func TestClientOverUnixSocket(t *testing.T) {
 	}
 }
 
-// I10: without a health_path, an active check on "/" would mark apps whose root
-// redirects or 404s as down (503 for the whole host). Passive checks only.
-func TestNoActiveCheckWithoutHealthPath(t *testing.T) {
+func TestASingleUpstreamIsNeverMarkedDown(t *testing.T) {
 	routes := []plan.Route{{Hosts: []string{"a.example.com"}, Upstreams: []plan.Upstream{{Service: "web", Port: 80, Weight: 1}}}}
 	b, err := BuildConfig(routes, func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) }, Options{})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if strings.Contains(string(b), `"active"`) {
-		t.Fatalf("active health check without a health_path:\n%s", b)
 	}
 	// One upstream is never marked down: there is no other to go to.
 	if strings.Contains(string(b), `"passive"`) {
@@ -458,6 +453,20 @@ func TestInternalListenerFollowsTheServerRoute(t *testing.T) {
 	}
 }
 
+// A new configuration must not close the websockets of the one before it, on
+// any route.
+func TestEveryProxyKeepsWebsocketsOverAReload(t *testing.T) {
+	routes := []plan.Route{{Hosts: []string{"a.example.com"}, Upstreams: []plan.Upstream{{Service: "a", Port: 80, Weight: 1}},
+		HTTP: &plan.HTTPRules{Paths: []plan.PathRule{{Path: "/ws/*", Service: "ws", Port: 80}}}}}
+	b, err := BuildConfig(routes, dockerDNS, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, want := strings.Count(string(b), `"stream_close_delay":"24h"`), strings.Count(string(b), `"handler":"reverse_proxy"`); n != want || want != 2 {
+		t.Fatalf("%d of %d proxies keep them:\n%s", n, want, b)
+	}
+}
+
 func TestHealthChecksBetweenUpstreams(t *testing.T) {
 	routes := []plan.Route{{Hosts: []string{"a.example.com"}, HealthPath: "/healthz",
 		Upstreams: []plan.Upstream{{Service: "a", Port: 80, Weight: 1}, {Service: "b", Port: 80, Weight: 1}}}}
@@ -465,9 +474,43 @@ func TestHealthChecksBetweenUpstreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"passive"`, `"active"`, `"/healthz"`} {
-		if !strings.Contains(string(b), want) {
-			t.Errorf("%s missing:\n%s", want, b)
-		}
+	if !strings.Contains(string(b), `"passive"`) {
+		t.Errorf("a copy that refuses connections is not left out:\n%s", b)
+	}
+	// Caddy's own check wants a 2xx to a request for the container's name. An app
+	// that answers a redirect, or refuses the name, would lose all its copies.
+	if strings.Contains(string(b), `"active"`) {
+		t.Errorf("Caddy judges copies by rules of its own:\n%s", b)
+	}
+}
+
+// The rule for one path wins over the one for the whole service, which has
+// the last word on every other path.
+func TestAPathsHeaderWinsOverTheServices(t *testing.T) {
+	b, err := json.Marshal(httpHandlers(&plan.HTTPRules{ResponseHeaders: map[string]string{"cache-control": "no-store", "X-Frame-Options": "DENY"},
+		Paths: []plan.PathRule{{Path: "/assets/*", Header: "Cache-Control", Value: "public"}, {Path: "/robots.txt", Status: 404}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"handler":"subroute","routes":[{"handle":[{"handler":"headers","response":{"deferred":true,"set":{"Cache-Control":["no-store"]}}}],"match":[{"not":[{"path":["/assets/*"]}]}]}]},` +
+		`{"handler":"headers","response":{"deferred":true,"set":{"X-Frame-Options":["DENY"]}}}]`
+	if string(b) != want {
+		t.Fatalf("%s", b)
+	}
+}
+
+// Behind another proxy, an app must hear of https and of the client's address.
+func TestBehindAnotherProxy(t *testing.T) {
+	r := []plan.Route{{Hosts: []string{"a.example.test"}, Cloudflare: true, Upstreams: []plan.Upstream{{Service: "a", Port: 80, Weight: 1}}}}
+	b, err := BuildConfig(r, func(string, int) string { return "a:80" }, Options{Proxies: []string{"172.16.0.0/12"}, CloudflareRanges: []string{"173.245.48.0/20"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"client_ip_headers":["CF-Connecting-IP","X-Forwarded-For"]`; !strings.Contains(string(b), want) || !strings.Contains(string(b), `["172.16.0.0/12","173.245.48.0/20"]`) {
+		t.Fatal(string(b))
+	}
+	b, err = BuildConfig([]plan.Route{{Hosts: []string{"a.example.test"}, Down: true}}, nil, Options{})
+	if err != nil || !strings.Contains(string(b), `"status_code":503`) {
+		t.Fatal(string(b), err)
 	}
 }

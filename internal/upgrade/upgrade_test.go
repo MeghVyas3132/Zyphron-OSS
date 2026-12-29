@@ -214,3 +214,23 @@ func TestNewerThanDevAndSameAllowed(t *testing.T) {
 		}
 	}
 }
+
+// The version that runs, installed again, must not push the one to go back to
+// out, and there is a binary at every moment.
+func TestSwapKeepsTheOneToGoBackTo(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "zyphron")
+	u := &Upgrader{Binary: bin}
+	if err := os.WriteFile(bin, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"two", "two"} {
+		if err := u.swap([]byte(v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now, _ := os.ReadFile(bin) //nolint:gosec // a test's own file
+	prev, _ := os.ReadFile(bin + ".prev")
+	if string(now) != "two" || string(prev) != "one" {
+		t.Fatalf("%s, %s", now, prev)
+	}
+}

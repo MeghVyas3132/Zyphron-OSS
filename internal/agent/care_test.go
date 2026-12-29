@@ -300,7 +300,7 @@ func TestTheOwnerCleansTheDisk(t *testing.T) {
 		{ID: "sha256:2", Names: []string{"app@sha256:rollback"}, Size: 1, Created: old},
 		{ID: "sha256:3", Size: 1, Created: old}, // imported by id; a release keeps it
 		{ID: "sha256:4", Names: []string{"app@sha256:old"}, Size: 5, Created: old},
-		{ID: "sha256:5", Size: 7, Created: old}, // lost its name
+		{ID: "sha256:5", Size: 7, Created: old}, // without a name: it may be the owner's only copy
 		{ID: "sha256:6", Names: []string{"handmade:1"}, Size: 11, Created: old},
 		{ID: "sha256:7", Names: []string{"new:1"}, Size: 1, Created: now},
 		{ID: "sha256:8", Names: []string{"justpulled:1"}, Size: 1, Created: old},
@@ -311,14 +311,14 @@ func TestTheOwnerCleansTheDisk(t *testing.T) {
 	c.Pulled("justpulled:1")
 	keep := []string{"app@sha256:rollback", "sha256:3"}
 	st, err := c.Disk(t.Context(), plan.DiskAsk{Keep: keep}, time.Second)
-	if err != nil || st.Images != 8 || st.Unused != 2 || st.UnusedBytes != 12 || st.Others != 1 || st.OthersBytes != 11 || len(h.removed) != 0 {
+	if err != nil || st.Images != 8 || st.Unused != 1 || st.UnusedBytes != 5 || st.Others != 2 || st.OthersBytes != 18 || len(h.removed) != 0 {
 		t.Fatalf("%+v %v %v", st, err, h.removed)
 	}
 	st, err = c.Disk(t.Context(), plan.DiskAsk{Keep: keep, Clean: true}, time.Second)
-	if err != nil || st.Images != 6 || st.Unused != 0 || st.Others != 1 || strings.Join(h.removed, " ") != "app@sha256:old sha256:5" {
+	if err != nil || st.Images != 7 || st.Unused != 0 || st.Others != 2 || strings.Join(h.removed, " ") != "app@sha256:old" {
 		t.Fatalf("%+v %v %v", st, err, h.removed)
 	}
-	if evs := c.Tick(t.Context(), plan.Plan{}, nil, false); len(evs) != 1 || !strings.Contains(evs[0].Message, "2 of 2") {
+	if evs := c.Tick(t.Context(), plan.Plan{}, nil, false); len(evs) != 1 || !strings.Contains(evs[0].Message, "1 of 1") {
 		t.Fatalf("%+v", evs)
 	}
 	// A slow disk: the answer does not wait, and the agent's loop is not held up.
@@ -342,4 +342,47 @@ func TestTheOwnerCleansTheDisk(t *testing.T) {
 	if h.removed[len(h.removed)-1] != "handmade:1" || len(h.images) != 5 {
 		t.Fatalf("%v, %d left", h.removed, len(h.images))
 	}
+}
+
+// One broken copy of two is no outage: visitors are served.
+func TestCareOneBrokenCopyIsNoOutage(t *testing.T) {
+	w := newWard(t, svc("web", 2), svc("api", 1))
+	w.pass(time.Minute)
+	w.codes["shop-web-r1-2"] = 500
+	w.want(w.pass(30*time.Minute), "care.restarted shop-web", "care.restarted shop-web", "care.restarted shop-web", "copy_down shop-web", "care.gave_up shop-web")
+	w.codes["shop-web-r1-1"] = 500 // now nobody is
+	if got := w.pass(3 * time.Minute); got[0] != "service_down shop-web" {
+		t.Fatal(got)
+	}
+	delete(w.codes, "shop-web-r1-1")
+	if got := w.pass(5 * time.Minute); !slices.Contains(got, "service_down.resolved shop-web") || slices.Contains(got, "copy_down.resolved shop-web") {
+		t.Fatal(got)
+	}
+	delete(w.codes, "shop-web-r1-2")
+	w.want(w.pass(5*time.Minute), "copy_down.resolved shop-web")
+}
+
+// Copies that hang together all get their restarts, not the first three only.
+func TestCareRestartsEveryHungCopy(t *testing.T) {
+	w := newWard(t, svc("web", 6), svc("api", 1))
+	w.pass(time.Minute)
+	for i := 1; i <= 6; i++ {
+		w.codes[fmt.Sprintf("shop-web-r1-%d", i)] = 500
+	}
+	w.rt.OnRestart(func(string) { delete(w.codes, strings.TrimPrefix(w.rt.Calls[len(w.rt.Calls)-1], "restart ")) })
+	got := w.pass(10 * time.Minute)
+	if w.restarts() != 6 || slices.Contains(got, "care.gave_up shop-web") || !slices.Contains(got, "service_down.resolved shop-web") {
+		t.Fatalf("%d restarts, %v", w.restarts(), got)
+	}
+}
+
+// Nobody asks any more: that is no proof that the errors are gone.
+func TestCareErrorsStayOpenWithoutVisitors(t *testing.T) {
+	w := newWard(t, svc("web", 1))
+	w.stats = metrics.Stats{Requests: 400, ErrorRate: 1}
+	w.want(w.pass(15*time.Minute), "errors_high shop-web")
+	w.stats = metrics.Stats{}
+	w.want(w.pass(15 * time.Minute))
+	w.stats = metrics.Stats{Requests: 3}
+	w.want(w.pass(time.Minute), "errors_high.resolved shop-web")
 }

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -233,7 +234,11 @@ func (h *handler) history(r *http.Request, subject, of string) (charts, error) {
 		d.Last = "24h"
 	}
 	for _, s := range spans {
-		d.Spans = append(d.Spans, spanLink{Name: s.Name, URL: "?" + url.Values{"last": {s.Key}}.Encode(), Now: s.Key == d.Last})
+		q := url.Values{"last": {s.Key}}
+		if tab := r.URL.Query().Get("tab"); tab != "" {
+			q.Set("tab", tab)
+		}
+		d.Spans = append(d.Spans, spanLink{Name: s.Name, URL: "?" + q.Encode(), Now: s.Key == d.Last})
 	}
 	span, err := api.ParseSpan(d.Last)
 	if err != nil {
@@ -254,13 +259,13 @@ func (h *handler) history(r *http.Request, subject, of string) (charts, error) {
 		d.Restarts += p.Restarts
 		d.OOM += p.OOM
 	}
-	mins := d.Step.Minutes()
-	secs := d.Step.Seconds()
+	// The last step is not over yet: its sums are for the part that is.
+	secs := func(p api.MetricValue) float64 { return max(min(now.Sub(p.At), d.Step), time.Minute).Seconds() }
 	served := slices.ContainsFunc(ps, func(p api.MetricValue) bool { return p.Requests > 0 })
 	var ms []measure
 	if served {
 		ms = append(ms,
-			measure{title: "Requests a minute", val: has(func(p api.MetricValue) float64 { return float64(p.Requests) / mins }), unit: plain(""), least: 1},
+			measure{title: "Requests a minute", val: has(func(p api.MetricValue) float64 { return float64(p.Requests) * 60 / secs(p) }), unit: plain(""), least: 1},
 			measure{title: "Server errors", bad: true, busy: true, least: 0.01, val: func(p api.MetricValue) (float64, bool) {
 				return float64(p.Errors) / float64(max(p.Requests, 1)), p.Requests > 0
 			}, unit: func(v float64) string { return plain("%")(v * 100) }},
@@ -281,10 +286,10 @@ func (h *handler) history(r *http.Request, subject, of string) (charts, error) {
 	}
 	rate := func(v float64) string { return bytesOf(v) + "/s" }
 	ms = append(ms,
-		measure{title: "Network in", val: has(func(p api.MetricValue) float64 { return float64(p.NetRx) / secs }), unit: rate, bytes: true, least: 1000},
-		measure{title: "Network out", val: has(func(p api.MetricValue) float64 { return float64(p.NetTx) / secs }), unit: rate, bytes: true, least: 1000},
-		measure{title: "Disk reads", val: has(func(p api.MetricValue) float64 { return float64(p.DiskRead) / secs }), unit: rate, bytes: true, least: 1000},
-		measure{title: "Disk writes", val: has(func(p api.MetricValue) float64 { return float64(p.DiskWrite) / secs }), unit: rate, bytes: true, least: 1000})
+		measure{title: "Network in", val: has(func(p api.MetricValue) float64 { return float64(p.NetRx) / secs(p) }), unit: rate, bytes: true, least: 1000},
+		measure{title: "Network out", val: has(func(p api.MetricValue) float64 { return float64(p.NetTx) / secs(p) }), unit: rate, bytes: true, least: 1000},
+		measure{title: "Disk reads", val: has(func(p api.MetricValue) float64 { return float64(p.DiskRead) / secs(p) }), unit: rate, bytes: true, least: 1000},
+		measure{title: "Disk writes", val: has(func(p api.MetricValue) float64 { return float64(p.DiskWrite) / secs(p) }), unit: rate, bytes: true, least: 1000})
 	for _, m := range ms {
 		d.Heads = append(d.Heads, m.title)
 		d.Charts = append(d.Charts, draw(m, ps, d.From, d.To, d.Step))
@@ -315,6 +320,7 @@ type machineRow struct {
 }
 
 type machineData struct {
+	Tab     string
 	History charts
 	Now     *api.MetricValue
 	Apps    []machineRow
@@ -412,11 +418,13 @@ func (h *handler) planReboot(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) machine(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	var d machineData
+	d := machineData{Tab: tabOf(r, "upkeep")}
 	var err error
-	if d.History, err = h.history(r, plan.SubjectHost, "host"); err != nil {
-		h.oops(w, "read the measurements", err)
-		return
+	if d.Tab == "" {
+		if d.History, err = h.history(r, plan.SubjectHost, "host"); err != nil {
+			h.oops(w, "read the measurements", err)
+			return
+		}
 	}
 	latest, err := h.DB.LatestMetrics(ctx, time.Now(), api.AgentLateAfter+time.Minute)
 	if err != nil {
@@ -435,10 +443,10 @@ func (h *handler) machine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var upkeep sync.WaitGroup
-	upkeep.Go(func() {
-		d.Reboot, d.Disk, d.Update = h.upkeep(r)
-		d.Monitor = h.monitoring(r)
-	})
+	if d.Tab == "upkeep" {
+		upkeep.Go(func() { d.Reboot, d.Disk, d.Update = h.upkeep(r) })
+		upkeep.Go(func() { d.Monitor = h.monitoring(r) })
+	}
 	cs, err := h.containers(r)
 	upkeep.Wait()
 	if err != nil {
@@ -491,7 +499,7 @@ func (h *handler) machine(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slices.SortFunc(d.Others, func(a, b machineRow) int { return strings.Compare(a.Name, b.Name) })
-	h.show(w, "machine", "This server", "machine", d)
+	h.show(w, "machine", "Server", "machine", d)
 }
 
 func containerMode(c plan.ContainerInfo) string {
@@ -572,7 +580,12 @@ func (h *handler) logs(w http.ResponseWriter, r *http.Request) {
 		h.notFound(w, r, "There are no logs here.")
 		return
 	}
-	h.show(w, "logs", "Logs of "+strings.TrimPrefix(of, "container:"), "machine", map[string]any{"Of": of, "Name": strings.TrimPrefix(of, "container:"), "Back": back,
+	project, service, nav := "", "", "machine"
+	if !strings.HasPrefix(of, "container:") {
+		project, service, _ = strings.Cut(of, "/")
+		nav = "overview"
+	}
+	h.show(w, "logs", "Logs of "+strings.TrimPrefix(of, "container:"), nav, map[string]any{"Project": project, "Service": service, "Of": of, "Name": strings.TrimPrefix(of, "container:"), "Back": back,
 		"Last": last, "Search": q.Get("search"), "Spans": logSpans,
 		"Stream": "/app/logs/stream?" + url.Values{"of": {of}, "last": {last}, "search": {q.Get("search")}}.Encode()})
 }
@@ -587,7 +600,7 @@ func (h *handler) logStream(w http.ResponseWriter, r *http.Request) {
 	for _, k := range []string{"of", "last", "search"} {
 		q.Set(k, r.URL.Query().Get(k))
 	}
-	if at := r.Header.Get("Last-Event-ID"); at != "" {
+	if at := cmp.Or(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")); at != "" {
 		q.Set("after", at)
 	}
 	send, ok := sse(w)

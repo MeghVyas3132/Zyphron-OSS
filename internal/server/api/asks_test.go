@@ -66,3 +66,21 @@ func TestStoppingEndsLongPolls(t *testing.T) {
 		t.Fatal("still waiting")
 	}
 }
+
+// Questions nobody waits for any more do not keep the next one out.
+func TestAbandonedQuestionsMakeRoom(t *testing.T) {
+	a := newAsks()
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range cap(a.queue) {
+		if !a.push(&ask{gone: gone.Done()}) {
+			t.Fatal("full too early")
+		}
+	}
+	if !a.push(&ask{Ask: plan.Ask{ID: "x"}, gone: t.Context().Done()}) {
+		t.Fatal("the abandoned ones stay")
+	}
+	if q, ok := a.next(t.Context()); !ok || q.ID != "x" {
+		t.Fatal(q, ok)
+	}
+}

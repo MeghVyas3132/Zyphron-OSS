@@ -123,7 +123,17 @@ func (n *Notifier) Run(ctx context.Context) {
 		pending = map[string][]release.Event{}
 		wg      sync.WaitGroup
 	)
-	defer wg.Wait()
+	defer func() {
+		wg.Wait()
+		for {
+			select {
+			case e := <-n.queue:
+				n.unsent(ctx, e, errStopped)
+			default:
+				return
+			}
+		}
+	}()
 	work := func(service string) {
 		defer wg.Done()
 		for {
@@ -132,6 +142,9 @@ func (n *Notifier) Run(ctx context.Context) {
 			if len(q) == 0 || ctx.Err() != nil {
 				delete(pending, service)
 				mu.Unlock()
+				for _, e := range q {
+					n.unsent(ctx, e, errStopped)
+				}
 				return
 			}
 			e := q[0]
@@ -147,8 +160,15 @@ func (n *Notifier) Run(ctx context.Context) {
 		case e := <-n.queue:
 			mu.Lock()
 			q, busy := pending[e.Service]
+			var drop *release.Event
+			if len(q) >= maxWaiting { // the mail server has refused for long: the newest matter most
+				drop, q = &q[0], q[1:]
+			}
 			pending[e.Service] = append(q, e)
 			mu.Unlock()
+			if drop != nil {
+				n.unsent(ctx, *drop, errors.New("too many emails were waiting"))
+			}
 			if !busy {
 				wg.Add(1)
 				go work(e.Service)
@@ -210,11 +230,23 @@ func (n *Notifier) deliver(ctx context.Context, e release.Event) {
 		case <-time.After(backoff[attempt]):
 		}
 	}
+	n.unsent(ctx, e, err)
+}
+
+var errStopped = errors.New("the server stopped before it could be sent")
+
+// maxWaiting bounds the emails that wait for one service.
+const maxWaiting = 100
+
+// unsent puts down in the feed that nobody was told of e.
+func (n *Notifier) unsent(ctx context.Context, e release.Event, err error) {
 	n.Log.Error("email not sent", "event", e.ID, "err", err)
 	if n.Feed != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
 		f := release.Event{ID: e.ID + "-email-failed", Service: e.Service, Release: e.Release, Kind: KindEmailFailed,
 			Message: fmt.Sprintf("email about %s was not sent: %v", e.Kind, err), At: time.Now()}
-		if _, ferr := n.Feed.RecordEvents(context.WithoutCancel(ctx), []release.Event{f}); ferr != nil {
+		if _, ferr := n.Feed.RecordEvents(ctx, []release.Event{f}); ferr != nil {
 			n.Log.Error("record email failure", "err", ferr)
 		}
 	}

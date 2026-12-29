@@ -228,3 +228,50 @@ func TestAnEmptyRequestIsNone(t *testing.T) {
 		t.Fatal(b, err)
 	}
 }
+
+// Cut off while the result was written, by a version that removed its files
+// first: there is nothing left to put in place, and nothing to do.
+func TestAnUpdateWithoutItsFilesIsOver(t *testing.T) {
+	for step, want := range map[string]string{StepCheck: StepDone, StepBack: StepFailed} {
+		u, m := setup(t)
+		if err := (Journal{Build: next, From: "0.3.0", Step: step, Why: "why"}).write(u.Dir); err != nil {
+			t.Fatal(err)
+		}
+		_ = u.Run(t.Context(), Build{})
+		if j, err := ReadJournal(u.Dir); err != nil || j.Step != want || m.calls != 0 {
+			t.Errorf("%s: %+v %v", step, j, err)
+		}
+	}
+}
+
+// The result is on disk before the files go.
+func TestTheResultIsWrittenFirst(t *testing.T) {
+	u, _ := setup(t)
+	if err := os.MkdirAll(filepath.Join(u.Dir, "update.json"), 0o700); err != nil { // cannot be written
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(u.old(), []byte("0.3.0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.end(Journal{}, StepDone, nil); err == nil || gone(u.old()) {
+		t.Fatal("the way back is gone, and nothing says the update is over:", err)
+	}
+}
+
+// A server that cannot be restarted is not restarted for ever either.
+func TestTheWayBackEnds(t *testing.T) {
+	u, m := setup(t)
+	m.broken = "0.4.0"
+	u.Host = &noRestart{machine: m}
+	runs := 0
+	for err := u.Run(t.Context(), next); err != nil && runs < 10; err = u.Run(t.Context(), Build{}) {
+		runs++
+	}
+	if installed, _, step := state(t, u, m); installed != "0.3.0" || step != StepFailed || runs != backTries {
+		t.Fatal(installed, step, runs)
+	}
+}
+
+type noRestart struct{ *machine }
+
+func (*noRestart) Restart(context.Context) error { return errors.New("systemd is away") }

@@ -45,6 +45,8 @@ func (s *Scheduler) prepare(ctx context.Context, q *plan.BackupSetupAsk) error {
 	if s.ManagedPath == "" || q == nil {
 		return errors.New("this agent cannot set up backups")
 	}
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	paths := Config{}.own(s.ManagedPath)[:2]
 	t, err := setupTarget(*q, paths)
 	if err != nil {
@@ -167,11 +169,18 @@ func writeSecret(file string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	tmp := file + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil { //nolint:gosec // one of our two names in the agent's directory
+	f, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+"-*") // for root only
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, file)
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Sync(), f.Close()); err == nil {
+		err = os.Rename(f.Name(), file)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
 }
 
 // addFiles adds a folder or a named volume.
@@ -181,6 +190,21 @@ func (c *Config) addFiles(name string) {
 	} else {
 		c.Sources.Volumes = append(slices.Clone(c.Sources.Volumes), name)
 	}
+}
+
+// change adds to the settings or takes out of them, one request at a time: two
+// that read the same file would lose one of the changes.
+func (s *Scheduler) change(ctx context.Context, q plan.BackupAsk) (Config, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	c, err := LoadConfig(s.ManagedPath)
+	if err != nil {
+		return c, err
+	}
+	if q.Start == plan.BackupAdd {
+		return s.cover(ctx, c, q.Database)
+	}
+	return s.drop(c, q.Database)
 }
 
 // cover adds a database, volume or folder of an app to the settings.
@@ -244,23 +268,34 @@ var notLabel = regexp.MustCompile(`[^a-z0-9]+`)
 // containers were started with. A database's own volume is not listed: files
 // copied while it writes do not make a backup.
 func (s *Scheduler) found(ctx context.Context, c Config) ([]Database, []string) {
-	d, ok := s.Docker.(interface {
+	dbs, files, err := found(ctx, s.Docker, c)
+	if err != nil {
+		s.Log.Warn("look for databases", "err", err)
+	}
+	return dbs, files
+}
+
+func found(ctx context.Context, docker runtime.Execer, c Config) ([]Database, []string, error) {
+	d, ok := docker.(interface {
 		List(ctx context.Context) ([]runtime.Observed, error)
 		Inspect(ctx context.Context, ref string) (runtime.Inspected, error)
 	})
 	if !ok {
-		return nil, nil
+		return nil, nil, nil
 	}
 	cs, err := d.List(ctx)
 	if err != nil {
-		s.Log.Warn("look for databases", "err", err)
-		return nil, nil
+		return nil, nil, err
 	}
+	var errs []error
+	lctx, cancel := context.WithTimeout(ctx, 5*time.Second) // somebody waits for the page
+	defer cancel()
 	taken := map[string]bool{"zyphron": true}
-	covered := map[string]bool{}
+	covered := map[[2]string]bool{} // container and database
 	for _, db := range c.Sources.Databases {
-		taken[db.Name], covered[db.Container] = true, true
+		taken[db.Name], covered[[2]string{db.Container, db.DB}] = true, true
 	}
+	seen := map[string]bool{}
 	slices.SortFunc(cs, func(a, b runtime.Observed) int { return strings.Compare(a.Name, b.Name) })
 	var out []Database
 	var loose, held []string // files of apps, and of databases
@@ -290,9 +325,10 @@ func (s *Scheduler) found(ctx context.Context, c Config) ([]Database, []string) 
 			continue
 		}
 		held = append(held, files(in.Mounts)...)
-		if covered[name] {
-			continue
+		if seen[name] {
+			continue // another copy of the same service
 		}
+		seen[name] = true
 		db := Database{Container: name, User: env["POSTGRES_USER"], DB: env["POSTGRES_DB"], RestoreImage: o.Image}
 		if strings.Contains(o.Image, "supabase/postgres") {
 			db.User, db.DB = "supabase_admin", "postgres" // its superuser
@@ -303,23 +339,73 @@ func (s *Scheduler) found(ctx context.Context, c Config) ([]Database, []string) 
 		if db.DB == "" {
 			db.DB = db.User
 		}
-		label := strings.Trim(notLabel.ReplaceAllString(strings.ToLower(name), "-"), "-")
-		label = strings.Trim(label[:min(len(label), 28)], "-")
-		db.Name = label
-		for n := 2; taken[db.Name]; n++ {
-			db.Name = fmt.Sprintf("%s-%d", label, n)
+		dbs, err := databasesIn(lctx, docker, o.ID, db.User, db.DB)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list the databases in %s: %w", name, err))
 		}
-		taken[db.Name], covered[name] = true, true
-		out = append(out, db)
+		first := db.DB
+		for _, db.DB = range dbs {
+			if covered[[2]string{name, db.DB}] {
+				continue
+			}
+			label := name
+			if db.DB != first {
+				label += "-" + db.DB
+			}
+			label = strings.Trim(notLabel.ReplaceAllString(strings.ToLower(label), "-"), "-")
+			label = strings.Trim(label[:min(len(label), 28)], "-")
+			db.Name = label
+			for n := 2; taken[db.Name]; n++ {
+				db.Name = fmt.Sprintf("%s-%d", label, n)
+			}
+			taken[db.Name] = true
+			out = append(out, db)
+		}
 	}
 	slices.Sort(loose)
 	loose = slices.DeleteFunc(slices.Compact(loose), func(f string) bool {
-		if slices.Contains(held, f) || slices.Contains(c.Sources.Volumes, f) || f == c.Target.Repo {
+		if slices.Contains(held, f) || slices.Contains(c.Sources.Volumes, f) ||
+			strings.HasPrefix(c.Target.Repo, "/") && strings.HasPrefix(f+"/", c.Target.Repo+"/") { // the backups themselves
 			return true
 		}
 		return slices.ContainsFunc(c.Sources.Paths, func(p string) bool { return strings.HasPrefix(f+"/", p+"/") })
 	})
-	return out, loose
+	return out, loose, errors.Join(errs...)
+}
+
+// databasesIn are the databases with tables in a Postgres container. What it
+// was started with (first) does not name those an app made later. It is first
+// alone when none has a table yet, or the server does not tell.
+func databasesIn(ctx context.Context, d runtime.Execer, container, user, first string) ([]string, error) {
+	ask := func(db, sql string) (string, error) {
+		// Not a name but a connection string, for its time limits.
+		conn := "connect_timeout=3 options='-c statement_timeout=3000' dbname='" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(db) + "'"
+		var out, errb strings.Builder
+		code, err := d.Exec(ctx, container, []string{"psql", "-U", user, "-d", conn, "-tAc", sql}, nil, &out, &errb)
+		if err == nil && code != 0 {
+			err = errors.New(lastLine(errb.String()))
+		}
+		return strings.TrimSpace(out.String()), err
+	}
+	const list = "select datname from pg_database where datallowconn and not datistemplate order by 1"
+	all, err := ask(first, list)
+	if err != nil {
+		all, err = ask("postgres", list)
+	}
+	if err != nil {
+		return []string{first}, err
+	}
+	var full []string
+	for _, db := range strings.Split(all, "\n") {
+		// One that cannot be counted is named too: better a backup that fails.
+		if n, err := ask(db, tables); db != "" && (err != nil || n != "0") {
+			full = append(full, db)
+		}
+	}
+	if len(full) == 0 {
+		return []string{first}, nil
+	}
+	return full, nil
 }
 
 func names(list []Database, files []string) []string {

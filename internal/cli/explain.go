@@ -18,7 +18,7 @@ Zyphron recorded. It only reads, and nothing acts on what it says.`,
   zyphron explain --incident 1234`}
 	c := ownerFlags(cmd)
 	var incident string
-	cmd.Flags().StringVar(&incident, "incident", "", "explain this incident (its number is in zyphron incidents --json)")
+	cmd.Flags().StringVar(&incident, "incident", "", "explain this incident (its number is in zyphron incidents)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		q := map[string]any{"question": strings.Join(args, " ")}
 		if incident != "" {

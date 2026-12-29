@@ -3,12 +3,14 @@ package watch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
 )
@@ -16,11 +18,15 @@ import (
 type mailbox struct {
 	mu   sync.Mutex
 	sent []notify.Message
+	fail error
 }
 
 func (m *mailbox) Send(_ context.Context, msg notify.Message) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fail != nil {
+		return m.fail
+	}
 	m.sent = append(m.sent, msg)
 	return nil
 }
@@ -221,4 +227,67 @@ func TestHeartbeatAfterOutageNamesWhatWasEmailed(t *testing.T) {
 	if len(next.Emailed) != 0 {
 		t.Fatalf("still naming emailed states once the server knows: %+v", next)
 	}
+}
+
+// A watcher that starts while a site is down does not call it up first.
+func TestRestartWhileASiteIsDown(t *testing.T) {
+	w, fs, site, _ := newWatcher(t)
+	w.Pause = time.Millisecond
+	site.code = 502
+	w.Tick(t.Context())
+	if fs.beats[0].Probes[0].OK {
+		t.Fatal("reported as up")
+	}
+}
+
+// What no email said is not reported as emailed, and is tried again.
+func TestAnEmailThatFailedIsNotCounted(t *testing.T) {
+	w, fs, site, mb := newWatcher(t)
+	w.Tick(t.Context())
+	fs.down, mb.fail, site.code = true, errors.New("quota"), 502
+	for range 3 {
+		w.Tick(t.Context())
+	}
+	fs.down = false
+	w.Tick(t.Context())
+	if b := fs.beats[len(fs.beats)-1]; b.Probes[0].OK || len(b.Emailed) != 0 {
+		t.Fatalf("%+v", b)
+	}
+	fs.down = true
+	w.Tick(t.Context())
+	w.Tick(t.Context())
+	mb.fail = nil
+	w.Tick(t.Context())
+	if !strings.Contains(mb.subjects(), "unreachable") {
+		t.Fatal("not tried again:", mb.subjects())
+	}
+}
+
+// The owner was told that a site is down, and it came back just when the
+// server did: the server never knew, so the watcher says it.
+func TestBackUpTogetherWithTheServer(t *testing.T) {
+	w, fs, site, mb := newWatcher(t)
+	w.Tick(t.Context())
+	fs.down, site.code = true, 502
+	w.Tick(t.Context())
+	w.Tick(t.Context())
+	fs.down, site.code = false, 200
+	w.Tick(t.Context())
+	if s := mb.subjects(); !strings.Contains(s, "is down") || !strings.Contains(s, "is back up") {
+		t.Fatal(s)
+	}
+}
+
+// Every probe makes a connection of its own.
+func TestProbesConnectAnew(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	w := &Watcher{}
+	if !w.probe(t.Context(), srv.URL).OK {
+		t.Fatal("not up")
+	}
+	_ = srv.Listener.Close() // open connections go on
+	if w.probe(t.Context(), srv.URL).OK {
+		t.Fatal("answered over an old connection")
+	}
+	srv.Close()
 }

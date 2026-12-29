@@ -1,6 +1,6 @@
 {{define "body"}}{{with .Data}}{{$last := .Last}}
-<nav class="crumbs" aria-label="Where you are"><a href="{{.Back}}">{{.Name}}</a></nav>
-<div class="page-head"><h1>Logs</h1></div>
+<div class="page-head"><div><nav class="crumbs" aria-label="Where you are">{{if .Service}}<a href="/app/">Apps</a> <span aria-hidden="true">/</span> <a href="/app/projects/{{.Project}}">{{.Project}}</a>{{else}}<a href="/app/server">Server</a> <span aria-hidden="true">/</span> <a href="{{.Back}}">{{.Name}}</a>{{end}}</nav><h1>{{if .Service}}{{.Service}}{{else}}Logs{{end}}</h1></div></div>
+{{if .Service}}<nav class="tabs" aria-label="{{.Service}}"><a href="{{.Back}}">Now</a><a href="{{.Back}}?tab=usage">Usage</a><a href="?of={{.Of}}" aria-current="page">Logs</a><a href="{{.Back}}?tab=drills">Drills</a><a href="{{.Back}}?tab=settings">Settings</a></nav>{{end}}
 <form class="log-form" method="get" action="/app/logs" role="search"><input type="hidden" name="of" value="{{.Of}}">
   <div class="field"><label for="search">Lines with</label><input class="input" id="search" name="search" type="search" maxlength="200" autocomplete="off" spellcheck="false" value="{{.Search}}" placeholder="Any text…"></div>
   <div class="field"><label for="last">From the last</label><select class="select" id="last" name="last">{{range .Spans}}<option value="{{.Key}}"{{if eq .Key $last}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -42,6 +43,31 @@ func metricSteps(from, where string) string {
 	from s left join l on l.step = s.step and l.subject = s.subject`
 }
 
+// lateMinutes is the oldest minute that was stored since the hours were last
+// added up: an agent sends what it kept while the server was away, up to two
+// days of it.
+type lateMinutes struct {
+	mu     sync.Mutex
+	oldest time.Time
+}
+
+func (l *lateMinutes) add(at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !at.IsZero() && (l.oldest.IsZero() || at.Before(l.oldest)) {
+		l.oldest = at
+	}
+}
+
+// take returns the oldest minute, zero for none, and forgets it.
+func (l *lateMinutes) take() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	at := l.oldest
+	l.oldest = time.Time{}
+	return at
+}
+
 // PutMetrics stores minutes; those already stored stay as they are.
 func (d *DB) PutMetrics(ctx context.Context, ps []plan.MetricPoint) error {
 	b, err := json.Marshal(ps)
@@ -54,13 +80,24 @@ func (d *DB) PutMetrics(ctx context.Context, ps []plan.MetricPoint) error {
 			coalesce(copies, 0), coalesce(restarts, 0), coalesce(oom, 0), coalesce(requests, 0), coalesce(errors, 0), latency,
 			coalesce(disk_used, 0), coalesce(disk_total, 0), coalesce(pressure, 0)
 		from jsonb_populate_recordset(null::metrics_minute, $1::jsonb) on conflict do nothing`, string(b))
-	return err
+	if err != nil {
+		return err
+	}
+	for _, p := range ps {
+		d.late.add(p.At)
+	}
+	return nil
 }
 
-// RollMetrics adds up the hours from since to now. Adding one up again is
+// RollMetrics adds up the hours from since to now, and from the oldest minute
+// that came since the last time if that is earlier. Adding one up again is
 // harmless, so an hour still running, or one whose minutes came late, is right
 // after the next time.
 func (d *DB) RollMetrics(ctx context.Context, since, now time.Time) error {
+	late := d.late.take()
+	if !late.IsZero() && late.Before(since) {
+		since = late
+	}
 	from := since.Truncate(time.Hour)
 	if oldest := now.Add(-KeepMinutes).Truncate(time.Hour).Add(time.Hour); from.Before(oldest) {
 		from = oldest // the hour before is half gone
@@ -73,6 +110,7 @@ func (d *DB) RollMetrics(ctx context.Context, since, now time.Time) error {
 			excluded.errors, excluded.latency, excluded.disk_used, excluded.disk_total, excluded.pressure)`,
 		from, now, time.Hour.Seconds())
 	if err != nil {
+		d.late.add(late)
 		return fmt.Errorf("add up the hours: %w", err)
 	}
 	return nil
@@ -139,4 +177,31 @@ func scanMetric(r pgx.CollectableRow) (p plan.MetricPoint, err error) {
 	err = r.Scan(&p.At, &p.Subject, &p.CPU, &p.CPUMax, &p.Throttled, &p.Mem, &p.MemMax, &p.MemLimit, &p.NetRx, &p.NetTx, &p.DiskRead,
 		&p.DiskWrite, &p.Copies, &p.Restarts, &p.OOM, &p.Requests, &p.Errors, &p.Latency, &p.DiskUsed, &p.DiskTotal, &p.Pressure)
 	return p, err
+}
+
+// Flow is what a subject served in one step.
+type Flow struct {
+	At               time.Time
+	Requests, Errors int64
+}
+
+// Flows reads every subject's requests since from in steps, oldest first.
+// Steps nothing was measured in are missing.
+func (d *DB) Flows(ctx context.Context, from time.Time, step time.Duration) (map[string][]Flow, error) {
+	rows, err := d.pool.Query(ctx, `select subject, date_bin(make_interval(secs => $2), at, 'epoch') as step, sum(requests)::bigint, sum(errors)::bigint
+		from metrics_minute where at >= $1 group by 1, 2 order by 1, 2`, from, step.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]Flow{}
+	for rows.Next() {
+		var s string
+		var f Flow
+		if err := rows.Scan(&s, &f.At, &f.Requests, &f.Errors); err != nil {
+			return nil, err
+		}
+		out[s] = append(out[s], f)
+	}
+	return out, rows.Err()
 }

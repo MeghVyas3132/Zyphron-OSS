@@ -47,12 +47,15 @@ func newBackupCmd() *cobra.Command {
 		Long: `Restore a database ("zyphron", or a name under sources.databases) from its
 latest snapshot into a new database in the same Postgres. The live database is
 never touched: check the restored one, then switch over (docs/INSTALL.md,
-"Restoring"). A database that already has tables is refused.`,
+"Restoring"). A database that already has tables is refused. One that is no
+longer in the settings, or was backed up on another server, is restored into the
+Postgres of the same name that runs here, or the one given with --container.`,
 		Args: cobra.ExactArgs(1)}
 	var r backup.Restore
 	restore.Flags().StringVar(&r.Snapshot, "snapshot", "", "snapshot id (default: the latest; see zyphron backup list)")
 	restore.Flags().StringVar(&r.Into, "into", "", "database to create, or an existing empty one (default: <db>_restored_<time>)")
 	restore.Flags().StringVar(&r.Container, "container", "", "Postgres container to restore into (default: the one it was backed up from)")
+	restore.Flags().StringVar(&r.User, "user", "", "its superuser (default: the one the backup was made as)")
 	restore.RunE = with(func(cmd *cobra.Command, d *runtime.Docker, c backup.Config, args []string) error {
 		r.Name = args[0]
 		into, err := backup.RestoreDatabase(cmd.Context(), d, c.Target, c.Sources, r)

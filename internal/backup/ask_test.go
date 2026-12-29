@@ -3,8 +3,11 @@ package backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -32,7 +35,7 @@ func TestAsk(t *testing.T) {
 	lists := 0
 	s.list = func(context.Context, Config) ([]Snapshot, error) {
 		lists++
-		return []Snapshot{{Short: "aaaaaaaa", Time: "2026-12-25T03:00:00.123456789+01:00", Tags: []string{"zyphron-db"}},
+		return []Snapshot{{Host: backupHost, Short: "aaaaaaaa", Time: "2026-12-25T03:00:00.123456789+01:00", Tags: []string{"zyphron-db"}},
 			{Short: "bbbbbbbb", Time: "2026-12-25T03:01:00Z", Tags: []string{"zyphron-db-shop"}},
 			{Short: "cccccccc", Time: "2026-12-25T03:02:00Z", Tags: []string{"zyphron-files"}},
 			{Short: "dddddddd", Time: "2026-12-25T03:03:00Z", Tags: []string{"someone-else"}}}, nil
@@ -49,6 +52,7 @@ func TestAsk(t *testing.T) {
 		t.Fatalf("test before any backup: %q", err)
 	}
 	s.at(0)
+	lists = 0 // the first backup looked whose backups are there
 	st, _ := ask(plan.BackupAsk{})
 	if !st.Set || st.Where != "rest:https://backup.example/zy" || strings.Join(st.Databases, " ") != "zyphron shop" || strings.Join(st.Files, " ") != "uploads" || st.Backup.OK != s.now {
 		t.Fatalf("%+v", st)
@@ -167,6 +171,23 @@ type machine struct {
 	list           []runtime.Observed
 	env            map[string][]string
 	mnt            map[string][]string
+	dbs            map[string]map[string]int // databases of a container, and their tables
+}
+
+// Exec answers psql in the containers of dbs.
+func (m machine) Exec(_ context.Context, id string, cmd []string, _ io.Reader, stdout, _ io.Writer) (int, error) {
+	dbs, ok := m.dbs[id]
+	if !ok {
+		return -1, errors.New("no psql here")
+	}
+	sql, conn := cmd[len(cmd)-1], cmd[slices.Index(cmd, "-d")+1]
+	if strings.Contains(sql, "pg_database") {
+		_, err := io.WriteString(stdout, strings.Join(slices.Sorted(maps.Keys(dbs)), "\n")+"\n")
+		return 0, err
+	}
+	_, name, _ := strings.Cut(conn, "dbname='")
+	_, err := fmt.Fprintln(stdout, dbs[strings.ReplaceAll(strings.TrimSuffix(name, "'"), `\'`, "'")])
+	return 0, err
 }
 
 func (m machine) Pull(context.Context, string) error               { return nil }
@@ -372,6 +393,90 @@ func TestLastLine(t *testing.T) {
 	} {
 		if got := lastLine(in); got != want {
 			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
+
+// A Postgres often holds more databases than the one it was started with: an app
+// that made its own must not look backed up when only an empty one is.
+func TestFoundEveryDatabaseOfAServer(t *testing.T) {
+	m := newMachine()
+	m.dbs = map[string]map[string]int{
+		"shop_db.1": {"orders": 3, "postgres": 0, "Stock's": 2},
+		"plain":     {"postgres": 0, "made-later": 1},
+		"supa-db":   {"postgres": 0},
+	}
+	s := &Scheduler{Docker: m}
+	s.defaults()
+	in := func(c Config) string {
+		got, _ := s.found(t.Context(), c)
+		var out []string
+		for _, d := range got {
+			out = append(out, d.Name+"="+d.DB)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := in(Config{}); got != "blog-db=postgres plain-made-later=made-later shop-db-1-stock-s=Stock's shop-db-1=orders supa-db=postgres" {
+		t.Fatal(got)
+	}
+	// One of them in the settings does not cover the others.
+	c := Config{Sources: Sources{Databases: []Database{{Name: "shop", Container: "shop_db.1", DB: "orders"}, {Name: "plain", Container: "plain", DB: "postgres"}}}}
+	if got := in(c); got != "blog-db=postgres plain-made-later=made-later shop-db-1-stock-s=Stock's supa-db=postgres" {
+		t.Fatal(got)
+	}
+}
+
+// Two clicks in a row: both are in the settings afterwards.
+func TestChangesAtTheSameTime(t *testing.T) {
+	m := newMachine()
+	s := &Scheduler{ConfigPath: t.TempDir() + "/none.yaml", ManagedPath: writeConfig(t, minimal+"schedule: \"off\"\n"), Docker: m}
+	names := []string{"blog-db", "plain", "shop-db-1", "supa-db", "/srv/uploads", "shop_files"}
+	errs := make(chan error)
+	for _, n := range names {
+		go func() {
+			_, err := s.Ask(t.Context(), plan.BackupAsk{Start: plan.BackupAdd, Database: n})
+			errs <- err
+		}()
+	}
+	for range names {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	c, err := LoadConfig(s.ManagedPath)
+	if err != nil || len(c.Sources.Databases) != 4 || len(c.Sources.Paths) != 1 || len(c.Sources.Volumes) != 1 {
+		t.Fatalf("%+v %v", c.Sources, err)
+	}
+	if left, _ := os.ReadDir(filepath.Dir(s.ManagedPath)); len(left) != 1 {
+		t.Fatalf("left behind: %v", left)
+	}
+}
+
+// What was left out of the settings, or came with another server's backups, is
+// restored into the Postgres that runs here.
+func TestRestoreOfWhatIsNotInTheSettings(t *testing.T) {
+	m := newMachine()
+	c := Sources{PostgresContainer: "pg", DBUser: "u", Databases: []Database{{Name: "plain", Container: "plain", DB: "postgres", User: "boss"}}}
+	for _, w := range []struct {
+		r    Restore
+		want string // tag container user, or part of the error
+	}{
+		{Restore{Name: "zyphron"}, "zyphron-db pg u"},
+		{Restore{Name: "plain"}, "zyphron-db-plain plain boss"},
+		{Restore{Name: "shop-db-1"}, "zyphron-db-shop-db-1 shop_db.1 shop"},
+		{Restore{Name: "old", Container: "shop_db.1"}, "zyphron-db-old shop_db.1 shop"},
+		{Restore{Name: "old", Container: "elsewhere", User: "root"}, "zyphron-db-old elsewhere root"},
+		{Restore{Name: "plain", Container: "elsewhere"}, "zyphron-db-plain elsewhere boss"},
+		{Restore{Name: "old"}, `no database "old"`},
+		{Restore{Name: "../x", Container: "plain"}, "no database"},
+	} {
+		src, err := w.r.source(t.Context(), m, c)
+		if err != nil {
+			if !strings.Contains(err.Error(), w.want) {
+				t.Errorf("%+v: %v", w.r, err)
+			}
+		} else if got := src.tag + " " + src.container + " " + src.user; got != w.want {
+			t.Errorf("%+v: %s, want %s", w.r, got, w.want)
 		}
 	}
 }

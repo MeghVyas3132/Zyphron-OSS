@@ -108,7 +108,9 @@ shown, never applied.
 
 **Quiet sites.** While a release has too few visitors to judge, the agent asks the
 new version for the front page and the health path at every pass. Three failures in
-a row that the old version does not share roll it back.
+a row that the old version does not share roll it back. So do three passes in a row,
+on any site, in which no copy of the new version runs and is healthy; and it is only
+promoted while every copy is.
 
 **Too many visitors.** An app may have 1000 requests open in Caddy at once, over all
 of its copies, websockets included. More are refused with a 503, at once with
@@ -130,9 +132,9 @@ unrouted after 72 hours.
 **Self-deploy.** Zyphron's own repo goes through the same pipeline. The agent
 is the keeper of the blue-green switch of `zyphron server`: before the switch
 the new server's `/healthz` (a database ping) and `/v1/whoami` with the agent's
-token must answer 200, after it the agent's next long-poll must be answered by
-the new server, all within 60 s; otherwise it switches back and emails the
-owner itself. Migrations are expand-only (a test refuses the rest).
+token must answer 200 within 60 s of its container's start, after it the agent's
+next long-poll must be answered by the new server within another 60 s; otherwise
+it switches back and emails the owner itself. Migrations are expand-only (a test refuses the rest).
 
 **Outside-in.** `zyphron watch`, on a machine elsewhere, probes every routed
 URL each minute and sends heartbeats with a watch token (good for nothing
@@ -186,20 +188,27 @@ itself. A restore fills a new database next to the live one, never over it.
 
 **Disaster recovery.** Today by hand: install the agent and system components on
 a fresh supported host, restore files and databases from restic
-([INSTALL.md](INSTALL.md#restoring)), and the agent reconciles every project.
+([INSTALL.md](INSTALL.md#restoring)), and the agent reconciles every project. A new
+server makes no backup into a repository that holds only another one's until the
+owner says so; restic's host name tells them apart.
 Planned: one command for all of it.
 
 ## 4. Security model
 
 - Root-equivalent access (Docker socket) only in the agent; the server and CI
   containers never get the socket.
-- Agent API on a Unix socket or loopback only.
+- Agent API on a Unix socket or loopback only: the dashboard's address answers
+  404 for it.
 - Public ports: 22 (keys only), 80, 443.
 - Passkey login for the single owner (user verification required, bound to the
   dashboard's address); sessions end after 7 idle days or 30 in all. The first
   passkey needs a one-time link printed on the server. API tokens for the CLI; a
   dashboard session does not open the API.
-- Secrets AES-256-GCM encrypted at rest; master key and backup password kept offline by the owner.
+- Secrets AES-256-GCM encrypted at rest, the environment in stored plans and of
+  adopted containers included; master key and backup password kept offline by the
+  owner. Two exceptions: the containers of a hand-written `plan.json` keep their
+  `env` as written, and while Zyphron's own server is being released plans are
+  stored as its previous version reads them, and sealed when the release ends.
 - Webhook HMAC, cross-origin requests refused (also from projects' own
   subdomains), a content security policy without inline code, audit log of every human and automatic action.
 - Least-privilege tokens: DNS provider (one zone, DNS only, sealed at rest and

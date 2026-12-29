@@ -35,8 +35,9 @@ const (
 type Rebooter struct {
 	RT        runtime.Runtime
 	StatePath string
-	Needed    func() bool   // an update waits for a restart
-	Busy      func() string // what must not be cut off, in words ("" for nothing)
+	Needed    func() bool                        // an update waits for a restart
+	Serves    func(service, release string) bool // whether that version is the live one
+	Busy      func() string                      // what must not be cut off, in words ("" for nothing)
 	Now       func() time.Time
 	BootID    func() string
 	Reboot    func(ctx context.Context) error
@@ -247,6 +248,8 @@ func (r *Rebooter) returned(ctx context.Context, now time.Time) []release.Event 
 		case i < 0:
 			// Replaced or removed since: the plan's business. One nobody but
 			// Docker knew cannot vanish by a restart.
+		case cs[i].Labels[LabelRelease] != "" && r.Serves != nil && !r.Serves(cs[i].Labels[LabelService], cs[i].Labels[LabelRelease]):
+			// A version that was replaced, kept warm for a while and stopped.
 		default:
 			missing = append(missing, name)
 			if cs[i].Labels[runtime.LabelManaged] != "true" { // those the agent starts anyway

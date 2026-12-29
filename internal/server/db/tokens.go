@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
 
 // Token kinds.
@@ -92,6 +93,18 @@ func (d *DB) RevokeOwnerToken(ctx context.Context, id int64) (bool, error) {
 	return tag.RowsAffected() > 0, err
 }
 
+// RevokeTokenID disables a token of any kind and returns its kind; "" when
+// there is none with this id. For the owner on the server itself: whoever used
+// it is refused from now on, the agent included.
+func (d *DB) RevokeTokenID(ctx context.Context, id int64) (string, error) {
+	var kind string
+	err := d.pool.QueryRow(ctx, "update tokens set revoked_at = now() where id = $1 and revoked_at is null returning kind", id).Scan(&kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return kind, err
+}
+
 // RevokeToken disables a token.
 func (d *DB) RevokeToken(ctx context.Context, plain string) error {
 	sum := sha256.Sum256([]byte(plain))
@@ -99,8 +112,11 @@ func (d *DB) RevokeToken(ctx context.Context, plain string) error {
 	return err
 }
 
-// RecordAgentStatus stores the agent's latest report (by when it was observed).
+// RecordAgentStatus stores the agent's latest report (by when it was observed),
+// without the adopted containers: they come with their environment, and
+// RecordAdopted keeps what is needed of them.
 func (d *DB) RecordAgentStatus(ctx context.Context, s plan.Status) error {
+	s.Adopted = nil
 	body, err := json.Marshal(s)
 	if err != nil {
 		return err
@@ -148,9 +164,11 @@ func (d *DB) WatchLastSeen(ctx context.Context) (time.Time, bool, error) {
 }
 
 // SwapWatchHeartbeat stores the watcher's latest heartbeat (its probe
-// results) and returns the one it replaced (nil before the first). The old
+// results) in place of the one before (nil for the first). The old
 // row is locked, so two heartbeats at once each see the other's or the older.
-func (d *DB) SwapWatchHeartbeat(ctx context.Context, body []byte) ([]byte, error) {
+// events makes what is to be recorded with it from the old one, and the new events
+// are returned.
+func (d *DB) SwapWatchHeartbeat(ctx context.Context, body []byte, events func(prev []byte) []release.Event) ([]release.Event, error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -165,7 +183,11 @@ func (d *DB) SwapWatchHeartbeat(ctx context.Context, body []byte) ([]byte, error
 		on conflict (id) do update set body = excluded.body, received_at = now()`, body); err != nil {
 		return nil, err
 	}
-	return prev, tx.Commit(ctx)
+	fresh, err := insertEvents(ctx, tx, events(prev))
+	if err != nil {
+		return nil, err
+	}
+	return fresh, tx.Commit(ctx)
 }
 
 func (d *DB) lastSeen(ctx context.Context, q string) (time.Time, bool, error) {

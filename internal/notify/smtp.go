@@ -61,9 +61,11 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 	if err != nil {
 		return fmt.Errorf("smtp: %w", err)
 	}
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(dl)
+	dl, ok := ctx.Deadline()
+	if !ok { // a server that says nothing must not hold the caller for ever
+		dl = time.Now().Add(time.Minute)
 	}
+	_ = conn.SetDeadline(dl)
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
 		_ = conn.Close()

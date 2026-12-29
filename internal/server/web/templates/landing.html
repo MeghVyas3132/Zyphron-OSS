@@ -1,104 +1,109 @@
-{{define "title"}}Zyphron – the smart SRE for people who don’t have one{{end}}
-{{define "head"}}<meta name="description" content="Zyphron runs your apps on your own Linux server. A release can start with a small share of your visitors, and is taken back if it does worse than the version already live.">
-<meta property="og:title" content="Bad deploys turn back on their own">
-<meta property="og:description" content="Zyphron runs, watches and repairs the apps on your Linux server, with releases that judge themselves.">
+{{define "title"}}Zyphron – sleep through the bad deploy{{end}}
+{{define "head"}}<meta name="description" content="Zyphron runs your apps on your own Linux server and watches them all night. A release that does worse than the one before it is taken back, and you read about it in the morning.">
+<meta property="og:title" content="Sleep through the bad deploy">
+<meta property="og:description" content="Zyphron deploys, watches and repairs the apps on your own Linux server, by rules you can read. Open source.">
 <script src="{{asset "landing.js"}}" defer></script>{{end}}
 {{define "body"}}<body class="landing">
 <a class="skip" href="#main">Skip to the page</a>
+<div class="sky">
 <header class="bar">
   <a class="wordmark" href="/" translate="no">{{template "mark"}}Zyphron</a>
-  <nav aria-label="Site"><a href="#today">What works today</a><a href="#install">Install</a><a href="https://github.com/MeghVyas3132/Zyphron-OSS">GitHub</a><a class="login" href="/login">Log in</a></nav>
+  <nav aria-label="Site"><a class="wide" href="#rules">Its rules</a><a class="wide" href="#today">What works today</a><a href="https://github.com/MeghVyas3132/Zyphron-OSS">GitHub</a><a class="login" href="/login">Log in</a></nav>
 </header>
+<div class="hero">
+  <h1>Sleep through the bad deploy</h1>
+  <div><p>Zyphron runs your apps on your own server and watches them all night. When a release does worse than the one before it, Zyphron takes it back. You read about it in the morning.</p>
+  <p class="links"><a class="button" href="#install">Put it on a server</a><a class="button quiet" href="https://github.com/MeghVyas3132/Zyphron-OSS">Read the code</a></p></div>
+</div>
+</div>
 <main id="main">
-<section class="hero tiles">
-  <div class="hero-text">
-    <h1>Bad deploys turn back on their own</h1>
-    <p>Zyphron runs your apps on your own Linux server. A release can start with a small share of your visitors. If it does worse than the version already live, it is taken back.</p>
-  </div>
-  <div class="sim" id="sim">
-    <div class="sim-board">
-      <svg id="sim-track" role="img" aria-label="Two tracks. Visitors reach the live version on the upper one; a set of points sends a share of them to the new version on the lower one."></svg>
-      <div class="sim-plate" id="plate-live"><b id="live-name">v41</b><span id="live-share">100% of visitors</span></div>
-      <div class="sim-plate" id="plate-new" data-mode="empty"><b id="new-name">Next release</b><span id="new-share">Nothing here yet</span></div>
-    </div>
-    <div class="sim-desk">
-      <div class="sim-buttons">
-        <button type="button" class="button" id="send-bad">Send a broken release</button>
-        <button type="button" class="button quiet" id="send-good">Send a good one</button>
-        <button type="button" class="button quiet" id="sim-pause" aria-pressed="false">Pause</button>
-      </div>
-      <div class="register"><table><caption>What Zyphron writes down</caption><tbody id="register" aria-live="polite"><tr><td>v41</td><td>Live. Send a release to see it judged.</td></tr></tbody></table></div>
-      <p class="small">A simulation, sped up. The steps and limits are the agent’s real defaults: 5, 25, 50, then 100% of visitors, and back if server errors pass 1% or twice the live version’s.</p>
-    </div>
-  </div>
-</section>
-
-<section class="push">
-  <h2>You push. The rest is a line with five stops.</h2>
-  <ol class="stops">
-    <li><h3>Push</h3><p>To your deploy branch on GitHub. There is no workflow file to write.</p></li>
-    <li><h3>Test</h3><p>Your own test suite runs. If it fails, the line ends here and nothing ships.</p></li>
-    <li><h3>Build</h3><p>From your Dockerfile, or from the framework Zyphron finds, without root.</p></li>
-    <li><h3>Prove</h3><p>As a canary, the new version takes real visitors next to the live one, 5% at first.</p></li>
-    <li><h3>Live</h3><p>It takes over. If it goes wrong in the minutes after, it is taken back.</p></li>
+<section class="night" id="night" aria-labelledby="night-title">
+  <h2 id="night-title" class="unseen">One night on a server with Zyphron</h2>
+  <div class="ribbon"><svg class="night-h" viewBox="0 0 1000 170" preserveAspectRatio="none" aria-hidden="true"><g class="ghost"><rect x="-600" y="47" width="601" height="66"/><rect x="999" y="42" width="601" height="76"/><path d="M0 47C10 47.3 38.3 47.8 60 49C81.7 50.2 106.7 52.2 130 54C153.3 55.8 171.7 58.3 200 60C228.3 61.7 266.7 63.2 300 64C333.3 64.8 363.3 64.5 400 65C436.7 65.5 480 66.6 520 67C560 67.4 603.3 67.7 640 67.5C676.7 67.3 708.3 67.2 740 66C771.7 64.8 801.7 62.5 830 60C858.3 57.5 881.7 54 910 51C938.3 48 985 43.5 1000 42L1000 118C985 116.5 938.3 112 910 109C881.7 106 858.3 102.5 830 100C801.7 97.5 771.7 95.2 740 94C708.3 92.8 676.7 92.7 640 92.5C603.3 92.3 560 92.6 520 93C480 93.4 436.7 94.5 400 95C363.3 95.5 333.3 95.2 300 96C266.7 96.8 228.3 98.3 200 100C171.7 101.7 153.3 104.2 130 106C106.7 107.8 81.7 109.8 60 111C38.3 112.2 10 112.7 0 113Z"/></g><g class="lit"><rect class="flow" x="-600" y="47" width="601" height="66"/><path class="flow" d="M0 47C10 47.3 38.3 47.8 60 49C81.7 50.2 106.7 52.2 130 54C153.3 55.8 171.7 58.3 200 60C228.3 61.7 266.7 63.2 300 64C333.3 64.8 363.3 64.5 400 65C436.7 65.5 480 66.6 520 67C560 67.4 603.3 67.7 640 67.5C676.7 67.3 708.3 67.2 740 66C771.7 64.8 801.7 62.5 830 60C858.3 57.5 881.7 54 910 51C938.3 48 985 43.5 1000 42L1000 118C985 116.5 938.3 112 910 109C881.7 106 858.3 102.5 830 100C801.7 97.5 771.7 95.2 740 94C708.3 92.8 676.7 92.7 640 92.5C603.3 92.3 560 92.6 520 93C480 93.4 436.7 94.5 400 95C363.3 95.5 333.3 95.2 300 96C266.7 96.8 228.3 98.3 200 100C171.7 101.7 153.3 104.2 130 106C106.7 107.8 81.7 109.8 60 111C38.3 112.2 10 112.7 0 113Z"/><path class="new" d="M206 90C230 90 236 142 268 142H330"/><path class="new bad" d="M330 142H352C384 142 384 88 408 86"/></g></svg><svg class="night-v" viewBox="0 0 96 1000" preserveAspectRatio="none" aria-hidden="true"><g class="ghost"><path d="M15 0C15.3 10 15.8 38.3 17 60C18.2 81.7 20.2 106.7 22 130C23.8 153.3 26.3 171.7 28 200C29.7 228.3 31.2 266.7 32 300C32.8 333.3 32.5 363.3 33 400C33.5 436.7 34.6 480 35 520C35.4 560 35.7 603.3 35.5 640C35.3 676.7 35.2 708.3 34 740C32.8 771.7 30.5 801.7 28 830C25.5 858.3 22 881.7 19 910C16 938.3 11.5 985 10 1000L86 1000C84.5 985 80 938.3 77 910C74 881.7 70.5 858.3 68 830C65.5 801.7 63.2 771.7 62 740C60.8 708.3 60.7 676.7 60.5 640C60.3 603.3 60.6 560 61 520C61.4 480 62.5 436.7 63 400C63.5 363.3 63.2 333.3 64 300C64.8 266.7 66.3 228.3 68 200C69.7 171.7 72.2 153.3 74 130C75.8 106.7 77.8 81.7 79 60C80.2 38.3 80.7 10 81 0Z"/></g><g class="lit"><path class="flow" d="M15 0C15.3 10 15.8 38.3 17 60C18.2 81.7 20.2 106.7 22 130C23.8 153.3 26.3 171.7 28 200C29.7 228.3 31.2 266.7 32 300C32.8 333.3 32.5 363.3 33 400C33.5 436.7 34.6 480 35 520C35.4 560 35.7 603.3 35.5 640C35.3 676.7 35.2 708.3 34 740C32.8 771.7 30.5 801.7 28 830C25.5 858.3 22 881.7 19 910C16 938.3 11.5 985 10 1000L86 1000C84.5 985 80 938.3 77 910C74 881.7 70.5 858.3 68 830C65.5 801.7 63.2 771.7 62 740C60.8 708.3 60.7 676.7 60.5 640C60.3 603.3 60.6 560 61 520C61.4 480 62.5 436.7 63 400C63.5 363.3 63.2 333.3 64 300C64.8 266.7 66.3 228.3 68 200C69.7 171.7 72.2 153.3 74 130C75.8 106.7 77.8 81.7 79 60C80.2 38.3 80.7 10 81 0Z"/><path class="new" d="M56 206C56 226 88 232 88 262V330"/><path class="new bad" d="M88 330V346C88 384 56 380 56 408"/></g></svg><span class="cursor" aria-hidden="true"><output id="clock">02:16</output></span>
+  <input type="range" id="scrub" min="0" max="1000" value="1000" step="1" aria-label="Move through the night" hidden></div>
+  <ol class="log">
+    <li><time>22:00</time><h3>You go to bed</h3><p>Version 41 of the shop is live and serves everyone.</p></li>
+    <li data-mode="wait"><time>02:14</time><h3>Version 42 goes out</h3><p>A dependency update passed its tests. It gets 5% of the visitors first.</p></li>
+    <li data-mode="stop"><time>02:16</time><h3>Version 42 comes back</h3><p>4.2% of its requests failed. The limit is 1%. Everyone is on version 41 again.</p></li>
+    <li data-mode="go"><time>04:41</time><h3>A limit goes up</h3><p>The mailer ran out of memory three times in half an hour. It gets 384&nbsp;MB instead of 256.</p></li>
+    <li><time>07:00</time><h3>You wake up</h3><p>Two emails say what happened, with the numbers. The shop never closed.</p></li>
   </ol>
-  <p class="push-pr">Open a pull request instead and it gets its own address, such as <code>pr-42-shop.your-domain</code>, until you close it.</p>
+  <p class="night-note"><button type="button" class="linkish" id="again" hidden>Play the night again</button> The night is invented. The rules in it are Zyphron’s real defaults.</p>
 </section>
 
-<section class="off tiles">
+<section class="rules" id="rules">
+  <div class="lead"><h2>Rules you can read, not an AI on call</h2>
+  <p>Every decision comes from a short list of limits, and you can change the ones that matter to you. If you connect a language model, it can explain an incident in plain words. It cannot touch anything.</p></div>
+  <table><thead><tr><th scope="col">When</th><th scope="col">Zyphron</th></tr></thead><tbody>
+    <tr><th scope="row">More than 1% of a new version’s requests fail, and more than twice as many as before</th><td>Sends everyone back to the old version, which is still running</td></tr>
+    <tr><th scope="row">A new version is clearly slower: by half, plus a tenth of a second</th><td>Does the same</td></tr>
+    <tr><th scope="row">An app does not answer for a minute</th><td>Restarts it, up to three times, then calls for you</td></tr>
+    <tr><th scope="row">An app runs out of memory three times in half an hour</th><td>Raises its limit by half, if the server has room</td></tr>
+    <tr><th scope="row">Its copies use over 70% of their CPU for two minutes</th><td>Starts more, up to the number you allow, and stops them after ten quiet minutes</td></tr>
+    <tr><th scope="row">A certificate has two weeks left and was not renewed</th><td>Tells you while there is time</td></tr>
+    <tr><th scope="row">A week has passed</th><td>Restores a backup, to know that it can</td></tr>
+  </tbody></table>
+</section>
+
+<section class="board-shot">
+  <div class="lead"><h2>Your whole server on one board</h2>
+  <p>Each app is one line: the last 24 hours of its visitors, red where they got errors, and a fork at the end while a release is being judged. Push to GitHub and a line moves. You name the address, and HTTPS is already there.</p></div>
+  <picture><source srcset="{{asset "board-dark.webp"}}" media="(prefers-color-scheme: dark)"><img src="{{asset "board.webp"}}" width="2240" height="1044" loading="lazy" alt="The Zyphron dashboard. Six apps in three projects, each with a ribbon of its last 24 hours. A release of one app is being tried on 5% of its visitors."></picture>
+</section>
+
+<section class="off">
   <div class="off-text"><h2>Turn Zyphron off. Your visitors won’t notice.</h2>
-  <p>Visitors go through Caddy straight to your apps, never through Zyphron’s server. A small agent on the machine holds the last instructions and keeps carrying them out. If the dashboard is down in the middle of a bad release, the release still turns back.</p></div>
-  <figure><svg class="off-map" viewBox="0 0 640 240" role="img" aria-label="Visitors reach Caddy and then your apps on a lit track. Zyphron’s server sits on an unlit siding joined to the agent.">
-    <path class="bed" d="M0 60H640"/><path class="lamps" data-mode="lit" d="M6 60H640"/>
-    <path class="bed" d="M300 60 380 180H640"/><path class="lamps" data-mode="off" d="M306 69 380 180H640"/>
-    <g class="stop"><circle cx="160" cy="60" r="13"/><circle cx="480" cy="60" r="13"/><circle cx="380" cy="180" r="13"/><circle cx="560" cy="180" r="13" class="is-off"/></g>
-    <g class="label"><text x="4" y="30">Visitors</text><text x="160" y="104" text-anchor="middle">Caddy</text><text x="480" y="30" text-anchor="middle">Your apps</text><text x="380" y="224" text-anchor="middle">Agent</text><text x="560" y="224" text-anchor="middle">Zyphron, off</text></g>
-  </svg></figure>
+  <p>Visitors reach your apps through Caddy, never through Zyphron’s server. A small agent on the machine holds the last instructions and keeps carrying them out. If the dashboard is down in the middle of a bad release, the release still comes back.</p></div>
+  <div class="off-demo"><label class="off-switch"><input type="checkbox" role="switch" checked><span>Zyphron’s server</span></label>
+  <svg viewBox="0 0 640 230" role="img" aria-label="Visitors flow through Caddy to your apps. Zyphron’s server is joined to the agent by a thin line of its own, away from the visitors.">
+    <path class="flow" d="M0 46C160 46 200 40 320 40S520 30 640 30V94C520 94 440 84 320 84S160 78 0 78Z"/>
+    <path class="flow-dash" d="M0 62H640"/>
+    <path class="wire" d="M320 84V168H470"/>
+    <circle cx="320" cy="168" r="9" class="agent"/><rect x="470" y="142" width="170" height="52" rx="12" class="box"/>
+    <g><text x="0" y="24">Visitors</text><text x="320" y="24" text-anchor="middle">Caddy</text><text x="640" y="16" text-anchor="end">Your apps</text><text x="320" y="206" text-anchor="middle">Agent</text><text x="555" y="174" text-anchor="middle" class="box-on">Dashboard</text><text x="555" y="174" text-anchor="middle" class="box-off">Off</text></g>
+  </svg></div>
 </section>
 
 <section class="move">
   <div><h2>Move in while everything is running</h2>
-  <p>Already have a server full of Docker Compose projects? Zyphron reads what is running, starts each web service again beside the old one, and moves its visitors over. Databases stay exactly where they are. They are adopted, backed up and watched, and never restarted.</p></div>
-  <div class="move-proof">
-    <pre><code>zyphron import compose shop --into shop
+  <p>Your server is already full of Docker Compose projects? Zyphron reads what runs there, starts each web service again beside the old one, and moves its visitors over. Databases stay where they are. They are adopted, backed up and watched, and never restarted.</p></div>
+  <div><pre><code>zyphron import compose shop --into shop
 zyphron import compose shop --into shop --apply</code></pre>
-    <p>The first command only shows the plan.</p>
-    <p>In our rehearsal, a whole server moved in under constant load. It served <b>18,648 requests and failed none</b>, and its database never restarted. <a href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/test/rehearsal/migration.sh">Read the rehearsal script</a></p>
-  </div>
+    <p>The first command only shows the plan. In our rehearsal a whole server moved in under constant load: 18,648 requests, none failed. <a href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/test/rehearsal/migration.sh">Read the rehearsal</a></p></div>
 </section>
 
 <section class="today" id="today">
   <h2>What works today, and what doesn’t yet</h2>
   <div class="ledger">
     <div><h3>Built and tested</h3><ul>
-      <li>Canary, blue-green and rolling releases that roll back on errors or slowness</li>
-      <li>Tests, builds and previews for every push and pull request</li>
-      <li>HTTPS for your own domains, once their DNS points here</li>
-      <li>Encrypted backups to another place, restored on a schedule to prove they work</li>
-      <li>Cron jobs, volumes, memory limits that rise after a crash</li>
-      <li>Emails that give the reason: the error rate, the limit, the release</li>
-      <li>Incidents with timelines, and a weekly report</li>
-      <li>A second machine that checks your sites from outside</li>
-      <li>Zyphron releasing itself, and taking itself back</li>
+      <li>Canary, blue-green and rolling releases that take themselves back</li>
+      <li>Tests, builds and preview addresses for every push and pull request</li>
+      <li>HTTPS and addresses, for your own domains too</li>
+      <li>More copies under load, and limits that follow what an app needs</li>
+      <li>Encrypted backups somewhere else, with restores that are tried</li>
+      <li>Incidents with timelines, error budgets, reports, a public status page</li>
+      <li>Charts and log search, and Grafana with one switch</li>
+      <li>Load and failure drills, when you ask for them</li>
+      <li>Updates of Zyphron itself, taken back if they do not work</li>
     </ul></div>
-    <div><h3>Planned</h3><ul class="planned">
-      <li>More copies when an app is busy, fewer when it is quiet</li>
-      <li>Error budgets, log search and a status page</li>
-      <li>Traces, load tests and chaos tests</li>
-      <li>Up to five servers, with one to fail over to</li>
+    <div><h3>Not yet</h3><ul>
+      <li>Up to five servers in one dashboard</li>
+      <li>A second server that takes over</li>
       <li>Rebuilding a whole server from its backups with one command</li>
     </ul></div>
   </div>
 </section>
 
-<section class="install tiles" id="install">
-  <div><h2>One binary on a server you own</h2>
-  <p>Ubuntu 22.04 or 24.04, or Debian 12 or 13, with Docker. ARM and x86. 2&nbsp;GB of memory is enough to deploy images, 4&nbsp;GB to build them too. It sends no telemetry.</p></div>
-  <div><p>The first release isn’t out yet. Until it is, build from source:</p>
-    <pre><code>git clone https://github.com/MeghVyas3132/Zyphron-OSS
-cd Zyphron-OSS && make build</code></pre>
-    <p class="links"><a class="button" href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/docs/INSTALL.md">Read the install guide</a><a class="button quiet" href="https://github.com/MeghVyas3132/Zyphron-OSS">See the code</a></p></div>
+<section class="install" id="install">
+  <div><h2>One program on a server you own</h2>
+  <p>Ubuntu 22.04 or 24.04, or Debian 12 or 13, with Docker, on ARM or x86. 2&nbsp;GB of memory is enough to run images, 4&nbsp;GB to build them too. It sends no telemetry.</p></div>
+  <div><pre><code>curl -fsSLO \
+  https://raw.githubusercontent.com/MeghVyas3132/Zyphron-OSS/main/install.sh
+sh install.sh --dry-run
+sudo sh install.sh</code></pre>
+    <p>The dry run lists what it would do and changes nothing.</p>
+    <p class="links"><a class="button" href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/docs/INSTALL.md">Read the install guide</a></p></div>
 </section>
 </main>
-<footer class="foot"><p>Zyphron is open source under the Apache License 2.0. Every feature is in it; there is no paid edition.</p><p><a href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/docs/ROADMAP.md">Roadmap</a><a href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/SECURITY.md">Report a security problem</a><a href="/login">Log in</a></p></footer>
+<footer class="foot"><p>Open source under the Apache License 2.0. Every feature is in it; there is no paid edition.</p><p><a href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/docs/ROADMAP.md">Roadmap</a><a href="https://github.com/MeghVyas3132/Zyphron-OSS/blob/main/SECURITY.md">Report a security problem</a><a href="/login">Log in</a></p></footer>
 </body>{{end}}

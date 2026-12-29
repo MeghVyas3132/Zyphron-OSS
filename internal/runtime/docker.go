@@ -35,8 +35,12 @@ type Docker struct {
 
 	// OnPull, when set, is told of every image fetched.
 	OnPull func(image string)
+	// OnUse is told of the image of every job.
+	OnUse func(image string)
 
 	callTimeout time.Duration // how long Docker may take to answer (default 30 s)
+
+	ended sync.Map // container id -> when Signal killed it
 
 	logMu     sync.Mutex
 	logDriver string // the daemon's default log driver, once known
@@ -146,7 +150,7 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 	}
 	if c.Health != nil {
 		cfg.Healthcheck = &container.HealthConfig{
-			Test:     c.Health.Cmd,
+			Test:     healthTest(c.Health.Cmd),
 			Interval: time.Duration(c.Health.IntervalS) * time.Second,
 			Timeout:  time.Duration(c.Health.TimeoutS) * time.Second,
 			Retries:  c.Health.Retries,
@@ -269,6 +273,9 @@ func (d *Docker) Signal(ctx context.Context, id, signal string) error {
 	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return fmt.Errorf("inspect %s: %w", id, err)
+	}
+	if signal == "KILL" {
+		d.ended.Store(res.Container.ID, time.Now()) // before it dies, or its death is taken for an OOM kill
 	}
 	if st := res.Container.State; st != nil && signalProcess(st.Pid, res.Container.ID, signal) {
 		return nil
@@ -539,4 +546,13 @@ func (d *Docker) DataRoot(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return res.Info.DockerRootDir, nil
+}
+
+// healthTest is a health check's command as Docker wants it: it runs none that
+// does not begin with one of its words, and does not say so.
+func healthTest(cmd []string) []string {
+	if len(cmd) == 0 || cmd[0] == "CMD" || cmd[0] == "CMD-SHELL" || cmd[0] == "NONE" {
+		return cmd
+	}
+	return append([]string{"CMD"}, cmd...)
 }

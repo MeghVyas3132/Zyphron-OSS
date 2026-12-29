@@ -124,7 +124,7 @@ func newIncidentsCmd() *cobra.Command {
 			} else if i.EndedAt != nil {
 				state = "over after " + ops.Span(i.Took(time.Now()))
 			}
-			_, _ = fmt.Fprintf(w, "%s  %s  %s, %s\n    %s\n", i.StartedAt.Local().Format("2006-01-02 15:04"), i.Name(), i.Kind, state, i.Message)
+			_, _ = fmt.Fprintf(w, "%-5d %s  %s  %s, %s\n    %s\n", i.ID, i.StartedAt.Local().Format("2006-01-02 15:04"), i.Name(), i.Kind, state, i.Message)
 			if timeline {
 				for _, e := range i.Events {
 					_, _ = fmt.Fprintf(w, "      %s  %-28s %s\n", e.At.Local().Format("01-02 15:04:05"), e.Kind, e.Message)

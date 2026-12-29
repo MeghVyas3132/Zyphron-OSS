@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} – Zyphron</title>
 <link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
-<link rel="preload" href="/static/fonts/national-park.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{asset "app.css"}}">
 <script src="{{asset "theme.js"}}"></script>
 <script src="{{asset "app.js"}}" defer></script>
@@ -15,14 +15,11 @@
 <header class="topbar">
   <a class="wordmark" href="/app/" translate="no">{{template "mark"}}Zyphron</a>
   <nav aria-label="Dashboard">
-    <a href="/app/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a>
-    {{if not .Lite}}<a href="/app/runs"{{if eq .Nav "runs"}} aria-current="page"{{end}}>Runs</a>{{end}}
-    <a href="/app/server"{{if eq .Nav "machine"}} aria-current="page"{{end}}>Server</a>
-    <a href="/app/backups"{{if eq .Nav "backups"}} aria-current="page"{{end}}>Backups</a>
-    <a href="/app/incidents"{{if eq .Nav "incidents"}} aria-current="page"{{end}}>Incidents</a>
-    <a href="/app/activity"{{if eq .Nav "activity"}} aria-current="page"{{end}}>Activity</a>
-    {{if .Ask}}<a href="/app/ask"{{if eq .Nav "ask"}} aria-current="page"{{end}}>Ask</a>{{end}}
-    <a href="/app/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>
+    <a href="/app/"{{if eq .Nav "overview"}} aria-current="true"{{end}}>Apps</a>
+    <a href="/app/activity"{{if eq .Nav "activity"}} aria-current="true"{{end}}>Activity</a>
+    <a href="/app/server"{{if eq .Nav "machine"}} aria-current="true"{{end}}>Server</a>
+    {{if .Ask}}<a href="/app/ask"{{if eq .Nav "ask"}} aria-current="true"{{end}}>Ask</a>{{end}}
+    <a href="/app/settings"{{if eq .Nav "settings"}} aria-current="true"{{end}}>Settings</a>
   </nav>
   <form method="post" action="/app/logout"><button class="btn" data-variant="ghost" data-size="sm">Log out</button></form>
 </header>

@@ -32,47 +32,42 @@ type Verdict struct {
 // seen make a breach certain.
 func Judge(p plan.ReleasePolicy, stable, candidate metrics.Stats, waited time.Duration) Verdict {
 	limit, limitText := p.MaxErrorRate, pct(p.MaxErrorRate)
-	if stable.Requests > 0 {
-		if rel := p.ErrorRateFactor * stable.ErrorRate; rel > limit {
-			limit = rel
-		}
-		limitText = fmt.Sprintf("max(%s, %g×%s)", pct(p.MaxErrorRate), p.ErrorRateFactor, pct(stable.ErrorRate))
-	} else {
-		limitText += " (stable has no traffic)"
+	if rel := p.ErrorRateFactor * stable.ErrorRate; stable.Requests > 0 && rel > limit {
+		limit, limitText = rel, fmt.Sprintf("%s (%g times the old version's %s)", pct(rel), p.ErrorRateFactor, pct(stable.ErrorRate))
 	}
 
 	if candidate.Requests < p.MinSamples {
 		// Even if every further request a step needs (MinRequests) succeeded, the
 		// rate would be over the limit: no need to wait.
 		if need := max(p.MinSamples, p.MinRequests); need > 0 && float64(candidate.Errors5xx)/float64(need) > limit {
-			return Verdict{Breach, fmt.Sprintf("candidate 5xx %d of %d requests already exceeds %s of the %d a step needs",
-				candidate.Errors5xx, candidate.Requests, limitText, need)}
+			return Verdict{Breach, fmt.Sprintf("%d of the first %d requests to the new version failed with a server error; of the %d a step needs, at most %s may",
+				candidate.Errors5xx, candidate.Requests, need, limitText)}
 		}
 		if waited < p.LowTrafficWait.D() {
-			return Verdict{Wait, fmt.Sprintf("%d of %d requests needed after %s; waiting up to %s",
+			return Verdict{Wait, fmt.Sprintf("%d of the %d requests needed after %s; waiting up to %s",
 				candidate.Requests, p.MinSamples, waited.Round(time.Second), p.LowTrafficWait.D())}
 		}
 		if candidate.ErrorRate > limit {
-			return Verdict{Breach, fmt.Sprintf("low traffic, but candidate 5xx %s > %s over %d requests",
+			return Verdict{Breach, fmt.Sprintf("%s of requests to the new version failed with a server error, the limit is %s (%d requests, little traffic)",
 				pct(candidate.ErrorRate), limitText, candidate.Requests)}
 		}
-		return Verdict{PromoteOnHealth, fmt.Sprintf("only %d requests in %s (fewer than %d): promoting on health checks alone",
+		return Verdict{PromoteOnHealth, fmt.Sprintf("only %d requests in %s, fewer than %d: going on because its health checks pass",
 			candidate.Requests, waited.Round(time.Second), p.MinSamples)}
 	}
 
 	if candidate.Errors5xx > 1 && candidate.ErrorRate > limit { // one error is noise
-		return Verdict{Breach, fmt.Sprintf("candidate 5xx %s > %s over %d requests",
+		return Verdict{Breach, fmt.Sprintf("%s of requests to the new version failed with a server error, the limit is %s (%d requests)",
 			pct(candidate.ErrorRate), limitText, candidate.Requests)}
 	}
 	if stable.Requests > 0 && stable.P95 > 0 {
 		maxP95 := time.Duration(p.P95Factor*float64(stable.P95)) + time.Duration(p.P95SlackMS)*time.Millisecond
 		if candidate.P95 > maxP95 {
-			return Verdict{Breach, fmt.Sprintf("candidate p95 %s > %s (%g×%s + %dms)",
+			return Verdict{Breach, fmt.Sprintf("95%% of requests to the new version took up to %s, the limit is %s (%g times the old version's %s, plus %d ms)",
 				candidate.P95.Round(time.Millisecond), maxP95.Round(time.Millisecond), p.P95Factor,
 				stable.P95.Round(time.Millisecond), p.P95SlackMS)}
 		}
 	}
-	return Verdict{Continue, fmt.Sprintf("candidate 5xx %s (limit %s), p95 %s (stable %s) over %d requests",
+	return Verdict{Continue, fmt.Sprintf("%s server errors (limit %s), 95%% answered within %s (old version: %s), %d requests",
 		pct(candidate.ErrorRate), limitText, candidate.P95.Round(time.Millisecond),
 		stable.P95.Round(time.Millisecond), candidate.Requests)}
 }

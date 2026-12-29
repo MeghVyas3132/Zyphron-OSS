@@ -16,14 +16,14 @@ type Stats struct {
 	Requests  int
 	Errors5xx int
 	ErrorRate float64       // Errors5xx / Requests, 0 with no requests
-	P95       time.Duration // nearest-rank 95th percentile, 0 with no requests
+	P95       time.Duration // nearest-rank 95th percentile, 0 with no requests; streams have no part in it
 }
 
 // point is a sample as kept: the upstream is the map's key.
 type point struct {
-	at     int64 // Unix nanoseconds
-	took   time.Duration
-	failed bool // 5xx
+	at     int64         // Unix nanoseconds
+	took   time.Duration // negative: a stream
+	failed bool          // 5xx
 }
 
 // series is one upstream's samples, oldest first (nearly: log lines can swap).
@@ -60,7 +60,11 @@ func (w *Window) Add(s Sample) {
 		l = &series{tidyAt: 1024}
 		w.by[s.Upstream] = l
 	}
-	l.points = append(l.points, point{at: s.At.UnixNano(), took: s.Duration, failed: s.Status >= 500})
+	p := point{at: s.At.UnixNano(), took: s.Duration, failed: s.Status >= 500}
+	if s.Stream {
+		p.took = -1
+	}
+	l.points = append(l.points, p)
 	if len(l.points) >= l.tidyAt {
 		l.tidy(cut)
 	}
@@ -122,7 +126,9 @@ func (w *Window) Stats(upstreams []string, since time.Time) Stats {
 			if p.failed {
 				st.Errors5xx++
 			}
-			durs = append(durs, p.took)
+			if p.took >= 0 {
+				durs = append(durs, p.took)
+			}
 		}
 	}
 	w.mu.Unlock()
@@ -130,7 +136,9 @@ func (w *Window) Stats(upstreams []string, since time.Time) Stats {
 		return st
 	}
 	st.ErrorRate = float64(st.Errors5xx) / float64(st.Requests)
-	slices.Sort(durs)
-	st.P95 = durs[int(math.Ceil(0.95*float64(len(durs))))-1]
+	if len(durs) > 0 {
+		slices.Sort(durs)
+		st.P95 = durs[int(math.Ceil(0.95*float64(len(durs))))-1]
+	}
 	return st
 }

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/notify"
@@ -29,6 +30,8 @@ type Probe struct {
 	Status int    `json:"status,omitempty"` // the last answer (0: no answer)
 	MS     int64  `json:"ms"`
 	Error  string `json:"error,omitempty"`
+
+	again bool // it failed twice in this round
 }
 
 // Heartbeat is what the watcher sends the server every round.
@@ -50,7 +53,11 @@ type Watcher struct {
 	From   string
 	To     []string
 	Log    *slog.Logger
+	// Pause: a site that fails at the first look after a start is asked again
+	// after it, before anything is said. The server may know that it is down.
+	Pause time.Duration
 
+	looked      bool
 	targets     []string
 	fails       map[string]int
 	states      map[string]Probe
@@ -60,10 +67,15 @@ type Watcher struct {
 	// told is what the owner has been emailed since the server went down.
 	serverKnows map[string]bool
 	told        map[string]bool
+	emailed     map[string]bool // those of told that an email really said
+	saidDown    bool            // the owner knows that the server is unreachable
 }
 
 // Run does a round every minute until ctx ends.
 func (w *Watcher) Run(ctx context.Context) {
+	if w.Pause == 0 {
+		w.Pause = 10 * time.Second
+	}
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
@@ -93,22 +105,26 @@ func (w *Watcher) Tick(ctx context.Context) {
 		w.fails, w.states = map[string]int{}, map[string]Probe{}
 	}
 	w.loadTargets(ctx)
-	probes := make([]Probe, 0, len(w.targets))
-	for _, u := range w.targets {
-		p := w.probe(ctx, u)
+	probes := w.probeAll(ctx)
+	for i, p := range probes {
+		u := p.URL
 		if p.OK {
 			w.fails[u] = 0
 		} else {
 			w.fails[u]++
+			if p.again {
+				w.fails[u]++
+			}
 		}
 		p.OK = w.fails[u] < 2
 		w.states[u] = p
-		probes = append(probes, p)
+		probes[i] = p
 	}
 	hb := Heartbeat{Probes: probes}
 	if w.serverDown {
-		hb.Emailed = w.told
+		hb.Emailed = w.emailed
 	}
+	knew := w.serverKnows
 	if err := w.call(ctx, http.MethodPost, "/v1/watch/heartbeat", hb, nil); err != nil {
 		w.serverFails++
 		w.logf("heartbeat", err)
@@ -122,19 +138,31 @@ func (w *Watcher) Tick(ctx context.Context) {
 	switch {
 	case w.serverFails >= 2 && !w.serverDown:
 		w.serverDown = true
-		w.mail(ctx, "Zyphron server unreachable", fmt.Sprintf("The watcher could not reach %s twice in a row. "+
-			"Sites are still probed from here; you will get an email when one goes down or comes back, and when the server is reachable again.", w.Server))
+		w.saidDown = false
 	case w.serverFails == 0 && w.serverDown:
 		w.serverDown = false
-		w.mail(ctx, "Zyphron server reachable again", w.Server+" answers the watcher again.")
+		if w.saidDown {
+			w.mail(ctx, "Zyphron server reachable again", w.Server+" answers the watcher again.")
+		}
+		// It hears of a change only when it differs from what it knew before.
+		for _, p := range probes {
+			if said, ok := w.emailed[p.URL]; ok && said != p.OK && knew[p.URL] == p.OK {
+				w.mailSite(ctx, p, "")
+			}
+		}
+	}
+	if w.serverDown && !w.saidDown && (w.mails() || w.serverFails == 2) {
+		w.saidDown = w.mail(ctx, "Zyphron server unreachable", fmt.Sprintf("The watcher could not reach %s twice in a row. "+
+			"Sites are still probed from here; you will get an email when one goes down or comes back, and when the server is reachable again.", w.Server))
 	}
 	if !w.serverDown { // the server raises (and emails) incident.site_down itself
-		w.told = nil
+		w.told, w.emailed = nil, nil
 		return
 	}
 	// The server is down: email every change it has not heard of, including
 	// ones from the rounds whose heartbeats were already lost.
 	if w.told == nil {
+		w.emailed = map[string]bool{}
 		w.told = maps.Clone(w.serverKnows)
 		if w.told == nil {
 			w.told = map[string]bool{}
@@ -145,13 +173,50 @@ func (w *Watcher) Tick(ctx context.Context) {
 		if (seen && was == p.OK) || (!seen && p.OK) {
 			continue
 		}
-		w.told[p.URL] = p.OK
-		state, detail := "down", fmt.Sprintf("last answer: %d %s", p.Status, p.Error)
-		if p.OK {
-			state, detail = "back up", fmt.Sprintf("answered %d in %d ms", p.Status, p.MS)
-		}
-		w.mail(ctx, fmt.Sprintf("%s is %s", p.URL, state), fmt.Sprintf("%s is %s (%s). The Zyphron server is unreachable too.", p.URL, state, detail))
+		switch {
+		case w.mailSite(ctx, p, " The Zyphron server is unreachable too."):
+			w.told[p.URL], w.emailed[p.URL] = p.OK, p.OK
+		case !w.mails(): // the log has it
+			w.told[p.URL] = p.OK
+		} // or again in the next round
 	}
+}
+
+func (w *Watcher) mailSite(ctx context.Context, p Probe, more string) bool {
+	state, detail := "down", fmt.Sprintf("last answer: %d %s", p.Status, p.Error)
+	if p.OK {
+		state, detail = "back up", fmt.Sprintf("answered %d in %d ms", p.Status, p.MS)
+	}
+	return w.mail(ctx, fmt.Sprintf("%s is %s", p.URL, state), fmt.Sprintf("%s is %s (%s).%s", p.URL, state, detail, more))
+}
+
+// probeAll asks every target, a few at a time: sites that hang must not make
+// the heartbeat late.
+func (w *Watcher) probeAll(ctx context.Context) []Probe {
+	out := make([]Probe, len(w.targets))
+	first := !w.looked && len(w.targets) > 0
+	w.looked = w.looked || first
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 16)
+	for i, u := range w.targets {
+		wg.Go(func() {
+			slots <- struct{}{}
+			out[i] = w.probe(ctx, u)
+			<-slots
+			if first && !out[i].OK && w.Pause > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(w.Pause):
+				}
+				if out[i] = w.probe(ctx, u); !out[i].OK {
+					out[i].again = true
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return out
 }
 
 func (w *Watcher) loadTargets(ctx context.Context) {
@@ -229,20 +294,35 @@ func (w *Watcher) client() *http.Client {
 	if w.HTTP != nil {
 		return w.HTTP
 	}
-	return &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+	// A new connection each time, as a visitor makes one: over an open one,
+	// a site whose address, certificate or port is gone still answers.
+	return &http.Client{Timeout: 15 * time.Second, Transport: fresh, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse // a redirect is an answer
 	}}
 }
 
-func (w *Watcher) mail(ctx context.Context, subject, text string) {
-	if w.Mailer == nil || len(w.To) == 0 {
+var fresh = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableKeepAlives = true
+	return t
+}()
+
+func (w *Watcher) mails() bool { return w.Mailer != nil && len(w.To) > 0 }
+
+// mail reports whether the owner was told.
+func (w *Watcher) mail(ctx context.Context, subject, text string) bool {
+	if !w.mails() {
 		w.logf(subject, nil)
-		return
+		return false
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	m := notify.Message{From: w.From, To: slices.Clone(w.To), Subject: "[Zyphron watch] " + subject, Text: text}
 	if err := w.Mailer.Send(ctx, m); err != nil {
 		w.logf("email "+subject, err)
+		return false
 	}
+	return true
 }
 
 func (w *Watcher) logf(what string, err error) {

@@ -52,9 +52,7 @@ func (a *asks) ask(ctx context.Context, q plan.Ask) (plan.Answer, error) {
 		delete(a.open, q.ID)
 		a.mu.Unlock()
 	}()
-	select {
-	case a.queue <- p:
-	default:
+	if !a.push(p) {
 		return plan.Answer{}, errAskBusy
 	}
 	select {
@@ -66,6 +64,33 @@ func (a *asks) ask(ctx context.Context, q plan.Ask) (plan.Answer, error) {
 	case <-ctx.Done():
 		return plan.Answer{}, errAskTimeout
 	}
+}
+
+// push queues p. While the agent is away the queue fills with questions nobody
+// waits for any more: those make room.
+func (a *asks) push(p *ask) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for range cap(a.queue) + 1 {
+		select {
+		case a.queue <- p:
+			return true
+		default:
+		}
+		select {
+		case old := <-a.queue:
+			select {
+			case <-old.gone:
+			default:
+				select {
+				case a.queue <- old:
+				default:
+				}
+			}
+		default:
+		}
+	}
+	return false
 }
 
 // next waits for a question somebody still waits for.

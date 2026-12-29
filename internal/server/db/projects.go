@@ -130,7 +130,7 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 			insert into services (project_id, name, port, replicas, strategy, policy, env, memory_mb, cpus, health_path, release_command, require_tests,
 				preview_pr, preview_of, env_sealed, max_memory_mb, volumes, command, networks, cron, http, no_heal, slo, max_replicas)
 			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24 from projects p where p.name = $1
-			on conflict (project_id, name) do update set port = excluded.port, replicas = excluded.replicas,
+			on conflict (project_id, name) do update set port = excluded.port, port_auto = services.port_auto and excluded.port = services.port, replicas = excluded.replicas,
 				strategy = excluded.strategy, policy = excluded.policy, env = excluded.env, env_sealed = excluded.env_sealed,
 				memory_mb = excluded.memory_mb,
 				cpus = excluded.cpus, health_path = excluded.health_path, release_command = excluded.release_command,
@@ -190,6 +190,10 @@ func newReleaseID() string {
 	return "r" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))[:9]
 }
 
+// routedService is true of a service m that Compile gives an address.
+const routedService = `m.port > 0 and m.preview_pr is null
+	and exists (select 1 from releases r where r.service_id = m.id and r.status in ('promoted', 'releasing'))`
+
 // CreateRelease makes image the service's candidate, released with strategy
 // ("" for the service's own). A release still in progress is superseded; a
 // pending manual action is cleared.
@@ -205,6 +209,14 @@ func (d *DB) CreateRelease(ctx context.Context, project, service, image, strateg
 			return err
 		}
 		if _, err := tx.Exec(ctx, `update services set action = '' where id = $1`, sid); err != nil {
+			return err
+		}
+		// The project's address goes to this service, unless another has it or
+		// should have it (compile's barer).
+		if _, err := tx.Exec(ctx, `update projects p set main_service = coalesce((select m.id from services m where m.project_id = p.id
+				and `+routedService+` order by exists (select 1 from releases r where r.service_id = m.id and r.status = 'promoted') desc, m.id limit 1), s.id)
+			from services s where s.id = $1 and p.id = s.project_id and s.port > 0 and s.preview_pr is null
+				and not exists (select 1 from services m where m.id = p.main_service and `+routedService+`)`, sid); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `insert into releases (id, service_id, image, status, strategy) values ($1, $2, $3, 'releasing', $4)`,
@@ -254,10 +266,10 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 	rows, err := d.pool.Query(ctx, `
 		select p.name, coalesce(p.subdomain, ''), p.cloudflare_proxied, s.id, s.name, s.port, s.replicas, s.strategy, s.policy, coalesce(s.env_sealed, convert_to(s.env::text, 'UTF8')),
 			s.env_sealed is not null, s.memory_mb, s.cpus, s.max_memory_mb, s.stack,
-			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks, s.cron, s.http, s.no_heal, s.slo, s.max_replicas, s.scaled, s.scaled_at, s.learn_since,
+			s.health_path, s.release_command, s.action, s.action_revision, s.require_tests, s.preview_pr, s.preview_of, s.volumes, s.command, s.networks, s.cron, s.http, s.no_heal, s.slo, s.max_replicas, s.scaled, s.scaled_at, s.learn_since, s.created_at,
 			coalesce((select array_agg(r.host order by r.host) from routes r where r.service_id = s.id
 				and r.status in ('verified', 'failing')), '{}'),
-			st.id, st.image, c.id, c.image, c.strategy
+			st.id, st.image, c.id, c.image, c.strategy, coalesce(p.main_service = s.id, false)
 		from projects p
 		left join services s on s.project_id = p.id
 		left join lateral (select id, image from releases where service_id = s.id and status = 'promoted'
@@ -278,10 +290,10 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			port, replicas, memory                                           *int
 			cpus, slo                                                        *float64
 			maxMemory, maxReplicas, scaled                                   *int
-			scaledAt, learnSince                                             *time.Time
+			scaledAt, learnSince, createdAt                                  *time.Time
 			stack                                                            *string
 			policy, env, cmd, volumes, command, networks, cronJSON, httpJSON []byte
-			envSealed                                                        bool
+			envSealed, isMain                                                bool
 			actionRev                                                        *int64
 			requireTests, noHeal                                             *bool
 			previewPR                                                        *int
@@ -290,7 +302,7 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			stableID, stableImage, candID, candImage, candStrategy           *string
 		)
 		if err := rows.Scan(&proj, &subdomain, &cloudflare, &sid, &name, &port, &replicas, &strategy, &policy, &env, &envSealed, &memory, &cpus, &maxMemory, &stack,
-			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &cronJSON, &httpJSON, &noHeal, &slo, &maxReplicas, &scaled, &scaledAt, &learnSince, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy); err != nil {
+			&health, &cmd, &action, &actionRev, &requireTests, &previewPR, &previewOf, &volumes, &command, &networks, &cronJSON, &httpJSON, &noHeal, &slo, &maxReplicas, &scaled, &scaledAt, &learnSince, &createdAt, &hosts, &stableID, &stableImage, &candID, &candImage, &candStrategy, &isMain); err != nil {
 			return snap, err
 		}
 		if n := len(snap.Projects); n == 0 || snap.Projects[n-1].Name != proj {
@@ -303,6 +315,9 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 			CPUs: *cpus, MaxMemoryMB: *maxMemory, Stack: *stack, HealthPath: *health, Action: *action, ActionRevision: *actionRev, RequireTests: *requireTests, NoHeal: *noHeal, SLO: *slo, MaxReplicas: *maxReplicas, Scaled: *scaled}
 		if scaledAt != nil {
 			s.ScaledAt = *scaledAt
+		}
+		if createdAt != nil {
+			s.CreatedAt = *createdAt
 		}
 		if learnSince != nil {
 			s.LearnSince = *learnSince
@@ -363,6 +378,9 @@ func (d *DB) Snapshot(ctx context.Context) (compile.Snapshot, error) {
 		}
 		p := &snap.Projects[len(snap.Projects)-1]
 		p.Services = append(p.Services, s)
+		if isMain {
+			p.Main = s.Name
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return snap, err
@@ -414,8 +432,8 @@ func (d *DB) EventsAfter(ctx context.Context, after int64, limit int) ([]compile
 
 // DeleteService removes a service with its releases, routes and previews.
 func (d *DB) DeleteService(ctx context.Context, project, name string) error {
-	err := d.execOne(ctx, `delete from services s using projects p where p.id = s.project_id and p.name = $1
-		and (s.name = $2 or s.preview_of = $2)`, project, name)
+	err := d.forget(ctx, `delete from services s using projects p where p.id = s.project_id and p.name = $1
+		and (s.name = $2 or s.preview_of = $2)`, `s.name = $2 or s.preview_of = $2`, project, name)
 	if err != nil {
 		return fmt.Errorf("service %s/%s: %w", project, name, err)
 	}
@@ -424,10 +442,28 @@ func (d *DB) DeleteService(ctx context.Context, project, name string) error {
 
 // DeleteProject removes a project with its services, releases and domains.
 func (d *DB) DeleteProject(ctx context.Context, name string) error {
-	if err := d.execOne(ctx, `delete from projects where name = $1`, name); err != nil {
+	if err := d.forget(ctx, `delete from projects where name = $1`, `true`, name); err != nil {
 		return fmt.Errorf("project %s: %w", name, err)
 	}
 	return nil
+}
+
+// forget runs a delete together with the measurements of the project's services
+// that match which: one made anew under the name starts with a clean record.
+func (d *DB) forget(ctx context.Context, del, which string, args ...any) error {
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		for _, table := range []string{"metrics_minute", "metrics_hour"} {
+			if _, err := tx.Exec(ctx, `delete from `+table+` where subject in (select 's/' || p.name || '-' || s.name
+				from services s join projects p on p.id = s.project_id where p.name = $1 and (`+which+`))`, args...); err != nil {
+				return err
+			}
+		}
+		tag, err := tx.Exec(ctx, del, args...)
+		if err == nil && tag.RowsAffected() == 0 {
+			err = ErrNotFound
+		}
+		return err
+	})
 }
 
 // sealEnv returns the env column's value and, with a sealer, the sealed env

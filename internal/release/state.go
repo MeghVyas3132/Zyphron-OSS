@@ -44,6 +44,9 @@ type State struct {
 	Stable    string    `json:"stable,omitempty"`    // release id serving before this release
 	Previous  string    `json:"previous,omitempty"`  // the stable before the last promotion, kept for rollback
 	WarmUntil time.Time `json:"warm_until,omitzero"` // Previous keeps running until then (blue-green hold)
+	// Failed is the last release that did not make it: stopped once the drain
+	// after SwitchedBack has passed, and kept until the next release for its logs.
+	Failed string `json:"failed,omitempty"`
 	// SwitchedBack is when a rollback moved all traffic back to Stable; the
 	// candidate is stopped only once the drain after it has passed.
 	SwitchedBack time.Time      `json:"switched_back,omitzero"`
@@ -52,7 +55,7 @@ type State struct {
 	PausedOf     string         `json:"paused_of,omitempty"` // phase to resume
 	Step         int            `json:"step"`                // canary step index
 	Rolled       int            `json:"rolled"`              // rolling: candidate replicas taking traffic
-	RollStop     bool           `json:"roll_stop,omitempty"` // rolling: stop stable replica Rolled next tick
+	RollStop     bool           `json:"roll_stop,omitempty"` // rolling: stop stable replica Rolled after the drain
 	Recreated    bool           `json:"recreated,omitempty"` // recreate: old version stopped
 	Weights      map[string]int `json:"weights,omitempty"`
 	ReadyPasses  int            `json:"ready_passes,omitempty"`
@@ -61,12 +64,13 @@ type State struct {
 	TrimAt       time.Time      `json:"trim_at,omitzero"` // extra replicas are removed from here on
 	// KeeperPolled: the agent's long-poll got through the new server (self-deploy).
 	KeeperPolled bool      `json:"keeper_polled,omitempty"`
-	KeeperSince  time.Time `json:"keeper_since,omitzero"` // the keeper's budget starts here
+	KeeperSince  time.Time `json:"keeper_since,omitzero"` // the new server's time to get ready starts here
 	Started      time.Time `json:"started,omitzero"`
 	PhaseSince   time.Time `json:"phase_since,omitzero"`
 	StepSince    time.Time `json:"step_since,omitzero"`
 	StableDown   bool      `json:"stable_down,omitempty"`
 	TestFails    int       `json:"test_fails,omitempty"`       // passes in a row whose test requests only the candidate failed
+	DownPasses   int       `json:"down_passes,omitempty"`      // passes in a row that found no copy of the candidate healthy
 	Pending      string    `json:"pending_rollback,omitempty"` // breach seen while stable was down
 	Seq          int       `json:"seq"`
 	ActionRev    int64     `json:"action_revision,omitempty"`
@@ -168,6 +172,7 @@ func (m *Machine) Forget(keep map[string]bool) error {
 		if !ok || keep[id] {
 			continue
 		}
+		m.stopJobs(id, "")
 		delete(m.states, id)
 		delete(m.unsent, id)
 		if err := os.Remove(filepath.Join(m.StateDir, e.Name())); err != nil {

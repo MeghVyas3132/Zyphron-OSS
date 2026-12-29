@@ -20,7 +20,7 @@ const KindSiteDown = "incident.site_down"
 type WatchStore interface {
 	// SwapWatchHeartbeat stores body as the latest heartbeat and returns the
 	// one it replaced (nil before the first), atomically.
-	SwapWatchHeartbeat(ctx context.Context, body []byte) ([]byte, error)
+	SwapWatchHeartbeat(ctx context.Context, body []byte, events func(prev []byte) []release.Event) ([]release.Event, error)
 }
 
 type watchProbe struct {
@@ -85,11 +85,20 @@ func (s *server) watchHeartbeat(w http.ResponseWriter, r *http.Request, ws Watch
 		s.fail(w, "heartbeat", err)
 		return
 	}
-	prevBody, err := ws.SwapWatchHeartbeat(r.Context(), body)
+	// Both or neither: a change of state stored without its event would never be told.
+	fresh, err := ws.SwapWatchHeartbeat(r.Context(), body, func(prev []byte) []release.Event { return siteEvents(prev, hb, time.Now().UTC()) })
 	if err != nil {
 		s.fail(w, "store heartbeat", err)
 		return
 	}
+	if s.notifier != nil && len(fresh) > 0 {
+		s.notifier.Notify(fresh)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// siteEvents are the sites that went down or came back since the heartbeat before.
+func siteEvents(prevBody []byte, hb watchHeartbeat, now time.Time) []release.Event {
 	var prev watchHeartbeat
 	if len(prevBody) > 0 {
 		_ = json.Unmarshal(prevBody, &prev) // a bad old body: every site counts as unseen
@@ -98,7 +107,6 @@ func (s *server) watchHeartbeat(w http.ResponseWriter, r *http.Request, ws Watch
 	for _, p := range prev.Probes {
 		was[p.URL] = p.OK
 	}
-	now := time.Now().UTC()
 	var evs []release.Event
 	for _, p := range hb.Probes {
 		ok, seen := was[p.URL]
@@ -130,13 +138,5 @@ func (s *server) watchHeartbeat(w http.ResponseWriter, r *http.Request, ws Watch
 				Message: u + " is not checked any more", Notified: true})
 		}
 	}
-	if len(evs) > 0 {
-		fresh, err := s.store.RecordEvents(r.Context(), evs)
-		if err != nil {
-			s.log.Error("record site events", "err", err)
-		} else if s.notifier != nil {
-			s.notifier.Notify(fresh)
-		}
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return evs
 }

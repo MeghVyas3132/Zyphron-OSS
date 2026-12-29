@@ -12,6 +12,7 @@ import (
 func TestZyphronYamlOverridesDetection(t *testing.T) {
 	dir := tree(t, map[string]string{
 		"package.json":          `{"scripts":{"start":"node a.js","test":"jest"},"dependencies":{"express":"4"}}`,
+		"app/index.html":        "",
 		"deploy/web.Dockerfile": "FROM node:24.11-alpine3.22\nEXPOSE 3000\n",
 		"zyphron.yaml": `name: shop
 services:
@@ -40,7 +41,7 @@ preview:
     DATABASE_URL: ${secret:PREVIEW_DATABASE_URL}
 `,
 	})
-	s, err := Detect(dir)
+	s, err := Detect(dir, "web")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ preview:
 
 func TestZyphronYamlUnknownKeyNamesLine(t *testing.T) {
 	dir := tree(t, map[string]string{"zyphron.yaml": "name: shop\nservices:\n  web:\n    port: 80\n    replicaz: 2\n"})
-	_, err := Detect(dir)
+	_, err := Detect(dir, "web")
 	if err == nil || !strings.Contains(err.Error(), "line 5") || !strings.Contains(err.Error(), "replicaz") {
 		t.Fatalf("err = %v", err)
 	}
@@ -78,7 +79,7 @@ func TestZyphronYamlAutoBuildKeepsDetection(t *testing.T) {
 		"go.mod":       "module x\n\ngo 1.25\n",
 		"main.go":      "package main\n",
 		"zyphron.yaml": "services:\n  api:\n    port: 9000\n",
-	}))
+	}), "web")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func TestDockerfileOutsideCheckoutRefused(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
 			t.Fatal(err)
 		}
-		s, err := Detect(dir)
+		s, err := Detect(dir, "web")
 		if err == nil || strings.Contains(string(s.Dockerfile), "s3cr3t") || strings.Contains(err.Error(), "s3cr3t") {
 			t.Fatalf("dockerfile %q: spec %q, err %v", df, s.Dockerfile, err)
 		}
@@ -122,7 +123,7 @@ func TestDockerfileOutsideCheckoutRefused(t *testing.T) {
 	// A Dockerfile in the repository still works, also through an inside symlink.
 	dir := tree(t, map[string]string{"zyphron.yaml": "services:\n  web:\n    build:\n      dockerfile: deploy/../docker/web.df\n",
 		"docker/web.df": "FROM alpine:3.22\n"})
-	if s, err := Detect(dir); err != nil || !strings.HasPrefix(string(s.Dockerfile), "FROM alpine") {
+	if s, err := Detect(dir, "web"); err != nil || !strings.HasPrefix(string(s.Dockerfile), "FROM alpine") {
 		t.Fatalf("inside: %q, %v", s.Dockerfile, err)
 	}
 }
@@ -143,19 +144,63 @@ func TestUnappliedSettingsWarn(t *testing.T) {
 tests:
   - {name: a, image: node:24-alpine, run: "true"}
   - {name: b, image: python:3.13-alpine, run: "true"}
+preview: {ttl_hours: 24}
 `})
-	s, err := Detect(dir)
+	s, err := Detect(dir, "web")
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := strings.Join(s.Warnings, "\n")
-	for _, key := range []string{"port", "health", "replicas", "release_command", "env", "python:3.13-alpine"} {
+	for _, key := range []string{"port", "health", "replicas", "release_command", "env", "python:3.13-alpine", "ttl_hours"} {
 		if !strings.Contains(w, key) {
 			t.Errorf("no warning names %q:\n%s", key, w)
 		}
 	}
 	plain := tree(t, map[string]string{"Dockerfile": "FROM alpine:3.22\n", "zyphron.yaml": "services:\n  web:\n    build: {dockerfile: Dockerfile}\n"})
-	if s, _ := Detect(plain); strings.Contains(strings.Join(s.Warnings, "\n"), "not applied") {
+	if s, _ := Detect(plain, "web"); strings.Contains(strings.Join(s.Warnings, "\n"), "not applied") {
 		t.Errorf("warned with nothing unapplied: %v", s.Warnings)
+	}
+}
+
+// Each service of a monorepo is built from its own section: another's image
+// must never go online in its place.
+func TestZyphronYamlPicksTheServiceByName(t *testing.T) {
+	dir := tree(t, map[string]string{
+		"web/Dockerfile": "FROM alpine:3.22\nCMD web\n",
+		"api/Dockerfile": "FROM alpine:3.22\nCMD api\n",
+		"zyphron.yaml": `services:
+  web: {build: {dockerfile: web/Dockerfile}, port: 3000}
+  api: {build: {dockerfile: api/Dockerfile}, port: 8080}
+`})
+	s, err := Detect(dir, "api")
+	if err != nil || s.Port != 8080 || !strings.Contains(string(s.Dockerfile), "CMD api") {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	if s, err = Detect(dir, "worker"); err == nil || !strings.Contains(err.Error(), "api, web") {
+		t.Fatalf("a service the file does not name: %+v, %v", s, err)
+	}
+}
+
+func TestBuildContextDecidesWhatIsBuilt(t *testing.T) {
+	yaml := "services: {web: {build: {context: app}}}\n"
+	s := detect(t, map[string]string{"zyphron.yaml": yaml, "app/Dockerfile": "FROM alpine:3.22\nEXPOSE 81\n", "Dockerfile": "FROM scratch\n",
+		"app/go.mod": "module x\n", "app/main.go": "package main\n", "app/a_test.go": "package main\n"})
+	if s.Kind != KindDockerfile || s.Port != 81 || s.Context != "app" ||
+		!reflect.DeepEqual(s.Tests, [][]string{{"sh", "-c", `cd "$0" && exec "$@"`, "app", "go", "test", "./..."}}) {
+		t.Fatalf("%+v", s)
+	}
+	s = detect(t, map[string]string{"zyphron.yaml": yaml, "app/package.json": `{"scripts":{"start":"node a.js"},"dependencies":{"express":"4"}}`})
+	if s.Framework != "express" || s.Context != "app" {
+		t.Fatalf("%+v", s)
+	}
+	// The root's Dockerfile, with a context that says nothing.
+	s = detect(t, map[string]string{"zyphron.yaml": yaml, "Dockerfile": "FROM alpine:3.22\nEXPOSE 82\n", "app/x": ""})
+	if s.Port != 82 || s.Context != "app" {
+		t.Fatalf("%+v", s)
+	}
+	for _, c := range []string{"../x", "/etc", "none"} {
+		if _, err := Detect(tree(t, map[string]string{"zyphron.yaml": "services: {web: {build: {context: " + c + "}}}\n"}), "web"); err == nil {
+			t.Errorf("context %s accepted", c)
+		}
 	}
 }

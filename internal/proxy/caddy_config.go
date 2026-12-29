@@ -34,6 +34,9 @@ type Options struct {
 	// Cloudflare-proxied, Caddy takes the client's address from
 	// CF-Connecting-IP on requests from them (and only from them).
 	CloudflareRanges []string
+	// Proxies are the addresses of a proxy in front of this Caddy: what it says
+	// of the client's address and of https is believed.
+	Proxies []string
 	// InternalListen, when set (e.g. ":7800", published on the host's
 	// loopback), serves the Internal route there for the agent, host or not.
 	InternalListen string
@@ -72,10 +75,16 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 		if len(r.Hosts) == 0 {
 			return nil, fmt.Errorf("route %d has no hosts", i)
 		}
-		if len(r.Upstreams) == 0 {
+		if len(r.Upstreams) == 0 && !r.Down {
 			return nil, fmt.Errorf("route %d (%s) has no upstreams", i, r.Hosts[0])
 		}
-		proxy := proxyHandler(r.Upstreams, r.HealthPath, r.HTTP, upstreamAddr)
+		var proxy map[string]any
+		if len(r.Upstreams) > 0 {
+			proxy = proxyHandler(r.Upstreams, r.HTTP, upstreamAddr)
+		} else {
+			proxy = map[string]any{"handler": "static_response", "status_code": 503, "body": "This site is starting again. Try once more in a moment.\n",
+				"headers": map[string][]string{"Retry-After": {"10"}, "Cache-Control": {"no-store"}}}
+		}
 		handlers := httpHandlers(r.HTTP)
 		logged := func(proxy map[string]any) []any {
 			if !o.AccessLog {
@@ -107,6 +116,16 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 	if len(o.CloudflareRanges) > 0 && slices.ContainsFunc(routes, func(r plan.Route) bool { return r.Cloudflare }) {
 		server["trusted_proxies"] = map[string]any{"source": "static", "ranges": o.CloudflareRanges}
 		server["client_ip_headers"] = []string{"CF-Connecting-IP"}
+	}
+	if len(o.Proxies) > 0 {
+		headers := []string{"X-Forwarded-For"}
+		ranges := slices.Clone(o.Proxies)
+		if t, ok := server["trusted_proxies"].(map[string]any); ok {
+			ranges = append(ranges, t["ranges"].([]string)...)
+			headers = append([]string{"CF-Connecting-IP"}, headers...)
+		}
+		server["trusted_proxies"] = map[string]any{"source": "static", "ranges": ranges}
+		server["client_ip_headers"] = headers
 	}
 	servers := map[string]any{"zyphron": server}
 	if o.InternalListen != "" && internal != nil {
@@ -175,7 +194,7 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 const maxInFlight = 1000
 
 // proxyHandler passes requests to one of ups.
-func proxyHandler(upstreams []plan.Upstream, healthPath string, rules *plan.HTTPRules, upstreamAddr func(service string, port int) string) map[string]any {
+func proxyHandler(upstreams []plan.Upstream, rules *plan.HTTPRules, upstreamAddr func(service string, port int) string) map[string]any {
 	ups := make([]any, 0, len(upstreams))
 	weights := make([]int, 0, len(upstreams))
 	for _, u := range upstreams {
@@ -196,18 +215,19 @@ func proxyHandler(upstreams []plan.Upstream, healthPath string, rules *plan.HTTP
 		// Caddy lets go first.
 		"transport": map[string]any{"protocol": "http",
 			"keep_alive": map[string]any{"idle_timeout": "4s", "max_idle_conns_per_host": 512}},
+		// Every change of any app loads a new configuration. Without this Caddy
+		// then closes the websockets of all of them.
+		"stream_close_delay": "24h",
 	}
 	// Health checks choose between upstreams. With only one there is no choice:
 	// marking it down after one broken connection would fail every visitor for
 	// ten seconds, where trying it again serves them.
 	if len(ups) > 1 {
-		// Active checks only on a path the app declares healthy: probing "/" marks
-		// apps whose root redirects or 404s as down.
-		health := map[string]any{"passive": map[string]any{"fail_duration": "10s"}}
-		if healthPath != "" {
-			health["active"] = map[string]any{"uri": healthPath, "interval": "5s", "timeout": "3s"}
-		}
-		proxy["health_checks"] = health
+		// No active checks: the agent asks every copy for its health path and
+		// leaves out those that fail, never all of them. Caddy would want a 2xx to a
+		// request for the container's own name, and an app that redirects it, or
+		// refuses that name, would lose every copy at once.
+		proxy["health_checks"] = map[string]any{"passive": map[string]any{"fail_duration": "10s"}}
 	}
 	if rules != nil {
 		if h := headerOps(rules.RequestHeaders); h != nil {

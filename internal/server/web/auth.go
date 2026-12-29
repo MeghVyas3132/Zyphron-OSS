@@ -156,7 +156,10 @@ func (h *handler) session(next http.Handler) http.Handler {
 		if v := h.cookie(r, sessionCookie); v != "" {
 			ok, err := h.DB.SessionValid(r.Context(), v)
 			if err != nil {
-				h.oops(w, "check your session", err)
+				if r.Context().Err() == nil { // else the browser left
+					h.Log.Error("check a session", "err", err)
+				}
+				http.Error(w, "Zyphron cannot read its database right now. Try again in a minute.", http.StatusServiceUnavailable)
 				return
 			}
 			if ok {

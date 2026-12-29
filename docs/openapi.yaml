@@ -706,7 +706,7 @@ paths:
               type: object
               properties:
                 on: {type: boolean}
-                keep_days: {type: integer, minimum: 1, maximum: 90, default: 14}
+                keep_days: {type: integer, minimum: 0, maximum: 90, default: 0, description: 'Left out or 0: as it was before, or 14'}
       responses:
         '200':
           description: Switched

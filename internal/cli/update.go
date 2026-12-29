@@ -107,9 +107,9 @@ func newUpdateEdgeCmd(dir *string) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		host := &upgrade.Systemd{Server: "http://127.0.0.1:7800", TokenFile: "/etc/zyphron/agent.token", Patience: time.Hour, Log: log} //nolint:gosec // G101: the path of a credential
+		host := &upgrade.Systemd{AlivePath: filepath.Join(*dir, "alive.json"), Server: "http://127.0.0.1:7800", TokenFile: "/etc/zyphron/agent.token", Patience: time.Hour, Log: log} //nolint:gosec // G101: the path of a credential
 		e := &upgrade.Edge{Dir: *dir, System: system, Tag: tag, Log: log, Idle: host.Idle,
-			Hosts: upgrade.CaddyHosts(strings.TrimPrefix(defaultCaddyAdmin, "unix://"))}
+			Hosts: upgrade.CaddyHosts(strings.TrimPrefix(defaultCaddyAdmin, "unix://"), "unix/"+defaultServerSocket)}
 		if !set.unsigned {
 			e.Verify = func(ctx context.Context, ref string) error {
 				cosign, done, err := upgrade.Cosign(ctx, *dir)
@@ -187,6 +187,10 @@ func updateHost(ctx context.Context, dir string) error {
 			}
 			log.Error("Caddy was not replaced", "err", err) // the agent tells the owner
 		}
+	}
+	// Asked for while Caddy was being replaced: systemd starts this again.
+	if next, err := upgrade.Request(dir); err == nil && next.Version != "" {
+		return fmt.Errorf("%s was asked for meanwhile", next.Version)
 	}
 	return upgrade.RemoveUnit(ctx, dir)
 }

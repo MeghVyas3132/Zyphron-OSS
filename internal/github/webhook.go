@@ -11,13 +11,23 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/pipeline"
 )
 
 // maxWebhook is GitHub's own cap on a delivery's size.
 const maxWebhook = 25 << 20
+
+// bodyTime is how long a delivery's body may take to arrive: GitHub itself
+// gives up after 10 seconds. A variable for tests.
+var bodyTime = 10 * time.Second
+
+// bodies are the deliveries read at once. Anybody can send one, and it is all
+// in memory before its signature can be checked.
+var bodies = make(chan struct{}, 2)
 
 // Link is a service built from a repository's branch.
 type Link struct {
@@ -45,7 +55,7 @@ type Starter interface {
 
 // PRCloser tears down what a pull request left (its preview).
 type PRCloser interface {
-	ClosePR(ctx context.Context, l Link, pr int)
+	ClosePR(ctx context.Context, l Link, pr int) error
 }
 
 // Webhook receives GitHub's deliveries at /api/github/webhook.
@@ -66,24 +76,8 @@ func (h *Webhook) log() *slog.Logger {
 // ServeHTTP checks the signature, drops repeated deliveries and acts on
 // push and pull_request events.
 func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhook))
-	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			http.Error(w, "delivery larger than 25 MB", http.StatusRequestEntityTooLarge)
-			return
-		}
-		http.Error(w, "unreadable body", http.StatusBadRequest)
-		return
-	}
-	secret, err := h.Store.WebhookSecret(r.Context())
-	if err != nil || len(secret) == 0 {
-		h.log().Error("webhook secret", "err", err)
-		http.Error(w, "the GitHub App is not set up", http.StatusServiceUnavailable)
-		return
-	}
-	if !ValidSignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
-		http.Error(w, "bad signature", http.StatusUnauthorized)
+	body, ok := h.signed(w, r)
+	if !ok {
 		return
 	}
 	delivery := r.Header.Get("X-GitHub-Delivery")
@@ -125,19 +119,64 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// signed reads the body of a delivery GitHub signed. For any other it answers
+// and reports false.
+func (h *Webhook) signed(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	sig := r.Header.Get("X-Hub-Signature-256")
+	if signature(sig) == nil {
+		http.Error(w, "bad signature", http.StatusUnauthorized)
+		return nil, false
+	}
+	secret, err := h.Store.WebhookSecret(r.Context())
+	if err != nil || len(secret) == 0 {
+		h.log().Error("webhook secret", "err", err)
+		http.Error(w, "the GitHub App is not set up", http.StatusServiceUnavailable)
+		return nil, false
+	}
+	select {
+	case bodies <- struct{}{}:
+		defer func() { <-bodies }()
+	case <-time.After(bodyTime):
+		http.Error(w, "too many deliveries at once", http.StatusServiceUnavailable)
+		return nil, false
+	case <-r.Context().Done():
+		return nil, false
+	}
+	conn := http.NewResponseController(w)
+	_ = conn.SetReadDeadline(time.Now().Add(bodyTime)) // a test's recorder has none
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhook))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "delivery larger than 25 MB", http.StatusRequestEntityTooLarge)
+			return nil, false
+		}
+		http.Error(w, "unreadable body", http.StatusBadRequest)
+		return nil, false
+	}
+	_ = conn.SetReadDeadline(time.Time{}) // or it would end the request while it is handled
+	if !ValidSignature(secret, body, sig) {
+		http.Error(w, "bad signature", http.StatusUnauthorized)
+		return nil, false
+	}
+	return body, true
+}
+
+// signature is the one in GitHub's X-Hub-Signature-256 header, nil if there is none.
+func signature(header string) []byte {
+	hexSig, ok := strings.CutPrefix(header, "sha256=")
+	got, err := hex.DecodeString(hexSig)
+	if !ok || err != nil || len(got) != sha256.Size {
+		return nil
+	}
+	return got
+}
+
 // ValidSignature checks GitHub's X-Hub-Signature-256 header.
 func ValidSignature(secret, body []byte, header string) bool {
-	hexSig, ok := strings.CutPrefix(header, "sha256=")
-	if !ok {
-		return false
-	}
-	got, err := hex.DecodeString(hexSig)
-	if err != nil {
-		return false
-	}
 	m := hmac.New(sha256.New, secret)
 	m.Write(body)
-	return hmac.Equal(got, m.Sum(nil))
+	return hmac.Equal(signature(header), m.Sum(nil))
 }
 
 type repoRef struct {
@@ -212,9 +251,11 @@ func (h *Webhook) pullRequest(ctx context.Context, body []byte) (int, error) {
 	switch ev.Action {
 	case "closed":
 		if h.PRs != nil {
+			var errs []error
 			for _, l := range links {
-				h.PRs.ClosePR(ctx, l, ev.Number)
+				errs = append(errs, h.PRs.ClosePR(ctx, l, ev.Number))
 			}
+			return 0, errors.Join(errs...)
 		}
 		return 0, nil
 	case "opened", "synchronize", "reopened":
@@ -237,4 +278,107 @@ func (h *Webhook) pullRequest(ctx context.Context, body []byte) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// Head is the commit a branch is at.
+func (a *App) Head(ctx context.Context, repo, branch string) (sha string, installation int64, err error) {
+	inst, err := a.Installation(ctx, repo)
+	if err != nil {
+		return "", 0, err
+	}
+	tok, err := a.InstallationToken(ctx, inst)
+	if err != nil {
+		return "", 0, err
+	}
+	var out struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := a.do(ctx, http.MethodGet, "/repos/"+repo+"/git/ref/heads/"+(&url.URL{Path: branch}).EscapedPath(), "token "+tok, nil, &out); err != nil {
+		return "", 0, fmt.Errorf("branch %s of %s: %w", branch, repo, err)
+	}
+	return out.Object.SHA, inst, nil
+}
+
+// Pushed is a linked service and the commit of the last push to its branch that
+// was heard of.
+type Pushed struct {
+	Link
+	SHA string
+}
+
+// CatchUp starts what pushes would have that GitHub could not deliver: it tries a
+// webhook once, and the server may have been restarting. pushed lists the services
+// that were deployed by a push before.
+func (h *Webhook) CatchUp(ctx context.Context, a *App, pushed func(context.Context) ([]Pushed, error), wait time.Duration) error {
+	behind := func() (map[Link]string, map[Link]int64, map[Link]string, error) {
+		list, err := pushed(ctx)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		type branch struct{ repo, name string }
+		heads, insts := map[branch]string{}, map[branch]int64{}
+		at, inst, was := map[Link]string{}, map[Link]int64{}, map[Link]string{}
+		for _, p := range list {
+			b := branch{strings.ToLower(p.Repo), p.Branch}
+			if _, ok := heads[b]; !ok {
+				sha, i, err := a.Head(ctx, p.Repo, p.Branch)
+				if err != nil {
+					h.log().Warn("look for pushes that were missed", "repo", p.Repo, "err", err)
+				}
+				heads[b], insts[b] = sha, i
+			}
+			if sha := heads[b]; sha != "" && sha != p.SHA {
+				at[p.Link], inst[p.Link], was[p.Link] = sha, insts[b], p.SHA
+			}
+		}
+		return at, inst, was, nil
+	}
+	first, _, _, err := behind()
+	if err != nil || len(first) == 0 {
+		return err
+	}
+	// Its webhook may be on the way.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(wait):
+	}
+	at, inst, was, err := behind()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for l, sha := range at {
+		if first[l] != sha {
+			continue // pushed just now
+		}
+		id, err := h.Runs.Start(ctx, pipeline.Request{Project: l.Project, Service: l.Service, Trigger: "push", Ref: sha,
+			Branch: l.Branch, Repo: l.Repo, Installation: inst[l], Before: was[l], Forced: true})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		h.log().Info("a push was missed: its run starts now", "repo", l.Repo, "commit", sha, "service", l.Project+"/"+l.Service, "run", id)
+	}
+	return errors.Join(errs...)
+}
+
+// KeepUp catches up now and every quarter of an hour, until ctx ends.
+func (h *Webhook) KeepUp(ctx context.Context, app func(context.Context) (*App, error), pushed func(context.Context) ([]Pushed, error)) {
+	t := time.NewTicker(15 * time.Minute)
+	defer t.Stop()
+	for {
+		if a, err := app(ctx); err == nil && a != nil {
+			if err := h.CatchUp(ctx, a, pushed, time.Minute); err != nil && ctx.Err() == nil {
+				h.log().Error("look for pushes that were missed", "err", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

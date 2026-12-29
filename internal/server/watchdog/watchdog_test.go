@@ -2,6 +2,7 @@ package watchdog
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -22,16 +23,17 @@ func (s *seen) WatchLastSeen(context.Context) (time.Time, bool, error) {
 }
 
 type rig struct {
-	w   *Watchdog
-	s   *seen
-	now time.Time
-	evs []release.Event
+	w    *Watchdog
+	s    *seen
+	now  time.Time
+	evs  []release.Event
+	fail error
 }
 
 func newRig() *rig {
 	r := &rig{s: &seen{}, now: time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)}
 	r.w = &Watchdog{Store: r.s, Now: func() time.Time { return r.now },
-		Feed: func(_ context.Context, evs []release.Event) { r.evs = append(r.evs, evs...) }}
+		Feed: func(_ context.Context, evs []release.Event) error { r.evs = append(r.evs, evs...); return r.fail }}
 	return r
 }
 
@@ -51,6 +53,7 @@ func (r *rig) tick(t *testing.T) []string {
 func TestAgentSilentOpensAndResolves(t *testing.T) {
 	r := newRig()
 	r.s.agent, r.s.hasAgent = r.now, true
+	r.tick(t)
 	r.now = r.now.Add(2 * time.Minute)
 	if got := r.tick(t); len(got) != 0 {
 		t.Fatalf("2 min: %v", got)
@@ -105,6 +108,38 @@ func TestRestartKeepsWhatIsOpen(t *testing.T) {
 	}
 	r.s.agent = r.now
 	if got := r.tick(t); strings.Join(got, ",") != KindAgentSilent+".resolved" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// Whoever could not report while the server was off gets the whole time again.
+func TestNobodyIsSilentAtAStart(t *testing.T) {
+	r := newRig()
+	r.s.agent, r.s.hasAgent, r.s.watch, r.s.hasWatch = r.now.Add(-time.Hour), true, r.now.Add(-time.Hour), true
+	if got := r.tick(t); len(got) != 0 {
+		t.Fatalf("at the start: %v", got)
+	}
+	r.now = r.now.Add(2 * time.Minute)
+	r.s.watch = r.now
+	r.tick(t)
+	r.now = r.now.Add(2 * time.Minute)
+	if got := r.tick(t); strings.Join(got, ",") != KindAgentSilent {
+		t.Fatalf("still silent: %v", got)
+	}
+}
+
+// What could not be stored is reported at the next tick.
+func TestReportedAgainWhenNotStored(t *testing.T) {
+	r := newRig()
+	r.s.agent, r.s.hasAgent = r.now, true
+	r.tick(t)
+	r.now = r.now.Add(4 * time.Minute)
+	r.fail = errors.New("disk full")
+	if err := r.w.Tick(t.Context()); err == nil {
+		t.Fatal("no error")
+	}
+	r.fail, r.evs = nil, nil
+	if got := r.tick(t); strings.Join(got, ",") != KindAgentSilent {
 		t.Fatalf("%v", got)
 	}
 }

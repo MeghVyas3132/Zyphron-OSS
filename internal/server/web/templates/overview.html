@@ -1,10 +1,10 @@
 {{define "body"}}{{with .Data}}
 <div class="page-head">
   <div>
-    <h1>{{if not .AgentEver}}Waiting for the agent{{else if .AgentLate}}The agent has gone quiet{{else if or .Problems .Down}}Something needs you{{else if not .Projects}}Ready for your first project{{else}}Everything is running{{end}}</h1>
-    <p>{{if .AgentEver}}The agent last reported {{template "when" .AgentSeen}}.{{else}}Start it with <code>systemctl enable --now zyphron-agent</code>. Until it reports, nothing can be deployed.{{end}}{{if .AgentLate}} Your apps keep running on its last instructions. On the server: <code>systemctl status zyphron-agent</code>{{end}}</p>
+    <h1>{{if not .AgentEver}}Waiting for the agent{{else if .AgentLate}}The agent has gone quiet{{else if or .Problems .Down .AgentErrors}}Something needs you{{else if not .Projects}}Ready for your first app{{else}}Everything is running{{end}}</h1>
+    <p>{{if .AgentEver}}{{if .Projects}}{{.Apps}} app{{if ne .Apps 1}}s{{end}}, checked{{else}}The agent reported{{end}} {{template "when" .AgentSeen}}.{{else}}Start it with <code>systemctl enable --now zyphron-agent</code>. Until it reports, nothing can be deployed.{{end}}{{if .AgentLate}} Your apps keep running on its last instructions. On the server: <code>systemctl status zyphron-agent</code>{{end}}</p>
   </div>
-  <div class="head-actions">{{if .GitHubReady}}<button class="btn" data-variant="outline" data-open="new-project">Empty project</button><button class="btn" data-open="new-app">{{icon "plus"}}New app</button>{{else}}<button class="btn" data-open="new-project">{{icon "plus"}}New project</button>{{end}}</div>
+  <div class="actions">{{if .GitHubReady}}<button class="btn" data-variant="outline" data-open="new-project">Empty project</button><button class="btn" data-open="new-app">{{icon "plus"}}New app</button>{{else}}<button class="btn" data-open="new-project">{{icon "plus"}}New project</button>{{end}}</div>
 </div>
 
 {{if or .Problems .Down .AgentErrors}}<section class="problems" aria-labelledby="problems">
@@ -16,23 +16,24 @@
   </ul>
 </section>{{end}}
 
-{{with .Setup}}<section aria-labelledby="setup"><div class="section-head"><h2 id="setup">Finish setting up</h2><button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/setup/hide" hx-swap="none">Put this away</button></div>
-<p class="muted">{{.Done}} of {{len .Steps}} done.</p>
-<ul class="rows">{{range .Steps}}<li>{{if .Done}}{{template "lamp" "go"}}<span class="grow muted">{{.Name}}</span><span class="muted">Done</span>{{else}}{{template "lamp" "off"}}<div class="grow"><a href="{{.URL}}">{{.Name}}</a><p class="muted">{{.Why}}</p></div>{{end}}</li>{{end}}</ul></section>{{end}}
+{{with .Setup}}<details class="setup"{{if not $.Data.Projects}} open{{end}}><summary><b>Finish setting up</b> <span class="muted">{{.Done}} of {{len .Steps}} done</span></summary>
+<ul>{{range .Steps}}<li>{{if .Done}}{{template "lamp" "go"}}<p class="muted">{{.Name}}</p>{{else}}{{template "lamp" "off"}}<div><a href="{{.URL}}">{{.Name}}</a><p class="muted">{{.Why}}</p></div>{{end}}</li>{{end}}</ul>
+<button class="btn" data-variant="ghost" data-size="sm" hx-post="/app/setup/hide" hx-swap="none">Put this away</button></details>{{end}}
 
 {{if .Projects}}
-<div class="panel">
-  {{range .Projects}}<section class="panel-project">
+<div class="board" data-board>
+  {{template "hours" .Hours}}
+  {{range .Projects}}<section>
     <h2><a href="/app/projects/{{.Name}}">{{.Name}}</a></h2>
-    {{if or .Lines .Adopted .Previews}}<ul class="lines">
+    {{if or .Lines .Adopted .Previews}}<ul>
       {{range .Lines}}{{template "line" .}}{{end}}
       {{range .Adopted}}{{template "adopted-line" .}}{{end}}
       {{range .Previews}}{{template "line" .}}{{end}}
-    </ul>{{else}}<p class="panel-empty">No services yet. <a href="/app/projects/{{.Name}}">Add the first one</a></p>{{end}}
+    </ul>{{else}}<p class="muted">Nothing in it yet. <a href="/app/projects/{{.Name}}">Add a service</a></p>{{end}}
   </section>{{end}}
 </div>
 {{else}}
-<div class="panel panel-blank">
+<div class="blank">
   <p>A project holds an app and what it needs: its web service, workers and databases. It answers at its own address as soon as you deploy to it.</p>
   <button class="btn" data-open="{{if .GitHubReady}}new-app{{else}}new-project{{end}}">{{if .GitHubReady}}Put a repository online{{else}}Create a project{{end}}</button>
   <p><a href="/app/existing">Bring in an app that already runs on this server</a></p>
@@ -41,25 +42,21 @@
 
 <div class="columns">
   <section aria-labelledby="recent">
-    <h2 id="recent">Lately</h2>
-    {{if .Recent}}<ul class="events">{{range .Recent}}{{template "event" .}}{{end}}</ul>
-    <p><a href="/app/activity">All activity</a></p>{{else}}<p class="muted">Releases, incidents and backups are written down here as they happen.</p>{{end}}
+    <div class="section-head"><h2 id="recent">What Zyphron did</h2><a href="/app/activity">All activity</a></div>
+    {{if .Recent}}<ul class="events">{{range .Recent}}{{template "event" .}}{{end}}</ul>{{else}}<p class="muted">Releases, incidents and backups are written down here as they happen.</p>{{end}}
   </section>
   <section aria-labelledby="machine">
-    <h2 id="machine">This server</h2>
+    <div class="section-head"><h2 id="machine">Server</h2><a href="/app/server">Use over time</a></div>
     <dl class="readings">
       {{with .Host}}
-      <div><dt>Memory in use</dt><dd><meter min="0" max="{{.MemoryTotal}}" high="{{.MemoryTotal}}" value="{{used .MemoryTotal .MemoryAvailable}}"></meter><span>{{gb (used .MemoryTotal .MemoryAvailable)}} of {{gb .MemoryTotal}}&nbsp;GB</span></dd></div>
-      {{range .Disks}}<div><dt>Disk <code>{{.Path}}</code></dt><dd><meter min="0" max="{{.Total}}" value="{{used .Total .Free}}"></meter><span>{{gb (used .Total .Free)}} of {{gb .Total}}&nbsp;GB</span></dd></div>{{end}}
-      <div><dt>Waiting for a CPU</dt><dd><meter min="0" max="100" value="{{.CPUPressure}}"></meter><span>{{printf "%.0f" .CPUPressure}}% of the last minute</span></dd></div>
+      <div><dt>Memory</dt><dd><span>{{gb (used .MemoryTotal .MemoryAvailable)}} of {{gb .MemoryTotal}}&nbsp;GB</span><meter min="0" max="{{.MemoryTotal}}" high="{{.MemoryTotal}}" value="{{used .MemoryTotal .MemoryAvailable}}"></meter></dd></div>
+      {{range .Disks}}<div><dt>Disk{{if gt (len $.Data.Host.Disks) 1}} <code>{{.Path}}</code>{{end}}</dt><dd><span>{{gb (used .Total .Free)}} of {{gb .Total}}&nbsp;GB</span><meter min="0" max="{{.Total}}" value="{{used .Total .Free}}"></meter></dd></div>{{end}}
+      <div><dt>Waiting for a CPU</dt><dd><span>{{printf "%.0f" .CPUPressure}}% of the time</span><meter min="0" max="100" value="{{.CPUPressure}}"></meter></dd></div>
       {{end}}
-      {{if .OfMB}}<div><dt>Memory promised to apps</dt><dd><meter min="0" max="{{.OfMB}}" value="{{.GivenMB}}"></meter><span>{{.GivenMB}} of {{.OfMB}}&nbsp;MB</span></dd></div>{{end}}
+      {{if .OfMB}}<div><dt>Promised to apps</dt><dd><span>{{.GivenMB}} of {{.OfMB}}&nbsp;MB</span><meter min="0" max="{{.OfMB}}" value="{{.GivenMB}}"></meter></dd></div>{{end}}
     </dl>
-    <p><a href="/app/server">Everything on this server</a></p>
-    <h2>Seen from outside</h2>
-    {{if .Probes}}<ul class="probes">{{range .Probes}}<li>{{template "lamp" (or (and .OK "go") "stop")}}<span class="grow">{{.URL}}</span><span class="num muted">{{if .OK}}{{.MS}}&nbsp;ms{{else}}Down{{end}}</span></li>{{end}}</ul>
-    <p class="muted">Checked {{template "when" .WatchSeen}}</p>
-    {{else}}<p class="muted">No outside monitor yet. Run <code>zyphron watch</code> on a second machine, and Zyphron can tell you when this whole server is unreachable.</p>{{end}}
+    {{if .Probes}}<h3>Seen from outside, {{template "when" .WatchSeen}}</h3><ul class="probes">{{range .Probes}}<li>{{template "lamp" (or (and .OK "go") "stop")}}<span class="grow">{{.URL}}</span><span class="num muted">{{if .OK}}{{.MS}}&nbsp;ms{{else}}Down{{end}}</span></li>{{end}}</ul>
+    {{else}}<p class="muted">Nobody watches this server from outside yet. <code>zyphron watch</code> on a second machine can tell you when all of it is unreachable.</p>{{end}}
   </section>
 </div>
 

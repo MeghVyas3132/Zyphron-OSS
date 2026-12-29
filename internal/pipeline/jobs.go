@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 
@@ -22,6 +23,10 @@ type AgentJobs struct {
 	DB   JobDB
 	Poll time.Duration // how often output and status are read (default 1s)
 }
+
+// patience is how long a database that does not answer is waited for: the job
+// goes on without it, and a restart takes seconds.
+const patience = 2 * time.Minute
 
 // Run queues j, copies its output to logs as it arrives and returns how it
 // ended. When ctx ends the job is cancelled and Run waits (up to a minute)
@@ -49,22 +54,33 @@ func (a AgentJobs) Run(ctx context.Context, j plan.Job, logs io.Writer) (plan.Jo
 		return nil
 	}
 	cancelled := false
-	var deadline time.Time
+	var deadline, silent time.Time // silent: since when the database does not answer
 	for {
-		if ctx.Err() != nil && !cancelled {
-			cancelled = true
-			deadline = time.Now().Add(time.Minute)
-			if err := a.DB.CancelJob(bk, id); err != nil {
+		st, err := func() (db.JobState, error) {
+			if ctx.Err() != nil && !cancelled {
+				if err := a.DB.CancelJob(bk, id); err != nil {
+					return db.JobState{}, err
+				}
+				cancelled = true
+				deadline = time.Now().Add(time.Minute)
+			}
+			if err := copyLogs(); err != nil {
+				return db.JobState{}, err
+			}
+			return a.DB.JobStatus(bk, id)
+		}()
+		if err != nil {
+			if silent.IsZero() {
+				silent = time.Now()
+			}
+			if errors.Is(err, db.ErrNoJob) || time.Since(silent) > patience {
+				go settle(func() error { return a.DB.CancelJob(bk, id) }) // nobody waits for it any more
 				return plan.JobResult{}, err
 			}
+			time.Sleep(poll)
+			continue
 		}
-		if err := copyLogs(); err != nil {
-			return plan.JobResult{}, err
-		}
-		st, err := a.DB.JobStatus(bk, id)
-		if err != nil {
-			return plan.JobResult{}, err
-		}
+		silent = time.Time{}
 		switch st.State {
 		case db.JobPassed, db.JobFailed, db.JobCancelled:
 			if err := copyLogs(); err != nil {

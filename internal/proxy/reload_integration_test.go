@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -91,6 +92,77 @@ func TestCaddyReloadKeepsNewConnections(t *testing.T) {
 	if lost > 0 {
 		t.Fatalf("%d of %d connections were closed without an answer", lost, len(conns))
 	}
+}
+
+// A deploy of one app reloads Caddy; the websockets of another stay open.
+func TestCaddyReloadKeepsWebsockets(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	rt, err := runtime.NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := time.Now().Format("150405")
+	netName, web := "zyphron-ws-it-"+suffix, "zy-ws-web-"+suffix
+	if err := rt.EnsureNetwork(ctx, netName); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.RemoveNetwork(context.Background(), netName) })
+	run(t, ctx, rt, plan.Container{Service: web, Name: web, Image: "traefik/whoami:v1.10", Networks: []string{netName}})
+	adminPort, httpPort := freePort(t), freePort(t)
+	origin := fmt.Sprintf("127.0.0.1:%d", adminPort)
+	run(t, ctx, rt, plan.Container{Service: "caddy-ws", Name: "zy-ws-caddy-" + suffix, Image: "caddy:2.11-alpine", Networks: []string{netName},
+		Command: []string{"sh", "-c", `echo '{"admin":{"listen":"0.0.0.0:2019","origins":["` + origin + `"]}}' > /tmp/boot.json && caddy run --config /tmp/boot.json`},
+		Ports:   []plan.Port{{HostIP: "127.0.0.1", Host: adminPort, Container: 2019}, {HostIP: "127.0.0.1", Host: httpPort, Container: 80}}})
+	c := Client{Admin: "http://" + origin}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if _, err := c.Current(ctx); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("caddy admin never came up: %v", err)
+		}
+	}
+	a := Applier{Client: c, UpstreamAddr: func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) },
+		Options: Options{AdminListen: "0.0.0.0:2019", AdminOrigins: []string{origin}, HTTPPort: 80}}
+	routes := []plan.Route{{Hosts: []string{"ws.test"}, Upstreams: []plan.Upstream{{Service: web, Port: 80, Weight: 1}}}}
+	if err := a.Apply(ctx, routes); err != nil {
+		t.Fatal(err)
+	}
+	waitServing(t, fmt.Sprintf("http://127.0.0.1:%d/", httpPort), "ws.test")
+
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", httpPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	r := bufio.NewReader(conn)
+	if _, err := fmt.Fprint(conn, "GET /echo HTTP/1.1\r\nHost: ws.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(r, nil)
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("no websocket: %v %v", resp, err)
+	}
+	_ = resp.Body.Close()
+	echo := func(when string) {
+		t.Helper()
+		// "hi" as a masked text frame, the mask all zeros; it comes back unmasked.
+		if _, err := conn.Write([]byte{0x81, 0x82, 0, 0, 0, 0, 'h', 'i'}); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		got := make([]byte, 4)
+		if _, err := io.ReadFull(r, got); err != nil || string(got) != "\x81\x02hi" {
+			t.Fatalf("%s: %q %v", when, got, err)
+		}
+	}
+	echo("before the reload")
+	routes = append(routes, plan.Route{Hosts: []string{"other.test"}, Upstreams: []plan.Upstream{{Service: web, Port: 80, Weight: 1}}})
+	if err := a.Apply(ctx, routes); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second) // the old configuration is shut down beside the new one
+	echo("after it")
 }
 
 // Every DNS provider's module takes its secret from a file, so connecting a

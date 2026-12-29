@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
 
 func TestLastSeen(t *testing.T) {
@@ -22,12 +23,19 @@ func TestLastSeen(t *testing.T) {
 	if err := d.RecordAgentStatus(ctx, plan.Status{Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if prev, err := d.SwapWatchHeartbeat(ctx, []byte(`{"probes":[]}`)); err != nil || prev != nil {
+	var prev []byte
+	beat := func(body string, evs ...release.Event) ([]release.Event, error) {
+		return d.SwapWatchHeartbeat(ctx, []byte(body), func(p []byte) []release.Event { prev = p; return evs })
+	}
+	if _, err := beat(`{"probes":[]}`); err != nil || prev != nil {
 		t.Fatalf("first heartbeat: %q %v", prev, err)
 	}
-	if prev, err := d.SwapWatchHeartbeat(ctx, []byte(`{"probes":[{"url":"https://a/","ok":true,"ms":1}]}`)); err != nil ||
-		string(prev) != `{"probes": []}` {
-		t.Fatalf("second heartbeat: %q %v", prev, err)
+	down := release.Event{ID: "site-1", Kind: "incident.site_down", Subject: "https://a/", At: time.Now()}
+	if fresh, err := beat(`{"probes":[{"url":"https://a/","ok":true,"ms":1}]}`, down); err != nil || len(fresh) != 1 || string(prev) != `{"probes": []}` {
+		t.Fatalf("second heartbeat: %q %v %v", prev, fresh, err)
+	}
+	if fresh, err := beat(`{"probes":[]}`, down); err != nil || len(fresh) != 0 {
+		t.Fatalf("the same event again: %v %v", fresh, err)
 	}
 	for name, f := range map[string]func(context.Context) (time.Time, bool, error){"agent": d.AgentLastSeen, "watch": d.WatchLastSeen} {
 		at, ever, err := f(ctx)

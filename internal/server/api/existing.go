@@ -1,9 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/compose"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 )
 
 // existingApp is an app Zyphron did not start, and the projects that look
@@ -68,6 +71,7 @@ type ImportService struct {
 	Networks  []string     `json:"networks,omitempty"`
 	MemoryMB  int          `json:"memory_mb,omitempty"`
 	CPUs      float64      `json:"cpus,omitempty"`
+	Replicas  int          `json:"replicas,omitempty"`
 }
 
 // ImportAdopt is a container that stays as it is.
@@ -90,14 +94,29 @@ func (s *server) propose(ctx context.Context, app, into string, o compose.Overri
 	if into == "" {
 		into = compose.ProjectName(strings.TrimPrefix(app, "container:"))
 	}
-	return compose.Propose(into, found, o), nil
+	p := compose.Propose(into, found, o)
+	if len(found) > 0 && len(p.Unknown) > 0 {
+		return p, fmt.Errorf("%w: no container or Compose service is called %s", compile.ErrInvalid, strings.Join(p.Unknown, ", "))
+	}
+	snap, err := s.model.Snapshot(ctx)
+	if err != nil {
+		return p, err
+	}
+	for _, x := range p.Services {
+		if have, ok := findService(snap, into, x.Name); ok {
+			if r := cmp.Or(have.Candidate, have.Stable); r != nil && r.Image != x.Image {
+				p.Notes = append([]string{fmt.Sprintf("Project %s already has a service %s, which runs something else: choose another project", into, x.Name)}, p.Notes...)
+			}
+		}
+	}
+	return p, nil
 }
 
 func imported(p compose.Proposal) Import {
 	out := Import{Project: p.Project, Services: []ImportService{}, Adopt: []ImportAdopt{}, Notes: append([]string{}, p.Notes...)}
 	for _, x := range p.Services {
 		out.Services = append(out.Services, ImportService{Name: x.Name, Container: x.Container, Port: x.Port,
-			Env: append([]string{}, slices.Sorted(maps.Keys(x.Env))...), Command: x.Command, Volumes: x.Volumes, Networks: x.Networks, MemoryMB: x.MemoryMB, CPUs: x.CPUs})
+			Env: append([]string{}, slices.Sorted(maps.Keys(x.Env))...), Command: x.Command, Volumes: x.Volumes, Networks: x.Networks, MemoryMB: x.MemoryMB, CPUs: x.CPUs, Replicas: x.Replicas})
 	}
 	for _, x := range p.Adopt {
 		out.Adopt = append(out.Adopt, ImportAdopt{Container: x.Container, Why: x.Why})
@@ -182,6 +201,7 @@ func (s *server) call(ctx context.Context, method, path string, body, out any) e
 func (s *server) powerContainer(start bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
+		q := plan.PowerAsk{Container: name, Start: start}
 		if !start {
 			// What Zyphron looks after may be serving visitors.
 			adopted, err := s.adopted.ListAdopted(r.Context(), "")
@@ -194,9 +214,10 @@ func (s *server) powerContainer(start bool) http.HandlerFunc {
 					writeError(w, http.StatusConflict, "it is adopted by the project "+a.Project+": release it there first")
 					return
 				}
+				q.Adopted = append(q.Adopted, plan.Adopted{Project: a.Project, Name: a.Name, ID: a.ID, ComposeProject: a.ComposeProject, ComposeService: a.ComposeService})
 			}
 		}
-		if _, err := s.asks.ask(r.Context(), plan.Ask{Power: &plan.PowerAsk{Container: name, Start: start}}); err != nil {
+		if _, err := s.asks.ask(r.Context(), plan.Ask{Power: &q}); err != nil {
 			s.askFailed(w, err)
 			return
 		}

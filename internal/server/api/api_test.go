@@ -99,12 +99,12 @@ func (f *fakeStore) RecordAgentStatus(_ context.Context, s plan.Status) error {
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeStore) SwapWatchHeartbeat(_ context.Context, body []byte) ([]byte, error) {
+func (f *fakeStore) SwapWatchHeartbeat(ctx context.Context, body []byte, events func([]byte) []release.Event) ([]release.Event, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	prev := f.watch
+	evs := events(f.watch)
 	f.watch = body
-	return prev, nil
+	f.mu.Unlock()
+	return f.RecordEvents(ctx, evs)
 }
 func (f *fakeStore) Audit(_ context.Context, actor, action string, _ any) error {
 	f.mu.Lock()

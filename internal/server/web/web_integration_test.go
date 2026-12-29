@@ -272,6 +272,8 @@ func (b *browser) login(d *device) int {
 	return code
 }
 
+func init() { streamCheck = 200 * time.Millisecond }
+
 func TestPasskeyLogin(t *testing.T) {
 	ctx := context.Background()
 	s := newSite(t)
@@ -405,11 +407,14 @@ func TestDashboardActions(t *testing.T) {
 	post(web+"/settings", "port=9090&replicas=two", http.StatusBadRequest)
 	post(web+"/settings", "port=9090&replicas=2&strategy=canary", http.StatusNoContent)
 	post(web+"/deploy", "image=shop:1", http.StatusNoContent)
-	code, body, _ := b.do("GET", "/app/projects/shop/web", "")
-	for _, want := range []string{"API_KEY", "nightly", `value="9090"`, "shop:1", "Promote now"} {
+	code, body, _ := b.do("GET", "/app/projects/shop/web?tab=settings", "")
+	for _, want := range []string{"API_KEY", "nightly", `value="9090"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the service page (%d) lacks %q", code, want)
 		}
+	}
+	if _, now, _ := b.do("GET", "/app/projects/shop/web", ""); !strings.Contains(now, "shop:1") || !strings.Contains(now, "Promote now") {
+		t.Error("the service page does not show the release that is running")
 	}
 	if strings.Contains(body, "hunter2") || strings.Contains(body, ">OTHER<") {
 		t.Error("the page shows a variable's value, or a removed one")
@@ -437,12 +442,20 @@ func TestDashboardActions(t *testing.T) {
 		len(svc.HTTP.Redirects) != 2 || svc.HTTP.Redirects[0].Status != 301 {
 		t.Errorf("saved %+v %+v", svc, svc.HTTP)
 	}
-	_, body, _ = b.do("GET", "/app/projects/shop/web", "")
+	_, body, _ = b.do("GET", "/app/projects/shop/web?tab=settings", "")
 	body = html.UnescapeString(body)
 	for _, want := range []string{"sh -c 'a && b'", "app 'x y'", "data:/d\n/etc/x:/x:ro\n", "legacy_default", "X-Ip: {client_ip}", "-Server\nX-A: b", "/a /b 301\n/c /d\n"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the service page lacks %q", want)
 		}
+	}
+	// A script of several lines stays one: a browser sends \r\n.
+	post(web+"/container", url.Values{"command": {"sh -c 'set -e\r\nexec app'"}}.Encode(), http.StatusNoContent)
+	if snap, err = s.d.Snapshot(context.Background()); err != nil || snap.Projects[0].Services[0].Command[2] != "set -e\nexec app" {
+		t.Errorf("saved %+q, %v", snap.Projects[0].Services[0].Command, err)
+	}
+	if _, body, _ = b.do("GET", "/app/projects/shop/web?tab=settings", ""); !strings.Contains(html.UnescapeString(body), "sh -c 'set -e\nexec app'</textarea>") {
+		t.Error("the form lost the script's lines")
 	}
 	post(web+"/http", "", http.StatusNoContent) // empty: no rules
 
@@ -499,7 +512,7 @@ func TestDashboardAddresses(t *testing.T) {
 		t.Fatalf("create: %d", code)
 	}
 	page("/app/address?name=store", `"free":false`)
-	page("/app/projects/shop", `value="store"`)
+	page("/app/projects/shop?tab=addresses", `value="store"`)
 	if code := b.form("/app/projects/shop/address", url.Values{"subdomain": {"shop"}}); code != http.StatusNoContent {
 		t.Fatalf("change: %d", code)
 	}
@@ -605,12 +618,12 @@ func TestDashboardServerAndLogs(t *testing.T) {
 		}
 	}()
 	for path, wants := range map[string][]string{
-		"/app/server":              {"Up 3 days (healthy)", "Up 1 hour", "Fullest disk"},
-		"/app/server?last=30d":     {"Nothing measured in this time"}, // hours are added up later
-		"/app/containers/db":       {"postgres:17", "50 MB", "/app/logs?of=container:db"},
-		"/app/projects/shop/web":   {"Server errors", "2.5%", "Use over time", "/app/logs?of=shop/web"},
-		"/app/logs?of=shop/web":    {"/app/logs/stream?", "Follow"},
-		"/app/logs?of=container:x": {"/app/containers/x"},
+		"/app/server":                      {"Up 3 days (healthy)", "Up 1 hour", "Fullest disk"},
+		"/app/server?last=30d":             {"Nothing measured in this time"}, // hours are added up later
+		"/app/containers/db":               {"postgres:17", "50 MB", "/app/logs?of=container:db"},
+		"/app/projects/shop/web?tab=usage": {"Server errors", "2.5%", "Use over time", "/app/logs?of=shop/web"},
+		"/app/logs?of=shop/web":            {"/app/logs/stream?", "Follow"},
+		"/app/logs?of=container:x":         {"/app/containers/x"},
 	} {
 		code, body, _ := b.do("GET", path, "")
 		for _, want := range wants {
@@ -641,5 +654,21 @@ func TestDashboardServerAndLogs(t *testing.T) {
 	}
 	if !strings.Contains(got, "ready") || !strings.Contains(got, "abc") || !strings.Contains(got, "and later") || strings.Contains(got, "<b>") {
 		t.Errorf("streamed %q", got)
+	}
+	// The stream ends soon after its session did.
+	open, err := b.c.Get(s.url + "/app/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = open.Body.Close() }()
+	if _, err := s.d.CloseOtherSessions(ctx, "another"); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { _, err := io.Copy(io.Discard, open.Body); ended <- err }()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Error("a stream goes on after its session was closed")
 	}
 }

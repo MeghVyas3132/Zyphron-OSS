@@ -54,13 +54,33 @@ type fakeJobs struct {
 	jobs      []runtime.Job
 	block     bool // run until cancelled
 	cancelled int
+	wait      chan struct{} // nil: do not wait for it
+}
+
+// first waits for the first job: a pass starts it beside itself.
+func (j *fakeJobs) first(t *testing.T) runtime.Job {
+	t.Helper()
+	for range 200 {
+		j.mu.Lock()
+		if len(j.jobs) > 0 {
+			defer j.mu.Unlock()
+			return j.jobs[0]
+		}
+		j.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("no job started")
+	return runtime.Job{}
 }
 
 func (j *fakeJobs) RunJob(ctx context.Context, job runtime.Job, _ io.Reader, _, _ io.Writer) (int, error) {
 	j.mu.Lock()
 	j.jobs = append(j.jobs, job)
-	block := j.block
+	block, wait := j.block, j.wait
 	j.mu.Unlock()
+	if wait != nil {
+		<-wait
+	}
 	if block {
 		<-ctx.Done()
 		j.mu.Lock()

@@ -216,7 +216,7 @@ func TestE2EOperate(t *testing.T) {
 	if got, h := visit(dash, "/old/x"); !strings.HasPrefix(got, "301") || h.Get("Location") != "/new/x" {
 		t.Errorf("redirect: %s %v", got, h)
 	}
-	if b := page("GET", proj+"/web", nil, http.StatusOK); !strings.Contains(b, volume+":/data") || !strings.Contains(b, "hello there") {
+	if b := page("GET", proj+"/web?tab=settings", nil, http.StatusOK); !strings.Contains(b, volume+":/data") || !strings.Contains(b, "hello there") {
 		t.Error("the service page does not show what was saved")
 	}
 

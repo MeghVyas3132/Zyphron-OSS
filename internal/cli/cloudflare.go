@@ -131,7 +131,7 @@ to its default branch, and the port to the one the build finds.`,
 			"service": service, "subdomain": at, "port": port, "health_path": health, "take": take}, &out); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s is being built. It will answer at https://%s\nFollow it: zyphron runs logs %s\n", out.Project, out.Host, out.Run)
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s is being built. It will answer at https://%s\nFollow it: zyphron logs %s --follow\n", out.Project, out.Host, out.Run)
 		return err
 	}
 	cmd.AddCommand(create)

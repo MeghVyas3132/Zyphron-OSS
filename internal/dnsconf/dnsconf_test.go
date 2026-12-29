@@ -101,3 +101,27 @@ func TestKeeperKeepsTheHostsSettings(t *testing.T) {
 		t.Fatalf("%+v, %v", w, err)
 	}
 }
+
+// A restart while the server is away keeps the wildcard the host has, and another
+// base domain is asked for although the token is the same.
+func TestKeeperRestartsWithoutTheServer(t *testing.T) {
+	k := keeper(t)
+	ctx := t.Context()
+	give := func(domain, rev string) func(context.Context) (Secret, error) {
+		return func(context.Context) (Secret, error) {
+			return Secret{Settings: Settings{Domain: domain, Provider: proxy.DNSProvider{Name: "cloudflare"}, Rev: rev}, Secret: "tok"}, nil
+		}
+	}
+	if _, _, err := k.Sync(ctx, &plan.DNS{Domain: "zyphron.example", Rev: "1"}, give("zyphron.example", "1")); err != nil {
+		t.Fatal(err)
+	}
+	again := &Keeper{Paths: k.Paths, Dir: k.Dir}
+	w, changed, err := again.Sync(ctx, &plan.DNS{Domain: "zyphron.example", Rev: "2"}, func(context.Context) (Secret, error) { return Secret{}, errors.New("down") })
+	if err == nil || !changed || w == nil || w.Domain != "zyphron.example" {
+		t.Fatalf("%+v, %v, %v", w, changed, err)
+	}
+	w, _, err = again.Sync(ctx, &plan.DNS{Domain: "new.example", Rev: "1"}, give("new.example", "1"))
+	if err != nil || w.Domain != "new.example" {
+		t.Fatalf("%+v, %v", w, err)
+	}
+}

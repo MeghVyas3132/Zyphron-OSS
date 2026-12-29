@@ -1,39 +1,44 @@
-{{define "mark"}}<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="3"/><path class="mark-main" d="M0 10H32"/><path class="mark-branch" d="M8 10 20 23H32"/></svg>{{end}}
+{{define "mark"}}<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path class="mark-branch" d="M7 12.5C15 12.5 14 22 25 22"/><path class="mark-main" d="M7 11H25"/></svg>{{end}}
 
 {{define "lamp"}}<span class="lamp" data-mode="{{.}}" aria-hidden="true"></span>{{end}}
 
 {{define "when"}}<time datetime="{{stamp .}}" title="{{day .}}" data-ago>{{ago .}}</time>{{end}}
 
-{{/* A service's route, as on a signalling panel: traffic comes from the left;
-   the points send a share of it down to the version being released. */}}
-{{define "track"}}<svg class="track" viewBox="0 0 240 {{if .Candidate}}52{{else}}26{{end}}" preserveAspectRatio="none" aria-hidden="true">
-  {{- if .Candidate}}<path class="bed" d="M60 13 92 39H240"/>{{end}}<path class="bed" d="M0 13H240"/>
-  {{- if .Stable}}<path class="lamps" data-mode="{{if .Problem}}stop{{else}}lit{{end}}" d="M4 13H60"/><path class="lamps" data-mode="{{if .Problem}}stop{{else if ge .Weight 100}}off{{else}}lit{{end}}" d="M60 13H240"/>{{else}}<path class="lamps" data-mode="off" d="M4 13H240"/>{{end}}
-  {{- if .Candidate}}<path class="lamps" data-mode="{{if gt .Weight 0}}lit{{else}}wait{{end}}" d="M64 16 92 39H240"/>{{end}}
+{{/* An app's last 24 hours. The ribbon is as thick as it was busy, and red
+   where visitors got errors. */}}
+{{define "day"}}<svg class="day" aria-hidden="true">
+  <svg viewBox="0 0 960 40" preserveAspectRatio="none" width="100%" height="100%"><path class="day-flow" d="{{.Day.Path}}"/>{{if .Day.Bad}}<clipPath id="bad-{{.Key}}"><path d="{{.Day.Bad}}"/></clipPath><path class="day-bad" d="{{.Day.Path}}" clip-path="url(#bad-{{.Key}})"/>{{end}}</svg>
+  {{range .Day.Marks}}{{if eq .Mode "stop"}}<rect class="day-mark" data-mode="stop" x="{{.X}}%" y="50%" width="10" height="10" transform="translate(-5 -5)"><title>{{.Title}}</title></rect>{{else}}<circle class="day-mark" data-mode="{{.Mode}}" cx="{{.X}}%" cy="50%" r="5"><title>{{.Title}}</title></circle>{{end}}{{end}}
 </svg>{{end}}
 
-{{define "plates"}}<span class="plates">
-  <span class="plate">{{if .Stable}}<b translate="no">{{.Stable.ID}}</b> <span>{{image .Stable.Image}}</span>{{else}}Nothing deployed{{end}}</span>
-  {{- if .Candidate}}<span class="plate" data-new><b translate="no">{{.Candidate.ID}}</b> <span>{{.Weight}}% of traffic</span></span>{{end}}
-</span>{{end}}
+{{/* Where it goes now: on, or forking while a release is judged. */}}
+{{define "now"}}<svg class="now" viewBox="0 0 120 40" preserveAspectRatio="none" aria-hidden="true">{{if .Stable}}<path class="now-live" d="{{.NowLive}}"/>{{end}}{{if .Candidate}}<path class="now-new" d="{{.NowNew}}"/>{{end}}</svg>{{end}}
 
-{{define "line"}}<li class="line">
-  <a class="line-name" href="/app/projects/{{.Project}}/{{.Name}}">{{template "lamp" .Mode}}<span><b>{{if .Preview}}#{{.Preview}} {{end}}{{.Name}}</b><span class="line-state">{{.State}}</span></span></a>
-  <span class="line-host">{{if .Hosts}}<a href="https://{{index .Hosts 0}}" rel="noreferrer" target="_blank">{{index .Hosts 0}}</a>{{if gt (len .Hosts) 1}}<span class="muted"> and {{add (len .Hosts) -1}} more</span>{{end}}{{else if .Worker}}<span class="muted">Worker, no address</span>{{else}}<span class="muted">No address until it is deployed</span>{{end}}</span>
-  {{template "track" .}}
-  {{template "plates" .}}
+{{define "hours"}}<p class="hours" aria-hidden="true"><span class="hours-day">{{range .}}<time datetime="{{stamp .}}" data-hour>{{hour .}}</time>{{end}}</span><span>Now</span><span>Requests</span></p>{{end}}
+
+{{define "reading"}}<p class="reading">{{with .Day}}{{if .Served}}<b>{{.Total}}</b><span>{{if .Failed}}{{.Failed}} failed{{else}}none failed{{end}}</span>{{end}}{{end}}</p>{{end}}
+
+{{define "line"}}<li class="line"{{if .Day}} data-points="{{.Day.Points}}"{{end}}>
+  <div class="line-name"><a href="/app/projects/{{.Project}}/{{.Name}}">{{template "lamp" .Mode}}<b>{{if .Preview}}#{{.Preview}} {{end}}{{.Name}}</b></a>
+    <p>{{if ne .Mode "go"}}<span class="state" data-mode="{{.Mode}}">{{.State}}</span>{{else if .Hosts}}<a href="https://{{index .Hosts 0}}" rel="noreferrer" target="_blank">{{index .Hosts 0}}</a>{{if gt (len .Hosts) 1}} and {{add (len .Hosts) -1}} more{{end}}{{else}}Worker, no address{{end}}</p></div>
+  {{if .Day}}{{template "day" .}}{{end}}{{template "now" .}}{{template "reading" .}}
 </li>{{end}}
 
-{{define "adopted-line"}}<li class="line">
-  <a class="line-name" href="/app/containers/{{.Name}}">{{template "lamp" .Mode}}<span><b>{{.Name}}</b><span class="line-state">{{if .Problem}}{{.Problem}}{{else}}Adopted, never restarted{{end}}</span></span></a>
-  <span class="line-host">{{if .Hosts}}<a href="https://{{index .Hosts 0}}" rel="noreferrer" target="_blank">{{index .Hosts 0}}</a>{{else}}<span class="muted">Reached inside the project only</span>{{end}}</span>
-  <svg class="track" viewBox="0 0 240 26" preserveAspectRatio="none" aria-hidden="true"><path class="bed" d="M0 13H240"/><path class="lamps" data-mode="{{if .Problem}}stop{{else}}lit{{end}}" d="M4 13H240"/></svg>
-  <span class="plates"><span class="plate">{{if .Spec}}<span>{{image .Spec.Image}}</span>{{else}}Waiting for the agent’s first report{{end}}</span></span>
+{{define "adopted-line"}}<li class="line"{{if .Day}} data-points="{{.Day.Points}}"{{end}}>
+  <div class="line-name"><a href="/app/containers/{{.Name}}">{{template "lamp" .Mode}}<b>{{.Name}}</b></a>
+    <p>{{if .Problem}}<span class="state" data-mode="stop">{{.Problem}}</span>{{else if .Hosts}}<a href="https://{{index .Hosts 0}}" rel="noreferrer" target="_blank">{{index .Hosts 0}}</a>{{else}}Adopted, never restarted{{end}}</p></div>
+  {{if .Day}}{{template "day" .}}{{end}}<svg class="now" viewBox="0 0 120 40" preserveAspectRatio="none" aria-hidden="true"><path class="now-live" d="M0 18.5H120V21.5H0Z"/></svg>{{template "reading" .}}
 </li>{{end}}
 
 {{define "event"}}<li class="event">
   {{template "lamp" (mode .Kind)}}
   <div><p><b>{{kindof .Kind}}</b>{{if eq .Service "host"}} <a href="/app/activity?service=host">this server</a>{{else if .Service}} <a href="/app/activity?service={{.Service}}">{{.Service}}</a>{{end}} {{template "when" .At}}</p>
+  <p class="event-text">{{sentence .Message}}</p></div>
+</li>{{end}}
+
+{{define "event-own"}}<li class="event">
+  {{template "lamp" (mode .Kind)}}
+  <div><p><b>{{kindof .Kind}}</b> {{template "when" .At}}</p>
   <p class="event-text">{{sentence .Message}}</p></div>
 </li>{{end}}
 
@@ -46,15 +51,18 @@
   <td class="num">{{took .CreatedAt .FinishedAt}}</td>
 </tr>{{end}}{{end}}
 
-{{define "run-head"}}<tr><th scope="col">Run</th><th scope="col">Result</th><th scope="col">Service</th><th scope="col">Built from</th><th scope="col">Started</th><th scope="col" class="num">Took</th></tr>{{end}}
+{{define "run-head"}}<tr><th scope="col">Build</th><th scope="col">Result</th><th scope="col">Service</th><th scope="col">Built from</th><th scope="col">Started</th><th scope="col" class="num">Took</th></tr>{{end}}
 
 {{define "run-status"}}<span class="state" data-mode="{{if eq . "passed" "promoted"}}go{{else if eq . "failed" "interrupted" "rolled_back"}}stop{{else if eq . "running" "queued" "releasing"}}wait{{else}}off{{end}}">{{status .}}</span>{{end}}
+
+{{define "activity-tabs"}}<nav class="tabs" aria-label="Activity"><a href="/app/activity"{{if eq . "all"}} aria-current="page"{{end}}>Everything</a><a href="/app/incidents"{{if eq . "incidents"}} aria-current="page"{{end}}>Incidents</a><a href="/app/runs"{{if eq . "runs"}} aria-current="page"{{end}}>Builds</a></nav>{{end}}
+{{define "server-tabs"}}<nav class="tabs" aria-label="Server"><a href="/app/server"{{if eq . "use"}} aria-current="page"{{end}}>Use</a><a href="/app/server?tab=upkeep"{{if eq . "upkeep"}} aria-current="page"{{end}}>Upkeep</a><a href="/app/backups"{{if eq . "backups"}} aria-current="page"{{end}}>Backups</a></nav>{{end}}
 
 {{define "error"}}<p class="form-error" role="alert" hidden></p>{{end}}
 {{define "cancel"}}<button type="button" class="btn" data-variant="outline" data-close>Cancel</button>{{end}}
 
-{{define "history"}}<section aria-labelledby="history">
-  <div class="section-head"><h2 id="history">Use over time</h2><nav class="filter" aria-label="Range">{{range .Spans}}<a href="{{.URL}}"{{if .Now}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</nav></div>
+{{define "history"}}<section aria-label="Use over time">
+  <div class="section-head"><nav class="filter" aria-label="Range">{{range .Spans}}<a href="{{.URL}}"{{if .Now}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</nav></div>
   {{if .Rows}}{{if or .Restarts .OOM}}<p>In this time: {{.Restarts}} restart{{if ne .Restarts 1}}s{{end}}{{if .OOM}}, {{.OOM}} process{{if ne .OOM 1}}es{{end}} killed for want of memory{{end}}.</p>{{end}}
   <div class="charts">{{$h := .}}{{range .Charts}}<figure class="chart"{{if .Bad}} data-bad{{end}}{{if not .Empty}} tabindex="0" data-points="{{.Points}}"{{end}}>
     <figcaption><b>{{.Title}}</b>{{if .Empty}}<span class="muted">Nothing measured</span>{{else}}<span class="chart-read" data-rest="{{.Average}} on average, at most {{.Highest}}{{if .LimitAt}}, of {{.LimitAt}}{{end}}">{{.Average}} on average, at most {{.Highest}}{{if .LimitAt}}, of {{.LimitAt}}{{end}}</span>{{end}}</figcaption>

@@ -27,7 +27,7 @@ type Store interface {
 // (3 min) or the watcher, once it has ever reported, for WatchAfter (5 min).
 type Watchdog struct {
 	Store      Store
-	Feed       func(ctx context.Context, evs []release.Event)
+	Feed       func(ctx context.Context, evs []release.Event) error
 	Now        func() time.Time
 	AgentAfter time.Duration
 	WatchAfter time.Duration
@@ -37,6 +37,9 @@ type Watchdog struct {
 	Open func(ctx context.Context) ([]string, error)
 
 	open map[string]bool
+	// since: when it began to look, and again after the database was away. Who
+	// could not report before gets the full time from then on.
+	since time.Time
 }
 
 // Tick checks both once.
@@ -50,6 +53,7 @@ func (w *Watchdog) Tick(ctx context.Context) error {
 		if w.Open != nil {
 			kinds, err := w.Open(ctx)
 			if err != nil {
+				w.since = time.Time{}
 				return err
 			}
 			for _, k := range kinds {
@@ -58,7 +62,9 @@ func (w *Watchdog) Tick(ctx context.Context) error {
 		}
 		w.open = open
 	}
-	var out []release.Event
+	if w.since.IsZero() {
+		w.since = now
+	}
 	for _, c := range []struct {
 		kind, who string
 		after     time.Duration
@@ -69,24 +75,29 @@ func (w *Watchdog) Tick(ctx context.Context) error {
 	} {
 		at, ever, err := c.seen(ctx)
 		if err != nil {
+			w.since = time.Time{}
 			return err
 		}
 		if !ever {
 			continue
 		}
 		quiet := now.Sub(at)
+		var e release.Event
 		switch {
-		case quiet >= c.after && !w.open[c.kind]:
-			w.open[c.kind] = true
-			out = append(out, event(c.kind, now, fmt.Sprintf("%s has not reported for %s (last at %s)", c.who,
-				quiet.Round(time.Second), at.UTC().Format(time.RFC3339))))
+		case quiet >= c.after && now.Sub(w.since) >= c.after && !w.open[c.kind]:
+			e = event(c.kind, now, fmt.Sprintf("%s has not reported for %s (last at %s)", c.who,
+				quiet.Round(time.Second), at.UTC().Format(time.RFC3339)))
 		case quiet < c.after && w.open[c.kind]:
-			delete(w.open, c.kind)
-			out = append(out, event(c.kind+".resolved", now, c.who+" is reporting again"))
+			e = event(c.kind+".resolved", now, c.who+" is reporting again")
+		default:
+			continue
 		}
-	}
-	if len(out) > 0 && w.Feed != nil {
-		w.Feed(ctx, out)
+		if w.Feed != nil {
+			if err := w.Feed(ctx, []release.Event{e}); err != nil {
+				return err // and again at the next tick
+			}
+		}
+		w.open[c.kind] = e.Kind == c.kind
 	}
 	return nil
 }

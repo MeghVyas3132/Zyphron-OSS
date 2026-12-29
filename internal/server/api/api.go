@@ -202,13 +202,16 @@ type server struct {
 	adopted         AdoptStore
 	dns             *dnsconn.Conn
 	asks            *asks
-	domainAdded     chan struct{} // a custom domain waits for its first check
-	done            <-chan struct{}
-	self            http.Handler // this API, for a request made of several
-	states          *setupStates
-	after           func(context.Context) // after a promotion (retention)
-	afterMu         sync.Mutex
-	learned         atomic.Pointer[map[string]ops.Learned] // by service, renewed every hour
+	recMu           sync.Mutex
+	recMade         map[string]bool // names behind Cloudflare whose record is right
+
+	domainAdded chan struct{} // a custom domain waits for its first check
+	done        <-chan struct{}
+	self        http.Handler // this API, for a request made of several
+	states      *setupStates
+	after       func(context.Context) // after a promotion (retention)
+	afterMu     sync.Mutex
+	learned     atomic.Pointer[map[string]ops.Learned] // by service, renewed every hour
 }
 
 type ownerKey struct{}
@@ -365,6 +368,17 @@ func (s *server) putPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Revision = 0
+	if s.model != nil {
+		snap, err := s.model.Snapshot(r.Context())
+		if err != nil {
+			s.fail(w, "snapshot", err)
+			return
+		}
+		if id, host := namesService(p, snap); id != "" {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("the route of %s names %s, a service Zyphron deploys. Its routes are not written by hand: give the service the domain (zyphron domains add), and send paths to other containers with its path rules", host, id))
+			return
+		}
+	}
 	if len(p.Services) > 0 {
 		writeError(w, http.StatusBadRequest, "services are not written by hand: create them with /v1/projects and deploy them")
 		return
@@ -428,4 +442,23 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeError(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// namesService finds a hand-written route to a deployed service: the next publish
+// would take it for the service's own and drop it.
+func namesService(p plan.Plan, snap compile.Snapshot) (id, host string) {
+	deployed := map[string]bool{}
+	for _, pr := range snap.Projects {
+		for _, s := range pr.Services {
+			deployed[pr.Name+"-"+s.Name] = true
+		}
+	}
+	for _, r := range p.Routes {
+		for _, u := range r.Upstreams {
+			if deployed[u.Service] {
+				return u.Service, strings.Join(r.Hosts, ", ")
+			}
+		}
+	}
+	return "", ""
 }

@@ -579,3 +579,36 @@ func TestCompileHTTPRules(t *testing.T) {
 		t.Fatalf("bad rule: %v", err)
 	}
 }
+
+// Deploying an older service, or giving a worker a port, never takes the
+// project's address away from the live website.
+func TestBareNameStaysWithTheLiveService(t *testing.T) {
+	r := func(id string) *Release { return &Release{ID: id, Image: "x:" + id} }
+	base := Base{Domain: "zyphron.example"}
+	for name, c := range map[string]struct {
+		main string
+		api  Service // the older one
+		want string
+	}{
+		"first deploy of an older service": {"web", Service{Name: "api", Port: 80, Candidate: r("a1")}, "shop-web"},
+		"both live":                        {"web", Service{Name: "api", Port: 80, Stable: r("a1")}, "shop-web"},
+		"both live, the older had it":      {"api", Service{Name: "api", Port: 80, Stable: r("a1")}, "shop-api"},
+		"nobody recorded who has it":       {"", Service{Name: "api", Port: 80, Candidate: r("a1")}, "shop-web"},
+		"who had it is a worker now":       {"api", Service{Name: "api", Stable: r("a1")}, "shop-web"},
+	} {
+		proj := Project{Name: "shop", Main: c.main, Services: []Service{c.api, {Name: "web", Port: 80, Stable: r("w1")}}}
+		p := Compile(Snapshot{Projects: []Project{proj}}, base)
+		got := ""
+		for _, rt := range p.Routes {
+			if slices.Contains(rt.Hosts, "shop.zyphron.example") {
+				got += rt.Upstreams[0].Service
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: the project's address goes to %q, want %q", name, got, c.want)
+		}
+		if h := PreviewHost(proj, Service{Name: "web"}, 7, base); (h == "pr-7-shop.zyphron.example") != (c.want == "shop-web") {
+			t.Errorf("%s: preview at %s", name, h)
+		}
+	}
+}

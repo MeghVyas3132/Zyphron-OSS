@@ -29,6 +29,7 @@ type Found struct {
 	// Named in JSON: both have an Image.
 	runtime.Inspected `json:"container"`
 	Image             runtime.ImageDefaults `json:"image"`
+	UsedMB            int                   `json:"used_mb,omitempty"` // memory it uses, when it has no limit
 }
 
 // Overrides are the owner's decisions, by Compose service or container name.
@@ -43,6 +44,7 @@ type Proposal struct {
 	Services []Service
 	Adopt    []Adopt
 	Notes    []string // what the owner should know before applying
+	Unknown  []string // names in the overrides that no container has
 }
 
 // Service is a stateless container moved in as a Zyphron service.
@@ -57,6 +59,7 @@ type Service struct {
 	Networks  []string
 	MemoryMB  int
 	CPUs      float64
+	Replicas  int // more than one: Compose ran as many
 }
 
 // Adopt is a container adopted as it is.
@@ -72,7 +75,50 @@ var stateful = map[string]bool{
 	"postgres": true, "postgresql": true, "postgis": true, "timescaledb": true, "mysql": true, "mariadb": true,
 	"mongo": true, "mongodb": true, "redis": true, "valkey": true, "keydb": true, "minio": true, "garage": true,
 	"clickhouse-server": true, "clickhouse": true, "elasticsearch": true, "opensearch": true, "rabbitmq": true,
-	"nats": true, "etcd": true, "influxdb": true, "cockroach": true, "cassandra": true, "zookeeper": true, "kafka": true,
+	"nats": true, "pgvector": true, "timescaledb-ha": true, "mysql-server": true, "percona": true, "percona-server": true, "server": true, "supabase-postgres": true,
+	"dragonfly": true, "meilisearch": true, "qdrant": true, "weaviate": true, "typesense": true, "neo4j": true, "couchdb": true, "scylla": true, "questdb": true, "surrealdb": true, "redis-stack-server": true, "redis-stack": true,
+	"mongodb-community-server": true, "nats-streaming": true, "redpanda": true, "victoria-metrics": true, "etcd": true, "influxdb": true, "cockroach": true, "cassandra": true, "zookeeper": true, "kafka": true,
+}
+
+// A database under a name of its own (built on the usual image, say) shows in
+// the variables its image sets and in where it keeps its data.
+var (
+	databaseEnv = []string{"PGDATA", "PG_MAJOR", "MYSQL_MAJOR", "MYSQL_VERSION", "MARIADB_VERSION", "MONGO_VERSION", "MONGO_MAJOR", "REDIS_VERSION",
+		"VALKEY_VERSION", "RABBITMQ_VERSION", "MSSQL_PID", "MSSQL_SA_PASSWORD"}
+	databaseDirs = []string{"/var/lib/postgresql", "/bitnami/postgresql", "/home/postgres/pgdata", "/var/lib/mysql", "/data/db", "/var/lib/mongodb",
+		"/var/lib/redis", "/var/opt/mssql", "/var/lib/clickhouse", "/var/lib/rabbitmq", "/usr/share/elasticsearch/data", "/usr/share/opensearch/data",
+		"/var/lib/influxdb", "/var/lib/influxdb2", "/var/lib/cassandra", "/bitnami/mysql", "/bitnami/mariadb", "/bitnami/mongodb", "/bitnami/redis"}
+)
+
+// database says why c looks like one ("" when it does not).
+func database(c Found) string {
+	base := imageBase(c.Inspected.Image)
+	if base == "server" && !strings.Contains(c.Inspected.Image, "mssql") {
+		base = ""
+	}
+	if stateful[base] {
+		return base + " keeps its data in the container's volumes"
+	}
+	for _, kv := range c.Image.Env {
+		if k, _, _ := strings.Cut(kv, "="); slices.Contains(databaseEnv, k) {
+			return "its image is a database's (it sets " + k + "): two of them on the same data destroy it"
+		}
+	}
+	for _, m := range c.Mounts {
+		to := mount(m).Target
+		for _, d := range databaseDirs {
+			if to == d || strings.HasPrefix(to, d+"/") {
+				return "it keeps a database in " + to + ": two of them on the same data destroy it"
+			}
+		}
+	}
+	return ""
+}
+
+// memory is a limit for a container that has none: room to grow over what it
+// uses now.
+func memory(used int) int {
+	return max(512, (used*2+127)/128*128)
 }
 
 // Propose decides, for each container of a Compose project, whether it moves
@@ -80,6 +126,12 @@ var stateful = map[string]bool{
 func Propose(project string, cs []Found, o Overrides) Proposal {
 	p := Proposal{Project: project}
 	slices.SortFunc(cs, func(a, b Found) int { return strings.Compare(a.Name, b.Name) })
+	for _, n := range slices.Concat(o.Adopt, o.Service) {
+		if !slices.ContainsFunc(cs, func(c Found) bool { return n == c.Name || n == c.Labels[LabelService] }) && !slices.Contains(p.Unknown, n) {
+			p.Unknown = append(p.Unknown, n)
+		}
+	}
+	copies := map[string]int{} // image and Compose service: its place in p.Services
 	for _, c := range cs {
 		svc := c.Labels[LabelService]
 		if svc == "" {
@@ -91,12 +143,20 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 			continue
 		}
 		adopt := func(why string) { p.Adopt = append(p.Adopt, Adopt{Container: c.Name, Service: svc, Why: why}) }
-		switch base := imageBase(c.Inspected.Image); {
+		// One more container of a service that was scaled up.
+		same := c.Labels[LabelService] + "\x00" + c.ImageID
+		if i, ok := copies[same]; ok && c.Labels[LabelService] != "" && !named(o.Adopt) {
+			s := &p.Services[i]
+			s.Replicas, s.Container = max(s.Replicas, 1)+1, s.Container+", "+c.Name
+			continue
+		}
+		why := database(c)
+		switch {
 		case named(o.Adopt):
 			adopt("you asked to adopt it")
 			continue
-		case stateful[base] && !named(o.Service):
-			adopt(base + " keeps its data in the container's volumes")
+		case why != "" && !named(o.Service):
+			adopt(why)
 			continue
 		case !slices.Equal(c.Entrypoint, c.Image.Entrypoint):
 			adopt(fmt.Sprintf("its entrypoint was changed (%v), which a Zyphron service cannot express", c.Entrypoint))
@@ -111,6 +171,9 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 		if c.WorkingDir != c.Image.WorkingDir {
 			special = append(special, fmt.Sprintf("working_dir %q", c.WorkingDir))
 		}
+		if c.StopSignal != "" && c.StopSignal != c.Image.StopSignal {
+			special = append(special, "stop_signal "+c.StopSignal)
+		}
 		if len(special) > 0 {
 			if !named(o.Service) {
 				adopt("a Zyphron service cannot express its " + strings.Join(special, ", "))
@@ -118,7 +181,27 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 			}
 			p.Notes = append(p.Notes, fmt.Sprintf("%s becomes a service as you asked, WITHOUT its %s", c.Name, strings.Join(special, ", ")))
 		}
-		s := Service{Name: serviceName(svc), Container: c.Name, Image: c.ImageID, Env: env(c.Env, c.Image.Env),
+		lost := slices.Clone(c.Lost)
+		if len(c.HealthTest) > 0 && !slices.Equal(c.HealthTest, c.Image.Health) {
+			lost = append(lost, "healthcheck (Zyphron asks its port instead; a health path can be set)")
+		}
+		if len(lost) > 0 {
+			p.Notes = append(p.Notes, fmt.Sprintf("%s: its service runs without its %s", c.Name, strings.Join(lost, ", ")))
+		}
+		name := serviceName(svc)
+		for i := 2; slices.ContainsFunc(p.Services, func(s Service) bool { return s.Name == name }); i++ {
+			end := fmt.Sprintf("-%d", i)
+			name = strings.TrimRight(serviceName(svc)[:min(len(serviceName(svc)), 24-len(end))], "-") + end
+		}
+		if c.MemoryMB == 0 {
+			uses := ""
+			if c.UsedMB > 0 {
+				uses = fmt.Sprintf(" (it uses %d MB now)", c.UsedMB)
+			}
+			c.MemoryMB = memory(c.UsedMB)
+			p.Notes = append(p.Notes, fmt.Sprintf("%s has no memory limit; its service gets one of %d MB%s, which can be changed", c.Name, c.MemoryMB, uses))
+		}
+		s := Service{Name: name, Container: c.Name, Image: c.ImageID, Env: env(c.Env, c.Image.Env),
 			MemoryMB: c.MemoryMB, CPUs: c.CPUs}
 		if !slices.Equal(c.Command, c.Image.Command) {
 			s.Command = slices.Clone(c.Command)
@@ -144,8 +227,8 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 					"before `zyphron import archive` (it refuses while it is mounted)", c.Name, mt.Source, mt.Source))
 			}
 			if !strings.HasPrefix(mt.Source, "/") && !mt.ReadOnly {
-				p.Notes = append(p.Notes, fmt.Sprintf("%s writes to volume %s: during the switch the old and new container share it "+
-					"for a moment; if the app cannot, adopt it instead", c.Name, mt.Source))
+				p.Notes = append(p.Notes, fmt.Sprintf("%s writes to volume %s: the old and the new container both use it "+
+					"until you stop the old one; if the app cannot, adopt it instead", c.Name, mt.Source))
 			}
 		}
 		s.Port = port(c.Exposed, c.Ports)
@@ -160,6 +243,10 @@ func Propose(project string, cs []Found, o Overrides) Proposal {
 			p.Notes = append(p.Notes, fmt.Sprintf("%s publishes %s on the host: the service is reached through Caddy instead; "+
 				"whatever used that port must move to the route", c.Name, b))
 		}
+		if s.Port == 0 {
+			p.Notes = append(p.Notes, c.Name+" and its service both work until you stop the old one: what must not be done twice (mails, bookings) needs it adopted instead")
+		}
+		copies[same] = len(p.Services)
 		p.Services = append(p.Services, s)
 	}
 	return p

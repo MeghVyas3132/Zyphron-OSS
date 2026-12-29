@@ -223,7 +223,8 @@ zyphron services set <project>/<service> --cron "nightly|0 2 * * *|app nightly-r
 A cron job runs in the stable version's image, env, networks and volumes, on
 the agent (so it runs while Zyphron's server is down, as host cron does). A
 job that starts failing is emailed once with its last output, and again when
-it passes. Remove the host crontab line only after the job has run once under
+it passes. One that was due while the agent restarted runs when it is back, and no
+update of Zyphron cuts one off. Remove the host crontab line only after the job has run once under
 Zyphron (`zyphron events` shows a failure; a pass is silent).
 
 - **Check:** k6 through the cutover of each hostname; the first run of each

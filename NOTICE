@@ -4,6 +4,6 @@ Copyright 2026 Megh Vyas
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 The server's web pages include htmx, Idiomorph, Basecoat, Tailwind CSS, Lucide
-icons and the National Park and Atkinson Hyperlegible fonts. Their licences are
+icons and the Atkinson Hyperlegible fonts. Their licences are
 in internal/server/web/static/LICENSES.txt, which the server also serves at
 /static/LICENSES.txt.

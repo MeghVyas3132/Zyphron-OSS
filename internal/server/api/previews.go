@@ -87,8 +87,10 @@ func (r Releaser) Preview(ctx context.Context, req pipeline.Request, image strin
 }
 
 // ClosePR removes the preview of l's service for pull request pr, if there
-// is one (github.PRCloser).
-func (r Releaser) ClosePR(ctx context.Context, l github.Link, pr int) {
+// is one (github.PRCloser). GitHub stops waiting after ten seconds; the teardown
+// goes on.
+func (r Releaser) ClosePR(ctx context.Context, l github.Link, pr int) error {
+	ctx = context.WithoutCancel(ctx)
 	s := r.s
 	// Stop its runs first: a run past its build would otherwise deploy a
 	// preview of a closed pull request (Preview refuses a cancelled run).
@@ -103,18 +105,18 @@ func (r Releaser) ClosePR(ctx context.Context, l github.Link, pr int) {
 		// No preview (previews off, or it never started), but its runs may
 		// have pushed images.
 		if s.previewGoneHook != nil {
-			go s.previewGoneHook(context.WithoutCancel(ctx), l.Project, name)
+			go s.previewGoneHook(ctx, l.Project, name)
 		}
-		return
+		return nil
 	}
 	if err == nil {
 		_, err = s.pub.publish(ctx, nil)
 	}
 	if err != nil {
-		s.log.Error("close preview", "project", l.Project, "service", name, "err", err)
-		return
+		return fmt.Errorf("remove preview %s/%s: %w", l.Project, name, err)
 	}
 	s.previewGone(ctx, l.Project, name, KindPreviewClosed, fmt.Sprintf("preview %s removed: pull request #%d was closed", name, pr))
+	return nil
 }
 
 // previewGone records a removed preview in the feed and frees its images.

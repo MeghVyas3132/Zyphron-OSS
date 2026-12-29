@@ -7,6 +7,7 @@ package dnsconn
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -56,8 +57,10 @@ type Conn struct {
 	Resolver interface {
 		LookupHost(ctx context.Context, host string) ([]string, error)
 	}
-	API  string
-	HTTP *http.Client
+	// CNAME looks a name's CNAME up; nil asks the system's resolver.
+	CNAME func(ctx context.Context, host string) (string, error)
+	API   string
+	HTTP  *http.Client
 
 	mu   sync.Mutex
 	read bool
@@ -67,6 +70,8 @@ type Conn struct {
 type stored struct {
 	Token string `json:"token,omitempty"` // "" once disconnected
 	Rev   string `json:"rev"`
+	// ID marks the DNS records this server makes. It outlives a disconnect.
+	ID string `json:"id,omitempty"`
 }
 
 func (c *Conn) load(ctx context.Context) (*stored, error) {
@@ -119,8 +124,28 @@ func (c *Conn) save(ctx context.Context, s stored) error {
 	return nil
 }
 
-func (c *Conn) client(token string) cloudflare.Client {
-	return cloudflare.Client{Token: token, API: c.API, HTTP: c.HTTP}
+func (c *Conn) client(token, id string) cloudflare.Client {
+	return cloudflare.Client{Token: token, API: c.API, HTTP: c.HTTP, ID: id, Here: c.Here}
+}
+
+// Here reports whether r leads to this server: to its address, or to a name under
+// its base domain.
+func (c *Conn) Here(r cloudflare.Record) bool {
+	if r.Type == "CNAME" {
+		return c.real() && strings.HasSuffix(strings.ToLower(strings.TrimSuffix(r.Content, ".")), "."+c.Base.Domain)
+	}
+	ip, err := netip.ParseAddr(r.Content)
+	return err == nil && slices.Contains(c.Base.PublicIPs(), ip.Unmap())
+}
+
+// Aliased reports whether host is a CNAME to a name under the base domain.
+func (c *Conn) Aliased(ctx context.Context, host string) bool {
+	look := c.CNAME
+	if look == nil {
+		look = net.DefaultResolver.LookupCNAME
+	}
+	to, err := look(ctx, host)
+	return err == nil && c.Here(cloudflare.Record{Type: "CNAME", Content: to})
 }
 
 // Client returns Cloudflare with the connection's token, or ErrNotConnected.
@@ -130,11 +155,13 @@ func (c *Conn) Client(ctx context.Context) (cloudflare.Client, error) {
 		return cloudflare.Client{}, err
 	}
 	if s != nil && s.Token != "" {
-		return c.client(s.Token), nil
+		return c.client(s.Token, s.ID), nil
 	}
 	if s == nil && c.Host != nil {
 		if tok, ok := c.Host(); ok {
-			return c.client(tok), nil
+			// Two servers may have been given the same token.
+			sum := sha256.Sum256([]byte(tok + c.wanted()))
+			return c.client(tok, hex.EncodeToString(sum[:4])), nil
 		}
 	}
 	return cloudflare.Client{}, ErrNotConnected
@@ -199,7 +226,15 @@ func (c *Conn) Connect(ctx context.Context, token string) error {
 	case !tokenRe.MatchString(token):
 		return fmt.Errorf("%w: that is not a Cloudflare API token. A global API key does not work here", ErrRefused)
 	}
-	cf := c.client(token)
+	id := make([]byte, 4)
+	_, _ = rand.Read(id)
+	now := stored{Token: token, ID: hex.EncodeToString(id)}
+	if before, err := c.load(ctx); err != nil {
+		return err
+	} else if before != nil && before.ID != "" {
+		now.ID = before.ID
+	}
+	cf := c.client(token, now.ID)
 	if _, err := cf.Zone(ctx, c.Base.Domain); err != nil {
 		if errors.Is(err, cloudflare.ErrNoRecord) {
 			return fmt.Errorf("%w: this token cannot see %s. Give it the permission Zone, DNS, Edit for that zone", ErrRefused, c.Base.Domain)
@@ -219,17 +254,20 @@ func (c *Conn) Connect(ctx context.Context, token string) error {
 	}
 	rev := make([]byte, 6)
 	_, _ = rand.Read(rev)
-	return c.save(ctx, stored{Token: token, Rev: hex.EncodeToString(rev)})
+	now.Rev = hex.EncodeToString(rev)
+	return c.save(ctx, now)
 }
 
 // Disconnect forgets the token. The records stay: sites use them.
 func (c *Conn) Disconnect(ctx context.Context) error {
-	if s, err := c.load(ctx); err != nil {
+	s, err := c.load(ctx)
+	if err != nil {
 		return err
-	} else if s == nil || s.Token == "" {
+	}
+	if s == nil || s.Token == "" {
 		return ErrNotConnected
 	}
-	return c.save(ctx, stored{Rev: "off"})
+	return c.save(ctx, stored{Rev: "off", ID: s.ID})
 }
 
 func (c *Conn) wanted() string {
@@ -304,7 +342,7 @@ func (c *Conn) InUse(ctx context.Context, host string) (string, error) {
 		}
 		if err == nil {
 			for _, r := range recs {
-				if !r.Ours() {
+				if !cf.Ours(r) {
 					return "it has its own DNS record, " + r.String(), nil
 				}
 			}

@@ -1,6 +1,8 @@
 package backup
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,10 +24,23 @@ type Restore struct {
 	Snapshot  string // a snapshot id; "" is the latest
 	Into      string // the database to create or fill; "" makes <db>_restored_<time>
 	Container string // the Postgres container; "" is the one it was backed up from
+	User      string // its superuser; "" is the one the backup was made as
 }
 
 // pgName is what a restore accepts as a database name: it needs no quoting.
 var pgName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+
+var notPGName = regexp.MustCompile(`[^a-z0-9_]`)
+
+// restoredName is what a copy of db is called. The live one may have a name that
+// needs quoting, or no room for more.
+func restoredName(db string, at time.Time) string {
+	base := notPGName.ReplaceAllString(strings.ToLower(db), "_")
+	if base == "" || base[0] >= '0' && base[0] <= '9' {
+		base = "_" + base
+	}
+	return base[:min(len(base), 38)] + at.UTC().Format("_restored_20060102_150405")
+}
 
 // tables counts a database's tables outside Postgres's own schemas.
 const tables = "select count(*) from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema')"
@@ -35,16 +50,13 @@ const tables = "select count(*) from information_schema.tables where table_schem
 // owner checks the restored one and switches over. A restore that fails leaves
 // nothing behind.
 func RestoreDatabase(ctx context.Context, d runtime.Execer, t Target, srcs Sources, r Restore) (string, error) {
-	src, err := srcs.find(r.Name)
+	src, err := r.source(ctx, d, srcs)
 	if err != nil {
 		return "", err
 	}
-	if r.Container != "" {
-		src.container = r.Container
-	}
 	into := r.Into
 	if into == "" {
-		into = strings.ToLower(src.db) + time.Now().UTC().Format("_restored_20060102_150405")
+		into = restoredName(src.db, time.Now())
 	}
 	if !pgName.MatchString(into) {
 		return "", fmt.Errorf("database name %q: use lowercase letters, digits and _, starting with a letter", into)
@@ -100,19 +112,41 @@ func RestoreDatabase(ctx context.Context, d runtime.Execer, t Target, srcs Sourc
 	return into, nil
 }
 
-// find is the source called name.
-func (s Sources) find(name string) (dbSource, error) {
-	if name == "zyphron" {
-		return zyphronSource(s), nil
+// source is the database r names. One that is not in the settings, because it was
+// left out or was backed up on another server, can be restored too: into the
+// Postgres that runs here under the same name, or the one r names.
+func (r Restore) source(ctx context.Context, d runtime.Execer, srcs Sources) (dbSource, error) {
+	src, names := dbSource{}, []string{"zyphron"}
+	if r.Name == "zyphron" {
+		src = zyphronSource(srcs)
 	}
-	names := []string{"zyphron"}
-	for _, db := range s.Databases {
-		if db.Name == name {
-			return db.source(), nil
+	dbs := srcs.Databases
+	if !slices.ContainsFunc(dbs, func(db Database) bool { return db.Name == r.Name }) && src.tag == "" {
+		here, _, err := found(ctx, d, Config{Sources: srcs})
+		if err != nil && len(here) == 0 {
+			return src, fmt.Errorf("look for %s: %w", r.Name, err)
+		}
+		dbs = slices.Concat(dbs, here)
+	}
+	user := "postgres"
+	for _, db := range dbs {
+		if db.Name == r.Name {
+			src = db.source()
+		}
+		if db.Container == r.Container {
+			user = db.User
 		}
 		names = append(names, db.Name)
 	}
-	return dbSource{}, fmt.Errorf("no database %q in the backup settings (there are: %s)", name, strings.Join(names, ", "))
+	if src.tag == "" && r.Container != "" && dbLabel.MatchString(r.Name) {
+		src = Database{Name: r.Name, Container: r.Container, DB: r.Name, User: user}.source()
+	}
+	if src.tag == "" {
+		return src, fmt.Errorf("no database %q is backed up or runs here (there are: %s). Start its Postgres first, or restore it into another: zyphron backup restore %s --container <name>",
+			r.Name, strings.Join(names, ", "), r.Name)
+	}
+	src.container, src.user = cmp.Or(r.Container, src.container), cmp.Or(r.User, src.user)
+	return src, nil
 }
 
 // pick finds the snapshot id (or a prefix; "" is the latest) with tag, so a
@@ -133,8 +167,21 @@ func pick(ctx context.Context, d runtime.Execer, t Target, tag, id string) (stri
 	return "", fmt.Errorf("no snapshot %s tagged %s (see `zyphron backup list`)", id, tag)
 }
 
+// dumpEnd is what pg_dump writes last (newer ones add a \unrestrict line).
+const dumpEnd = "-- PostgreSQL database dump complete"
+
+// tail keeps the end of what is written to it.
+type tail struct{ b []byte }
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	t.b = t.b[max(0, len(t.b)-1024):]
+	return len(p), nil
+}
+
 // load streams a dump into a database in one transaction, committed only once
 // the whole dump has arrived: a dump cut short would otherwise look complete.
+// restic cannot tell: one whose agent was killed is a snapshot like any other.
 func load(ctx context.Context, d runtime.Execer, t Target, src dbSource, snapshot, container, user, db string) error {
 	pr, pw := io.Pipe()
 	dumped := make(chan error, 1)
@@ -143,9 +190,15 @@ func load(ctx context.Context, d runtime.Execer, t Target, src dbSource, snapsho
 		_, err := io.WriteString(pw, "begin;\n")
 		if err == nil {
 			var code int
-			code, err = d.RunJob(ctx, t.job("dump", snapshot, "/"+src.file), nil, pw, &errb)
+			var end tail
+			dump := t.job("dump", snapshot, "/"+src.file)
+			dump.NoLog = true
+			code, err = d.RunJob(ctx, dump, nil, io.MultiWriter(pw, &end), &errb)
 			if err == nil && code != 0 {
 				err = fmt.Errorf("restic dump: exit %d: %s", code, lastLine(errb.String()))
+			}
+			if err == nil && !bytes.Contains(end.b, []byte(dumpEnd)) {
+				err = fmt.Errorf("the backup %.8s was cut short while it was made: use another one", snapshot)
 			}
 		}
 		if err == nil {
@@ -185,7 +238,14 @@ func RestoreFiles(ctx context.Context, d runtime.Execer, t Target, snapshot, dir
 	}
 	id, err := pick(ctx, d, t, TagFiles, snapshot)
 	if err != nil {
-		return err
+		part, perr := pick(ctx, d, t, tagPartial, snapshot)
+		switch {
+		case perr != nil:
+			return err
+		case snapshot == "":
+			return fmt.Errorf("there are only incomplete backups of the files; the latest is --snapshot %s", part)
+		}
+		id = part // asked for by name
 	}
 	j := t.job("restore", id, "--target", "/restore")
 	j.Binds = append(j.Binds, dir+":/restore")

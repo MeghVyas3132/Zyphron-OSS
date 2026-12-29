@@ -281,22 +281,30 @@ func (r *Reporter) output(ctx context.Context, run pipeline.Run, step, status st
 	return map[string]string{"title": title, "summary": summary}
 }
 
+// tailBytes is more than a check's summary holds of a step's last lines.
+const tailBytes = 64 << 10
+
+// tail is the last n lines a step wrote. It keeps no more than tailBytes of the
+// step in memory: a test may have written a gigabyte before it failed.
 func (r *Reporter) tail(ctx context.Context, id, step string, n int) string {
-	var buf strings.Builder
+	var buf []byte
 	var after int64
-	for range 50 { // at most 50 pages of 1000 chunks
+	for {
 		chunks, err := r.Logs.RunLogs(ctx, id, after)
 		if err != nil || len(chunks) == 0 {
 			break
 		}
 		for _, c := range chunks {
 			if c.Step == step {
-				buf.Write(c.Data)
+				buf = append(buf, c.Data...)
+				if extra := len(buf) - tailBytes; extra > 0 {
+					buf = append(buf[:0], buf[extra:]...)
+				}
 			}
 			after = c.Seq
 		}
 	}
-	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	lines := strings.Split(strings.TrimRight(string(buf), "\n"), "\n")
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}

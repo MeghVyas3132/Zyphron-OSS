@@ -98,3 +98,17 @@ func TestAsk(t *testing.T) {
 		t.Fatal("followed a redirect with the key")
 	}
 }
+
+func TestRedactOddForms(t *testing.T) {
+	for _, s := range []string{"Cookie: theme=dark; connect.sid=hunter2", "DB_PASS=hunter2", "SMTP_PASS: hunter2", "Authorization: Token hunter2",
+		`{\"password\":\"hunter2\"}`, "postgres://app:p@hunter2@db/shop", `{"db_password": "a hunter2"}`, "set-cookie: hunter2"} {
+		if got := Redact(s); strings.Contains(got, "hunter2") {
+			t.Errorf("%s -> %s", s, got)
+		}
+	}
+	for _, s := range []string{"GET /compass 200", "3 tests passed", "container shop-web-1 restarted"} {
+		if got := Redact(s); got != s {
+			t.Errorf("%s -> %s", s, got)
+		}
+	}
+}

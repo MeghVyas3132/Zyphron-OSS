@@ -30,6 +30,7 @@ import (
 // Caddy container at the same path, so app containers cannot reach it.
 const (
 	defaultCaddyAdmin       = "unix:///run/zyphron/caddy/admin.sock"
+	defaultServerSocket     = "/run/zyphron/caddy/server/http.sock"
 	defaultCaddyAdminListen = "unix//run/zyphron/caddy/admin.sock"
 	defaultCaddyProbe       = "unix:///run/zyphron/caddy/probe.sock"
 	defaultCaddyProbeListen = "unix//run/zyphron/caddy/probe.sock"
@@ -87,7 +88,7 @@ func newAgentCmd() *cobra.Command {
 						}
 						return fmt.Sprintf("%s:%d", s, p)
 					},
-					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
+					Options: proxy.Options{Proxies: inFront(autoHTTPS, askListen), AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
 						AutoHTTPS: autoHTTPS, ACME: acme, CloudflareRanges: cloudflareRanges(), InternalListen: internalListen, AskListen: askListen, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
 				}
 				if serverSocket != "" {
@@ -133,7 +134,7 @@ func newAgentCmd() *cobra.Command {
 			cfg.Drills = &agent.Drills{Memory: resources.ProcHost{}.Memory, Pressure: resources.ProcHost{}.CPUPressureNow, Visit: agent.Visitor(edge, autoHTTPS)}
 			if clean {
 				cfg.Clean = &agent.Cleaner{RT: rt, StatePath: filepath.Join(filepath.Dir(state), "images.json"), Log: log}
-				rt.OnPull = cfg.Clean.Pulled
+				rt.OnPull, rt.OnUse = cfg.Clean.Pulled, cfg.Clean.Used
 			}
 			if self, err := os.Executable(); err == nil {
 				cfg.Ballast = &resources.Ballast{Runtime: rt, FloorPercent: ballastFloor, Binary: self}
@@ -156,7 +157,7 @@ func newAgentCmd() *cobra.Command {
 	f.StringVar(&caddyListen, "caddy-admin-listen", defaultCaddyAdminListen, "Caddy admin listen address as Caddy sees it")
 	f.StringVar(&caddyProbe, "caddy-probe", defaultCaddyProbe, `Caddy's readiness-probe endpoint as the agent reaches it ("" = container health only)`)
 	f.StringVar(&caddyProbeListen, "caddy-probe-listen", defaultCaddyProbeListen, "Caddy's readiness-probe listen address as Caddy sees it (never a public address)")
-	f.StringVar(&serverSocket, "caddy-server-socket", "/run/zyphron/caddy/server/http.sock", `where Caddy reaches the server for the dashboard's address: a socket the agent makes, at the same path on the host and in the Caddy container ("" = that address is not served)`)
+	f.StringVar(&serverSocket, "caddy-server-socket", defaultServerSocket, `where Caddy reaches the server for the dashboard's address: a socket the agent makes, at the same path on the host and in the Caddy container ("" = that address is not served)`)
 	f.IntVar(&httpPort, "caddy-http-port", 80, "port Caddy serves HTTP on")
 	f.IntVar(&httpsPort, "caddy-https-port", 443, "port Caddy serves HTTPS on")
 	f.StringVar(&accessLog, "caddy-access-log", "/var/log/zyphron/caddy/access.log",
@@ -231,4 +232,14 @@ func edgeNetwork(system plan.Plan) string {
 		}
 	}
 	return ""
+}
+
+// inFront are the addresses of the proxy that ends TLS for this Caddy, which
+// then has no certificates of its own and answers which it may get: a container
+// on one of Docker's networks (deploy/staging).
+func inFront(autoHTTPS bool, askListen string) []string {
+	if autoHTTPS || askListen == "" {
+		return nil
+	}
+	return []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fd00::/8"}
 }

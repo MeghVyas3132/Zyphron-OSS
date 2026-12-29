@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -236,16 +237,33 @@ func (d *DB) OpenProblems(ctx context.Context) ([]compile.StoredEvent, error) {
 }
 
 // IncidentEvents returns the events incidents and reports are made of, since a
-// time, oldest first: problems, what Zyphron did about them, and releases.
+// time, oldest first: problems, what Zyphron did about them, and releases. A
+// problem that is still open is there however old it is.
 func (d *DB) IncidentEvents(ctx context.Context, since time.Time) ([]compile.StoredEvent, error) {
 	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at, subject from events
 		where at >= $1 and (`+problemKinds+` or kind like 'care.%' or kind like 'drill.%' or kind like '%.resolved'
 			or kind in ('release.started', 'release.promoted', 'resource.raised', 'incident.stable_recovered'))
+			or seq in (select seq from (`+openProblems+`) p)
 		order by seq`, since)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, scanEvent)
+}
+
+// Turns are the events since from that are worth a mark on a day: how releases
+// ended, problems, and what was done about them. Oldest first.
+func (d *DB) Turns(ctx context.Context, from time.Time) ([]compile.StoredEvent, error) {
+	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at, subject from events
+		where at >= $1 and service <> '' and kind not like '%.resolved' and kind <> 'incident.stable_recovered'
+			and (kind like 'incident.%' or kind in ('release.promoted', 'release.rolled_back', 'release.failed', 'resource.raised', 'care.restarted'))
+		order by seq desc limit 2000`, from)
+	if err != nil {
+		return nil, err
+	}
+	evs, err := pgx.CollectRows(rows, scanEvent)
+	slices.Reverse(evs)
+	return evs, err
 }
 
 // How long history is kept.

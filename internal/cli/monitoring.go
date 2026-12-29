@@ -39,7 +39,7 @@ func newMonitoringCmd() *cobra.Command {
 	}
 	on := &cobra.Command{Use: "on", Args: cobra.NoArgs, Short: "Install and start it, or change how long it keeps things"}
 	oc := ownerFlags(on)
-	days := on.Flags().Int("keep-days", 14, "how long metrics and logs are kept (1 to 90)")
+	days := on.Flags().Int("keep-days", 0, "how long metrics and logs are kept, 1 to 90 (default: as before, or 14)")
 	on.RunE = func(cmd *cobra.Command, _ []string) error {
 		var s state
 		if err := oc.call(cmd.Context(), "PUT", "/v1/monitoring", map[string]any{"on": true, "keep_days": *days}, &s); err != nil {
