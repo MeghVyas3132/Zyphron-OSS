@@ -92,7 +92,24 @@ func TestDetectVite(t *testing.T) {
 	s := detect(t, map[string]string{
 		"package.json": `{"scripts":{"build":"vite build"},"devDependencies":{"vite":"5"}}`,
 	})
-	generated(t, s, "static", 80, "npm install", "npm run build", "nginx", "/app/dist")
+	generated(t, s, "static", 80, "npm install", "npm run build", "nginx", "/app/dist",
+		"/etc/nginx/conf.d/default.conf", "try_files $uri $uri/ /index.html;") // a reload of one of the app's own routes
+}
+
+// pnpm and yarn are in the image: a container starts without the npm registry.
+func TestDetectCarriesThePackageManager(t *testing.T) {
+	for _, lock := range []string{"pnpm-lock.yaml", "yarn.lock"} {
+		s := detect(t, map[string]string{"package.json": `{"scripts":{"start":"node a.js"},"dependencies":{"express":"4"}}`, lock: ""})
+		build, final, _ := strings.Cut(string(s.Dockerfile), "\n\nFROM ")
+		const home = "ENV COREPACK_HOME=/opt/corepack\n"
+		if !strings.Contains(build, home) || !strings.Contains(final, home) ||
+			!strings.Contains(final, "COPY --from=build --chown=node:node /opt/corepack /opt/corepack\n") {
+			t.Errorf("%s:\n%s", lock, s.Dockerfile)
+		}
+	}
+	if s := detect(t, map[string]string{"package.json": `{"scripts":{"start":"node a.js"}}`}); strings.Contains(string(s.Dockerfile), "corepack") {
+		t.Errorf("npm:\n%s", s.Dockerfile)
+	}
 }
 
 func TestDetectExpress(t *testing.T) {
