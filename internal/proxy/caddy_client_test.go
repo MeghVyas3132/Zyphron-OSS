@@ -10,7 +10,7 @@ import (
 // it there, where nobody listens.
 func TestProbeTakesARedirectForAnAnswer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "https://"+r.Host+"/", http.StatusMovedPermanently)
+		http.Redirect(w, r, "https://127.0.0.1:1/", http.StatusMovedPermanently)
 	}))
 	defer srv.Close()
 	if code, err := (Prober{Addr: srv.URL}).Probe(t.Context(), "shop-web-r1-1:3000", "/"); err != nil || code != http.StatusMovedPermanently {

@@ -623,7 +623,8 @@ zyphron services set shop/web --compress \
 
 A path rule is one of `PATH NAME:PORT [strip]` (another service or adopted
 container answers; `strip` removes the path's prefix first), `PATH STATUS` (an
-empty answer) or `PATH header NAME: VALUE`. The name is the one
+empty answer) or `PATH header NAME: VALUE`, which wins over a `--response-header`
+of the same name. The name of the container is the one
 `zyphron adopted list` or the plan shows. Requests get 503 while nothing runs
 behind it.
 

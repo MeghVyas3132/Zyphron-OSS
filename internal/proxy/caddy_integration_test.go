@@ -317,7 +317,7 @@ func TestCaddyHTTPRules(t *testing.T) {
 	rules := &plan.HTTPRules{
 		RequestHeaders: map[string]string{"X-Real-IP": "{client_ip}", "X-Site": "{scheme}://{host}", "Cf-Connecting-Ip": "",
 			"X-Leak": `{env.DNS_TOKEN} \{env.DNS_TOKEN} {{env.DNS_TOKEN}}`},
-		ResponseHeaders: map[string]string{"Content-Type": "text/x-rule", "Via": "", "Report-To": `{"group":"a"}`},
+		ResponseHeaders: map[string]string{"Content-Type": "text/x-rule", "Via": "", "Report-To": `{"group":"a"}`, "X-Api": "0"},
 		Redirects: []plan.Redirect{
 			{From: "/old", To: "/new"},
 			{From: "/docs/*", To: "https://docs.example.com/v2/*", Status: 301},
@@ -392,8 +392,8 @@ func TestCaddyHTTPRules(t *testing.T) {
 		{"/api/v1/users?q=a%20b", api, "GET /users?q=a%20b HTTP", "1"},
 		{"/api/v1/", api, "GET / HTTP", "1"},
 		{"/api/v1/a%2Fb", api, "GET /a%2Fb HTTP", "1"},
-		{"/raw/x", api, "GET /raw/x HTTP", ""},
-		{"/api/v2/x", web, "GET /api/v2/x HTTP", ""},
+		{"/raw/x", api, "GET /raw/x HTTP", "0"},
+		{"/api/v2/x", web, "GET /api/v2/x HTTP", "0"},
 	} {
 		resp, body := get("rules.test", r.path)
 		if !strings.Contains(body, "Name: "+r.name) || !strings.Contains(body, r.sees) || resp.Header.Get("X-Api") != r.header {

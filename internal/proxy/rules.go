@@ -41,15 +41,41 @@ func headerOps(rules map[string]string) map[string]any {
 	return ops
 }
 
+// responseHeaders applies rules to an answer, after the app's own headers, so
+// that the rules win.
+func responseHeaders(rules map[string]string) map[string]any {
+	h := headerOps(rules)
+	h["deferred"] = true
+	return map[string]any{"handler": "headers", "response": h}
+}
+
 // httpHandlers are the handlers that run before a route's proxy.
 func httpHandlers(r *plan.HTTPRules) []any {
 	out := []any{}
 	if r == nil {
 		return out
 	}
-	if h := headerOps(r.ResponseHeaders); h != nil {
-		h["deferred"] = true // after the app's own headers, so the rule wins
-		out = append(out, map[string]any{"handler": "headers", "response": h})
+	// A header that a path sets itself is left to it: this handler has the last
+	// word, and would undo the path's.
+	own := map[string][]string{}
+	for _, p := range r.Paths {
+		if k := http.CanonicalHeaderKey(p.Header); k != "" {
+			own[k] = append(own[k], p.Path)
+		}
+	}
+	all := map[string]string{}
+	for _, k := range slices.Sorted(maps.Keys(r.ResponseHeaders)) {
+		paths := own[http.CanonicalHeaderKey(k)]
+		if paths == nil {
+			all[k] = r.ResponseHeaders[k]
+			continue
+		}
+		out = append(out, map[string]any{"handler": "subroute", "routes": []any{map[string]any{
+			"match":  []any{map[string]any{"not": []any{map[string]any{"path": paths}}}},
+			"handle": []any{responseHeaders(map[string]string{k: r.ResponseHeaders[k]})}}}})
+	}
+	if len(all) > 0 {
+		out = append(out, responseHeaders(all))
 	}
 	if len(r.Redirects) > 0 {
 		routes := make([]any, 0, len(r.Redirects))
@@ -98,9 +124,7 @@ func pathRoutes(h *plan.HTTPRules, upstreamAddr func(service string, port int) s
 		var handle []any
 		switch {
 		case p.Header != "":
-			ops := headerOps(map[string]string{p.Header: p.Value})
-			ops["deferred"] = true
-			handle = []any{map[string]any{"handler": "headers", "response": ops}}
+			handle = []any{responseHeaders(map[string]string{p.Header: p.Value})}
 		case p.Status != 0:
 			handle = []any{map[string]any{"handler": "static_response", "status_code": p.Status}}
 		default:

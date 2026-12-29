@@ -483,3 +483,18 @@ func TestHealthChecksBetweenUpstreams(t *testing.T) {
 		t.Errorf("Caddy judges copies by rules of its own:\n%s", b)
 	}
 }
+
+// The rule for one path wins over the one for the whole service, which has
+// the last word on every other path.
+func TestAPathsHeaderWinsOverTheServices(t *testing.T) {
+	b, err := json.Marshal(httpHandlers(&plan.HTTPRules{ResponseHeaders: map[string]string{"cache-control": "no-store", "X-Frame-Options": "DENY"},
+		Paths: []plan.PathRule{{Path: "/assets/*", Header: "Cache-Control", Value: "public"}, {Path: "/robots.txt", Status: 404}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"handler":"subroute","routes":[{"handle":[{"handler":"headers","response":{"deferred":true,"set":{"Cache-Control":["no-store"]}}}],"match":[{"not":[{"path":["/assets/*"]}]}]}]},` +
+		`{"handler":"headers","response":{"deferred":true,"set":{"X-Frame-Options":["DENY"]}}}]`
+	if string(b) != want {
+		t.Fatalf("%s", b)
+	}
+}
