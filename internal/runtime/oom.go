@@ -12,6 +12,7 @@ import (
 
 // OOMKill is a container of a Zyphron service killed for running out of memory.
 type OOMKill struct {
+	ID      string // of the container
 	Service string // the zyphron.service label
 	At      time.Time
 }
@@ -132,7 +133,7 @@ func (d *oomDetector) event(id, action, exitCode, service string, at time.Time) 
 		return OOMKill{}, false
 	}
 	d.last[id] = at
-	return OOMKill{Service: service, At: at}, true
+	return OOMKill{ID: id, Service: service, At: at}, true
 }
 
 func (d *oomDetector) isKill(id, action, exitCode string, at time.Time) bool {

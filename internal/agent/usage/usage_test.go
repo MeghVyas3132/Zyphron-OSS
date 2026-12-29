@@ -206,3 +206,110 @@ func TestARestartedAgentLosesNoRequest(t *testing.T) {
 		t.Fatalf("the one that starts: %+v", w)
 	}
 }
+
+// one is a recorder over a database that has run for ten hours, read every ten
+// seconds from a whole minute on.
+type one struct {
+	machine
+	*Recorder
+	db   runtime.Observed
+	err  error
+	now  time.Time
+	sums plan.MetricPoint
+}
+
+func newOne(t *testing.T) *one {
+	o := &one{machine: machine{t, t.TempDir()}, db: runtime.Observed{ID: "4c", Name: "db", Running: true, State: "running"},
+		now: time.Date(2026, 12, 28, 9, 59, 50, 0, time.UTC)}
+	o.Recorder = &Recorder{Root: o.root, List: func(context.Context) ([]runtime.Observed, error) {
+		if o.err != nil {
+			return nil, o.err
+		}
+		return []runtime.Observed{o.db}, nil
+	}}
+	o.machine.host(1000, 400)
+	o.container("4c", 36000, 7<<20, 5<<30)
+	return o
+}
+
+// read reads n times and adds up what the minutes say.
+func (o *one) read(n int) {
+	for range n {
+		o.now = o.now.Add(10 * time.Second)
+		if p := by(o.Read(o.t.Context(), o.now), "c/db"); p != nil {
+			o.sums.CPUMax = max(o.sums.CPUMax, p.CPUMax)
+			o.sums.CPU += p.CPU
+			o.sums.NetRx += p.NetRx
+			o.sums.Restarts += p.Restarts
+			o.sums.OOM += p.OOM
+		}
+	}
+}
+
+func (o *one) state(s string) { o.db.State, o.db.Running = s, s == "running" }
+
+func (o *one) again() {
+	if err := os.RemoveAll(filepath.Join(o.root, o.dir("4c"))); err != nil {
+		o.t.Fatal(err)
+	}
+	o.container("4c", 1, 7<<20, 0)
+}
+
+func TestAPausedContainerIsNoNewOne(t *testing.T) {
+	o := newOne(t)
+	o.read(3)
+	o.state("paused")
+	o.read(3)
+	o.state("running")
+	o.read(12)
+	if o.sums.CPUMax != 0 || o.sums.NetRx != 0 || o.sums.Restarts != 0 {
+		t.Fatalf("%+v", o.sums)
+	}
+}
+
+func TestAnAgentThatStartsWithoutDockerCountsFromThen(t *testing.T) {
+	o := newOne(t)
+	o.err = errors.New("docker is starting")
+	o.read(3)
+	o.err = nil
+	o.read(12)
+	if o.sums.CPUMax != 0 || o.sums.NetRx != 0 {
+		t.Fatalf("%+v", o.sums)
+	}
+}
+
+// What it used while Docker did not answer is not used within ten seconds.
+func TestReadingsThatFailMakeNoPeak(t *testing.T) {
+	o := newOne(t)
+	o.read(5)
+	o.err = errors.New("docker is busy")
+	o.read(5) // into the next minute
+	o.err = nil
+	o.container("4c", 36060, 7<<20, 5<<30) // one core for a minute
+	o.read(12)
+	if math.Abs(o.sums.CPUMax-1) > 0.01 || o.sums.CPU > 1 {
+		t.Fatalf("%+v", o.sums)
+	}
+}
+
+// Docker waits longer and longer before it starts a crashing container again, and
+// the kernel's count of a kill goes with the container.
+func TestACrashLoopIsCounted(t *testing.T) {
+	o := newOne(t)
+	o.read(3)
+	for range 2 {
+		o.Killed("4c")
+		o.state("restarting")
+		o.read(2)
+		o.state("running")
+		o.again()
+		o.read(3)
+	}
+	// A child process was killed: Docker tells it and the kernel counts it.
+	o.write(o.dir("4c")+"/memory.events", "oom 1\noom_kill 1\n")
+	o.Killed("4c")
+	o.read(10)
+	if o.sums.Restarts != 2 || o.sums.OOM != 3 || o.sums.CPUMax > 0.2 {
+		t.Fatalf("%+v", o.sums)
+	}
+}
