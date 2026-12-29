@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
 
@@ -79,6 +80,25 @@ func TestShortPollsWhileZyphronsServerIsReleased(t *testing.T) {
 		waitUntil(t, "polls after the release", func() bool { _, w := ps.asked(); return len(w) > 3 })
 		if _, w := ps.asked(); w[3] != 30 {
 			t.Fatalf("waits %v after the release, want 30 s", w)
+		}
+	}
+}
+
+// A deleted service leaves nothing running, its release command included.
+func TestOrphansOfADeletedService(t *testing.T) {
+	rt := runtime.NewFake()
+	job := func(name, command string) string {
+		return rt.Add(runtime.Observed{Name: name, Running: true, Labels: map[string]string{runtime.LabelJob: "true", release.LabelCommand: command}})
+	}
+	gone, kept := job("a", "demo-old/r1"), job("b", "demo-web/r1")
+	backup := rt.Add(runtime.Observed{Name: "c", Running: true, Labels: map[string]string{runtime.LabelJob: "true"}})
+	version := rt.Add(runtime.Observed{Name: "demo-old-r1-1", Running: true, Labels: map[string]string{LabelManaged: "true", LabelService: "demo-old", LabelRelease: "r1"}})
+	if err := removeOrphanVersions(t.Context(), rt, map[string]bool{"demo-web": true}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{gone: false, version: false, kept: true, backup: true} {
+		if o, ok := rt.Get(id); ok != want {
+			t.Errorf("%s %+v: there %v, want %v", id, o, ok, want)
 		}
 	}
 }

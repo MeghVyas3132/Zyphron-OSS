@@ -11,6 +11,9 @@ import (
 // the release machine.
 const LabelRelease = runtime.LabelRelease
 
+// LabelCommand marks a release command's container: <service id>/<release id>.
+const LabelCommand = "zyphron.release-command"
+
 // VersionContainers returns the replicas of one version, named
 // <project>-<service>-<release>-<n>. Each is reachable only by its own name, so
 // two versions never share a DNS name and Caddy can weight them separately.

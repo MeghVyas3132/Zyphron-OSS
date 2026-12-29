@@ -169,6 +169,7 @@ func (m *Machine) Forget(keep map[string]bool) error {
 		if !ok || keep[id] {
 			continue
 		}
+		m.stopJobs(id, "")
 		delete(m.states, id)
 		delete(m.unsent, id)
 		if err := os.Remove(filepath.Join(m.StateDir, e.Name())); err != nil {

@@ -155,6 +155,7 @@ type pass struct {
 	now    time.Time
 	events []Event
 	have   map[string]runtime.Observed // version container name -> observed
+	strays int                         // release commands of an agent before this one, still stopping
 	until  time.Time                   // wall-clock end of this Step's inline wait
 }
 
@@ -200,10 +201,11 @@ func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []E
 		// replaced the release before hearing): the new release goes over what serves.
 		p.s.Stable = st.Spec
 	}
-	if err := p.observe(); err != nil {
+	obs, err := p.observe()
+	if err != nil {
 		return nil, nil, err
 	}
-	err := p.raiseMemory(s.Stable, s.Candidate) // the plan's, not those pinned for a release
+	err = errors.Join(p.stopStrays(obs), p.raiseMemory(s.Stable, s.Candidate)) // the plan's, not those pinned for a release
 	if s.Candidate == nil {
 		err = errors.Join(err, p.steady())
 	} else {
@@ -233,10 +235,10 @@ func cloneState(st *State) State {
 	return c
 }
 
-func (p *pass) observe() error {
+func (p *pass) observe() ([]runtime.Observed, error) {
 	obs, err := p.m.RT.List(p.ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	p.have = map[string]runtime.Observed{}
 	for _, o := range obs {
@@ -244,7 +246,32 @@ func (p *pass) observe() error {
 			p.have[o.Name] = o
 		}
 	}
-	return nil
+	return obs, nil
+}
+
+// stopStrays stops and removes the service's release commands that nobody
+// waits for: they outlived the agent that ran them, and another one must not
+// start beside them.
+func (p *pass) stopStrays(obs []runtime.Observed) error {
+	var errs []error
+	for _, o := range obs {
+		key := o.Labels[LabelCommand]
+		if svc, _, _ := strings.Cut(key, "/"); svc != p.s.ID() || p.m.jobs[key] != nil {
+			continue
+		}
+		done, err := true, error(nil)
+		if o.Running {
+			done, err = p.stopContainer(o.ID)
+		}
+		if done && err == nil {
+			err = p.m.RT.Remove(p.ctx, o.ID)
+		}
+		if !done || err != nil {
+			p.strays++
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // raiseMemory gives the copies there are the memory the plan has come to allow
@@ -883,6 +910,9 @@ func (p *pass) starting() error {
 func (p *pass) ready() error {
 	st := p.st
 	if len(p.s.Candidate.ReleaseCommand) > 0 && st.Cmd != cmdDone {
+		if p.strays > 0 {
+			return nil
+		}
 		key := p.s.ID() + "/" + st.Release
 		switch st.Cmd {
 		case "":
@@ -892,6 +922,7 @@ func (p *pass) ready() error {
 			ch := make(chan jobResult, 1)
 			c := p.s.Candidate.Container
 			job := ContainerJob(c, p.s.Candidate.ReleaseCommand)
+			job.Labels = map[string]string{LabelCommand: key}
 			// Stopped by its timeout, an abort, a failure or a newer release, not by this pass ending.
 			ctx, cancel := context.WithCancel(context.WithoutCancel(p.ctx))
 			p.m.jobs[key] = &releaseJob{done: ch, cancel: cancel}
@@ -904,7 +935,7 @@ func (p *pass) ready() error {
 		case cmdRunning:
 			j, ok := p.m.jobs[key]
 			if !ok {
-				return p.fail("the agent restarted while the release command ran; its outcome is unknown, so the release stops here")
+				return p.fail("the agent restarted while the release command ran. Nobody saw how the command ended, and it no longer runs, so the release stops here")
 			}
 			select {
 			case r := <-j.done:

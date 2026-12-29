@@ -932,7 +932,8 @@ func effectiveRoutes(ctx context.Context, rt runtime.Runtime, p plan.Plan, weigh
 	return out, nil
 }
 
-// removeOrphanVersions removes version containers of services no longer in the plan.
+// removeOrphanVersions removes the version containers of services no longer in
+// the plan, and their release commands.
 func removeOrphanVersions(ctx context.Context, rt runtime.Runtime, inPlan map[string]bool) error {
 	obs, err := rt.List(ctx)
 	if err != nil {
@@ -940,7 +941,11 @@ func removeOrphanVersions(ctx context.Context, rt runtime.Runtime, inPlan map[st
 	}
 	var errs []error
 	for _, o := range obs {
-		if o.Labels[LabelManaged] != "true" || o.Labels[LabelRelease] == "" || inPlan[o.Labels[LabelService]] {
+		service, _, command := strings.Cut(o.Labels[release.LabelCommand], "/")
+		if !command {
+			service = o.Labels[LabelService]
+		}
+		if !command && (o.Labels[LabelManaged] != "true" || o.Labels[LabelRelease] == "") || inPlan[service] {
 			continue
 		}
 		if o.Running {

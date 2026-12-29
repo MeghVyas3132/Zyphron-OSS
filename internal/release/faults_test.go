@@ -343,6 +343,61 @@ func TestReleaseCommandThatEndedDuringAPause(t *testing.T) {
 	}
 }
 
+// A release command that outlived the agent is stopped before the release
+// ends, and before another one starts.
+func TestReleaseCommandThatOutlivedTheAgent(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	s.Candidate.ReleaseCommand = []string{"migrate"}
+	h.jobs.wait = make(chan struct{})
+	defer close(h.jobs.wait)
+	for range 5 {
+		h.step(s)
+	}
+	job := h.jobs.jobs[0]
+	labels := map[string]string{runtime.LabelJob: "true"}
+	for k, v := range job.Labels {
+		labels[k] = v
+	}
+	id := h.rt.Add(runtime.Observed{Name: "eager_morse", Image: "migrator", Labels: labels, Running: true})
+	other := h.rt.Add(runtime.Observed{Name: "backup", Image: "restic", Labels: map[string]string{runtime.LabelJob: "true"}, Running: true})
+	h.step(s)
+	if _, ok := h.rt.Get(id); !ok {
+		t.Fatal("removed a command this agent runs")
+	}
+
+	h.m = h.machine() // the agent restarted
+	free := h.slow("migrator")
+	for range 3 {
+		h.step(s)
+	}
+	if h.has(KindFailed) {
+		t.Fatal("the release ended while its command still ran")
+	}
+	free()
+	time.Sleep(20 * time.Millisecond)
+	eq(t, h.until(s, KindFailed), map[string]int{"r1": 100})
+	if _, ok := h.rt.Get(id); ok {
+		t.Fatal("the command's container was left behind")
+	}
+	if _, ok := h.rt.Get(other); !ok {
+		t.Fatal("removed a job that is not a release command")
+	}
+}
+
+// Deleting a service ends its release command.
+func TestReleaseCommandOfADeletedService(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	s.Candidate.ReleaseCommand = []string{"migrate"}
+	h.jobs.block = true
+	for range 5 {
+		h.step(s)
+	}
+	if err := h.m.Forget(nil); err != nil {
+		t.Fatal(err)
+	}
+	waitCancels(t, h.jobs, 1)
+}
+
 func (h *harness) id(release string, n int) string {
 	obs, _ := h.rt.List(context.Background())
 	for _, o := range obs {
