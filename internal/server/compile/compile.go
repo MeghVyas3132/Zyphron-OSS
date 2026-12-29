@@ -3,6 +3,7 @@
 package compile
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,7 +94,8 @@ type Project struct {
 	Name       string
 	Subdomain  string    // its label under the base domain; "" for its name
 	Cloudflare bool      // behind Cloudflare's proxy (zyphron projects cloudflare)
-	Services   []Service // in creation order: the first routed one gets the bare project name
+	Services   []Service // in creation order
+	Main       string    // the service that has the bare project name (see barer)
 	// Adopted are containers Zyphron did not create (design §7.17).
 	Adopted []plan.Adopted
 }
@@ -222,7 +224,7 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 			a.Networks = []string{use(base.ProjectNetwork(proj.Name))}
 			p.Adopted = append(p.Adopted, a)
 		}
-		bareTaken := false
+		bare := barer(proj)
 		for _, s := range proj.Services {
 			if s.Stable == nil && s.Candidate == nil {
 				continue // nothing built yet
@@ -280,8 +282,8 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 				hosts = []string{PreviewHost(proj, Service{Name: s.PreviewOf}, s.PreviewPR, base)}
 			} else {
 				label := s.Name + "-" + proj.Label()
-				if !bareTaken {
-					label, bareTaken = proj.Label(), true
+				if s.Name == bare {
+					label = proj.Label()
 				}
 				hosts = append([]string{base.Host(label)}, s.Domains...)
 				if self && base.Domain != "" {
@@ -502,15 +504,26 @@ func ReservedHost(name string) bool { return reservedHostRe.MatchString(name) }
 // PreviewName is the service name of service's preview for pull request pr.
 func PreviewName(service string, pr int) string { return fmt.Sprintf("pr%d-%s", pr, service) }
 
-// barer is the project's service that has the bare project name: the first
-// routed, deployed production service.
+// barer is the project's service that has the bare project name: Main while it
+// is routed, so that deploying another service never takes the address away from
+// a live one. Else the first that is live, or else the first being released.
 func barer(proj Project) string {
+	live, releasing := "", ""
 	for _, s := range proj.Services {
-		if s.PreviewPR == 0 && s.Port != 0 && (s.Stable != nil || s.Candidate != nil) {
+		if s.PreviewPR != 0 || s.Port == 0 || (s.Stable == nil && s.Candidate == nil) {
+			continue
+		}
+		if s.Name == proj.Main {
 			return s.Name
 		}
+		if live == "" && s.Stable != nil {
+			live = s.Name
+		}
+		if releasing == "" {
+			releasing = s.Name
+		}
 	}
-	return ""
+	return cmp.Or(live, releasing)
 }
 
 // PreviewHost is the hostname of of's preview for pull request pr, one label

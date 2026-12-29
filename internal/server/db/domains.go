@@ -16,8 +16,8 @@ import (
 var ErrDomainTaken = errors.New("domain belongs to another project")
 
 // AddDomain adds a custom domain (normalized by the caller) to a project's
-// service; service "" is the project's first routed service (the one with the
-// bare project name). The domain starts pending and is routed once verified.
+// service; service "" is the one with the bare project name (compile's barer), or
+// that will have it. The domain starts pending and is routed once verified.
 func (d *DB) AddDomain(ctx context.Context, project, service, host string) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		var sid int64
@@ -27,7 +27,10 @@ func (d *DB) AddDomain(ctx context.Context, project, service, host string) error
 		args := []any{project, service}
 		if service == "" {
 			q = `select s.id, s.port from services s join projects p on p.id = s.project_id
-				where p.name = $1 and s.port > 0 and s.preview_pr is null order by s.id limit 1`
+				cross join lateral (select count(*) filter (where status = 'promoted') > 0 as live,
+					count(*) filter (where status = 'releasing') > 0 as releasing from releases where service_id = s.id) r
+				where p.name = $1 and s.port > 0 and s.preview_pr is null
+				order by coalesce(s.id = p.main_service, false) and (r.live or r.releasing) desc, r.live desc, r.releasing desc, s.id limit 1`
 			args = args[:1]
 		}
 		err := tx.QueryRow(ctx, q, args...).Scan(&sid, &port)

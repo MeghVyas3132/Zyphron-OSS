@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/domains"
 )
@@ -149,4 +150,64 @@ func TestCloudflareSwitch(t *testing.T) {
 	if err := d.SetCloudflare(ctx, "nope", true); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown project: %v", err)
 	}
+}
+
+// The project's address, and a domain added without a service, go to the
+// service that is live, not to an older one that was never deployed; and they
+// stay there when that one is.
+func TestMainService(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	if err := d.CreateProject(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []compile.Service{{Name: "api", Port: 3000}, {Name: "web", Port: 8080}} {
+		if err := d.PutService(ctx, "shop", s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deploy := func(name, kind string) {
+		t.Helper()
+		id, err := d.CreateRelease(ctx, "shop", name, name+":1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == "" {
+			return
+		}
+		if _, err := d.RecordEvents(ctx, []release.Event{{ID: id + "-1", Service: "shop-" + name, Release: id, Kind: kind, At: time.Now()}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want, host string) {
+		t.Helper()
+		snap, err := d.Snapshot(ctx)
+		if err != nil || snap.Projects[0].Main != want {
+			t.Fatalf("main service %q, want %q (%v)", snap.Projects[0].Main, want, err)
+		}
+		if err := d.AddDomain(ctx, "shop", "", host); err != nil {
+			t.Fatal(err)
+		}
+		list, err := d.ListDomains(ctx, "shop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range list {
+			if x.Host == host && x.Service != want {
+				t.Fatalf("%s went to %s, want %s", host, x.Service, want)
+			}
+		}
+	}
+	deploy("api", release.KindFailed)
+	deploy("web", release.KindPromoted)
+	check("web", "a.example.com")
+	deploy("api", "")
+	check("web", "b.example.com")
+	deploy("api", release.KindPromoted)
+	check("web", "c.example.com")
+	if err := d.PutService(ctx, "shop", compile.Service{Name: "web"}); err != nil { // a worker now
+		t.Fatal(err)
+	}
+	deploy("api", release.KindPromoted)
+	check("api", "d.example.com")
 }
