@@ -726,7 +726,10 @@ was off runs when it is back. Old snapshots are removed after each backup.
 A failure is emailed at once, retried every hour, emailed again each day it
 lasts, and once more when it passes. Each source is backed up whatever happens
 to the others, and a path or volume that does not exist is a failure, not an
-empty backup.
+empty backup: the others are backed up, and the message names it. When a file
+cannot be read, the backup of the files is marked `zyphron-files-incomplete`: it
+takes no complete one's place, and is restored only with `--snapshot`. A backup
+folder inside a folder that is backed up is left out of it.
 
 `zyphron backup test` restores Zyphron's database (it must have
 `schema_migrations` rows) and each listed database (it must have tables) into

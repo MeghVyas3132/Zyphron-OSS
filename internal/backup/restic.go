@@ -26,6 +26,9 @@ const ResticImage = "restic/restic:0.18.1"
 const (
 	TagDatabase = "zyphron-db"
 	TagFiles    = "zyphron-files"
+	// tagPartial is on files snapshots that miss what could not be read. They
+	// have their own retention, and are never the latest.
+	tagPartial = "zyphron-files-incomplete"
 )
 
 const (
@@ -54,7 +57,8 @@ type Snapshot struct {
 }
 
 func (t Target) job(args ...string) runtime.Job {
-	env := map[string]string{"RESTIC_PASSWORD_FILE": passwordPath}
+	// With --json restic says how far it is 60 times a second.
+	env := map[string]string{"RESTIC_PASSWORD_FILE": passwordPath, "RESTIC_PROGRESS_FPS": "0.1"}
 	for k, v := range t.Env {
 		env[k] = v
 	}

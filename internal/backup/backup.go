@@ -1,10 +1,13 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -112,7 +115,7 @@ const backupHost = "zyphron"
 func Forget(ctx context.Context, d runtime.Execer, t Target, src Sources, keep Keep) error {
 	args := []string{"forget", "--prune", "--group-by", "tags", "--retry-lock", "10m",
 		"--keep-daily", strconv.Itoa(keep.Daily), "--keep-weekly", strconv.Itoa(keep.Weekly), "--keep-monthly", strconv.Itoa(keep.Monthly),
-		"--tag", TagDatabase, "--tag", TagFiles}
+		"--tag", TagDatabase, "--tag", TagFiles, "--tag", tagPartial}
 	for _, db := range src.Databases {
 		args = append(args, "--tag", db.source().tag)
 	}
@@ -125,14 +128,10 @@ func Forget(ctx context.Context, d runtime.Execer, t Target, src Sources, keep K
 }
 
 // backupFiles backs up the host paths and named volumes as one snapshot. A
-// source that does not exist is an error: Docker would otherwise create it,
-// and the backup would be empty.
+// source that does not exist is an error, and the others are backed up: Docker
+// would otherwise create it, and its backup would be empty.
 func backupFiles(ctx context.Context, d runtime.Execer, t Target, src Sources) error {
-	args := append([]string{"backup", "--json", "--host", backupHost, "--tag", TagFiles}, srcPaths(src.Paths)...)
-	var mounts []plan.Mount
-	for _, p := range src.Paths {
-		mounts = append(mounts, plan.Mount{Source: p, Target: srcPath(p), ReadOnly: true})
-	}
+	var missing, volumes []string
 	for _, v := range src.Volumes {
 		if h, ok := d.(interface {
 			HasVolume(ctx context.Context, name string) (bool, error)
@@ -140,25 +139,77 @@ func backupFiles(ctx context.Context, d runtime.Execer, t Target, src Sources) e
 			if have, err := h.HasVolume(ctx, v); err != nil {
 				return err
 			} else if !have {
-				return fmt.Errorf("no Docker volume %s", v)
+				missing = append(missing, "there is no Docker volume "+v)
+				continue
 			}
 		}
+		volumes = append(volumes, v)
+	}
+	gone := func() error {
+		if len(missing) == 0 {
+			return nil
+		}
+		return fmt.Errorf("not backed up: %s (if it is gone for good, take it out of the backups)", strings.Join(missing, ", "))
+	}
+	for paths := slices.Clone(src.Paths); len(paths)+len(volumes) > 0; {
+		out, code, said, err := resticFiles(ctx, d, t, paths, volumes)
+		if err != nil {
+			// The agent does not see every folder itself (ProtectHome); Docker does.
+			if i := missingPath(err, paths); i >= 0 {
+				missing = append(missing, "there is no folder "+paths[i])
+				paths = slices.Delete(paths, i, i+1)
+				continue
+			}
+			return errors.Join(gone(), fmt.Errorf("restic backup: %w", err))
+		}
+		if code != 0 {
+			err = fmt.Errorf("restic backup: exit %d: %s", code, lastLine(said))
+			// 3: a snapshot without the files that could not be read. It must not
+			// push complete ones out.
+			if id := summaryID(out); code == 3 && id != "" {
+				tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+				defer cancel()
+				if _, terr := restic(tctx, d, t, nil, "tag", "--retry-lock", "1m", "--set", tagPartial, id); terr != nil {
+					err = errors.Join(err, fmt.Errorf("mark the snapshot %s as incomplete: %w", id, terr))
+				}
+			}
+			return errors.Join(gone(), err)
+		}
+		break
+	}
+	return gone()
+}
+
+func resticFiles(ctx context.Context, d runtime.Execer, t Target, paths, volumes []string) (out []byte, code int, said string, err error) {
+	args := append([]string{"backup", "--json", "--host", backupHost, "--tag", TagFiles}, srcPaths(paths)...)
+	for _, v := range volumes {
 		args = append(args, "/volumes/"+v)
 	}
+	if strings.HasPrefix(t.Repo, "/") { // the backups are not part of themselves
+		args = append(args, "--exclude", globEscape.Replace(srcPath(t.Repo)))
+	}
 	j := t.job(args...)
-	j.Mounts = mounts
-	for _, v := range src.Volumes {
+	for _, p := range paths {
+		j.Mounts = append(j.Mounts, plan.Mount{Source: p, Target: srcPath(p), ReadOnly: true})
+	}
+	for _, v := range volumes {
 		j.Binds = append(j.Binds, v+":/volumes/"+v+":ro")
 	}
-	var errb strings.Builder
-	code, err := d.RunJob(ctx, j, nil, io.Discard, &errb)
-	if err != nil {
-		return fmt.Errorf("restic backup: %w", err)
+	var o, e bytes.Buffer
+	code, err = d.RunJob(ctx, j, nil, &o, &e)
+	return o.Bytes(), code, e.String(), err
+}
+
+// globEscape makes a path a restic pattern that matches only that path.
+var globEscape = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`)
+
+// missingPath is the index of the path Docker refuses to mount in err, or -1.
+func missingPath(err error, paths []string) int {
+	_, p, ok := strings.Cut(err.Error(), "bind source path does not exist: ")
+	if !ok {
+		return -1
 	}
-	if code != 0 {
-		return fmt.Errorf("restic backup: exit %d: %s", code, lastLine(errb.String()))
-	}
-	return nil
+	return slices.IndexFunc(paths, func(x string) bool { return path.Clean(x) == path.Clean(strings.TrimSpace(p)) })
 }
 
 // rolesSQL renders, as one statement, the creation of every role the database's

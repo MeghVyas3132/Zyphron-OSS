@@ -314,7 +314,8 @@ func (s *Scheduler) found(ctx context.Context, c Config) ([]Database, []string) 
 	}
 	slices.Sort(loose)
 	loose = slices.DeleteFunc(slices.Compact(loose), func(f string) bool {
-		if slices.Contains(held, f) || slices.Contains(c.Sources.Volumes, f) || f == c.Target.Repo {
+		if slices.Contains(held, f) || slices.Contains(c.Sources.Volumes, f) ||
+			strings.HasPrefix(c.Target.Repo, "/") && strings.HasPrefix(f+"/", c.Target.Repo+"/") { // the backups themselves
 			return true
 		}
 		return slices.ContainsFunc(c.Sources.Paths, func(p string) bool { return strings.HasPrefix(f+"/", p+"/") })

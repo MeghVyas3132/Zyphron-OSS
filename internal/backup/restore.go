@@ -185,7 +185,14 @@ func RestoreFiles(ctx context.Context, d runtime.Execer, t Target, snapshot, dir
 	}
 	id, err := pick(ctx, d, t, TagFiles, snapshot)
 	if err != nil {
-		return err
+		part, perr := pick(ctx, d, t, tagPartial, snapshot)
+		switch {
+		case perr != nil:
+			return err
+		case snapshot == "":
+			return fmt.Errorf("there are only incomplete backups of the files; the latest is --snapshot %s", part)
+		}
+		id = part // asked for by name
 	}
 	j := t.job("restore", id, "--target", "/restore")
 	j.Binds = append(j.Binds, dir+":/restore")
