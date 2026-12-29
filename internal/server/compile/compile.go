@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -542,12 +543,28 @@ const (
 	SelfService = "server"
 )
 
+// checkHealthPath refuses a path that no request can be made for. Caddy would
+// not take a configuration with one, and with that no other change either.
+func checkHealthPath(p string) error {
+	if p == "" {
+		return nil
+	}
+	_, err := url.ParseRequestURI(p)
+	if err != nil || p[0] != '/' || strings.HasPrefix(p, "//") || strings.ContainsFunc(p, func(r rune) bool { return r <= ' ' || r == '#' || r == 0x7f }) {
+		return fmt.Errorf("%w: health_path %q: want a path that starts with / , like /healthz", ErrInvalid, p)
+	}
+	return nil
+}
+
 // CheckService refuses settings Zyphron's own server cannot take: it releases
 // blue-green, one replica (the agent keeps the previous one warm to switch
 // back), and its migrations run at its own start, never as a release command.
 func CheckService(project string, s Service) error {
 	if err := s.HTTP.Validate(); err != nil { // also of a worker, whose route the plan check never sees
 		return fmt.Errorf("%w: http: %v", ErrInvalid, err)
+	}
+	if err := checkHealthPath(s.HealthPath); err != nil {
+		return err
 	}
 	if s.SLO != 0 && (s.SLO < 90 || s.SLO > 99.99) {
 		return fmt.Errorf("%w: the share of requests to answer (slo) is 90 to 99.99 percent, or 0 for none", ErrInvalid)
