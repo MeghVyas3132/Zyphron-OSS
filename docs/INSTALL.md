@@ -661,7 +661,8 @@ name networks that an older agent does not create.
 
 **From the dashboard.** Open *Backups*, give the address of an S3 bucket and its
 keys (or a folder, such as a mounted disk), and Zyphron does the rest: it finds the
-Postgres databases, volumes and writable folders of the containers that run,
+Postgres databases (every one in a server that has tables), volumes and writable
+folders of the containers that run,
 backs all of them up at once and then every night, and tests a restore now and
 every week. The page says when something new is not backed up. Another kind of
 database (MySQL, MongoDB, Redis) is copied as files while it runs, which may not
@@ -669,7 +670,9 @@ restore: give it a dump of its own.
 
 **Save the recovery file** the page offers and keep it somewhere else. On a new
 server, set backups up with the same place and keys and the password from that
-file, and the list of backups is back.
+file, and the list of backups is back. The new server makes no backup of its own
+until you press *Back up now*: its empty databases would be the latest backup, and
+push the real ones out. Restore first (see [Restoring](#restoring)).
 
 The page also backs up, tests a restore, and restores a copy next to the live
 database, each with a click. The same through the API: `GET` and `POST /v1/backups`.
@@ -732,7 +735,10 @@ was off runs when it is back. Old snapshots are removed after each backup.
 A failure is emailed at once, retried every hour, emailed again each day it
 lasts, and once more when it passes. Each source is backed up whatever happens
 to the others, and a path or volume that does not exist is a failure, not an
-empty backup.
+empty backup: the others are backed up, and the message names it. When a file
+cannot be read, the backup of the files is marked `zyphron-files-incomplete`: it
+takes no complete one's place, and is restored only with `--snapshot`. A backup
+folder inside a folder that is backed up is left out of it.
 
 `zyphron backup test` restores Zyphron's database (it must have
 `schema_migrations` rows) and each listed database (it must have tables) into
@@ -749,7 +755,10 @@ sudo zyphron backup restore-files /root/restored   # src/<path> and volumes/<nam
 
 A restore never touches the live database: it fills a new one next to it, in
 the same Postgres, and refuses one that has tables. If it fails, nothing is
-left behind. Check the restored database, then switch, with the app stopped:
+left behind. A database you left out of the backups since, or that another
+server backed up, goes into the Postgres that runs here under the same name; if
+there is none, say which one: `zyphron backup restore shop --container <name>`.
+Check the restored database, then switch, with the app stopped:
 
 ```sql
 -- in psql, connected to the database "postgres"
@@ -763,4 +772,8 @@ place for you: copy what you need out of the directory.
 
 On a new server: install Zyphron, write `backup.yaml` with the same repository
 and password, run `backup restore-files` and put `master.key` back, then
-restore the databases. Rebuilding a whole server with one command is not built.
+restore the databases. While the storage holds only another server's backups the
+agent makes none, and says so by email and on the *Backups* page; `sudo zyphron
+backup run`, once everything is back, is what starts them. Do not run it before:
+the latest backup would then be the empty server's, and you would have to name the
+right one with `--snapshot`. Two servers that both run need a place each. Rebuilding a whole server with one command is not built.

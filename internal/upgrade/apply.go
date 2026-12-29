@@ -35,6 +35,9 @@ type Journal struct {
 	// Touched: the new version was installed. One that failed after that is not
 	// tried again by itself.
 	Touched bool `json:"touched,omitempty"`
+	// Tries counts how often the old version was put back and could not be
+	// started.
+	Tries int `json:"tries,omitempty"`
 }
 
 // Over reports whether nothing is left to do.
@@ -123,13 +126,25 @@ func (u *Updater) resume(ctx context.Context, j Journal) error {
 	case StepPrepare: // nothing had changed
 		return u.end(j, StepFailed, errors.New("it was cut off before anything changed"))
 	case StepBack:
+		if gone(u.old()) { // removed only once the old version runs again
+			return u.end(j, StepFailed, errors.New(j.Why))
+		}
 		return u.back(ctx, j, errors.New(j.Why))
+	case StepCheck:
+		if gone(u.staged()) { // removed only once it had proved itself
+			return u.end(j, StepDone, nil)
+		}
 	}
 	// Swapped, or in the middle of it: the new version may well be fine.
 	if err := u.install(j); err != nil {
 		return u.back(ctx, j, err)
 	}
 	return u.check(ctx, j)
+}
+
+func gone(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func (u *Updater) staged() string { return filepath.Join(u.Dir, "zyphron.new") }
@@ -188,9 +203,16 @@ func (u *Updater) check(ctx context.Context, j Journal) error {
 	return u.end(j, StepDone, nil)
 }
 
+// backTries is how often the services are restarted with the old version before
+// systemd is left to go on alone.
+const backTries = 3
+
 func (u *Updater) back(ctx context.Context, j Journal, why error) error {
 	u.Log.Error("the new version did not prove itself; going back", "version", j.Build.Version, "err", why)
-	j.Step, j.Why = StepBack, why.Error()
+	if j.Step != StepBack {
+		j.Step, j.Why = StepBack, why.Error()
+	}
+	j.Tries++
 	if err := j.write(u.Dir); err != nil {
 		u.Log.Error("record the way back", "err", err)
 	}
@@ -199,24 +221,37 @@ func (u *Updater) back(ctx context.Context, j Journal, why error) error {
 	}
 	rctx, cancel := context.WithTimeout(ctx, u.Patience)
 	defer cancel()
-	if err := u.Host.Restart(rctx); err != nil {
-		return errors.Join(why, fmt.Errorf("restart the old version: %w", err))
+	err := u.Host.Restart(rctx)
+	if err != nil {
+		err = fmt.Errorf("restart the old version: %w", err)
+		if j.Tries < backTries && ctx.Err() == nil {
+			return errors.Join(why, err)
+		}
+	} else if err = u.Host.Proven(rctx, j.From); err != nil {
+		err = fmt.Errorf("the old version is back but has trouble too: %w", err)
 	}
-	if err := u.Host.Proven(rctx, j.From); err != nil {
-		return errors.Join(why, fmt.Errorf("the old version is back but does not work: %w", err))
+	if ctx.Err() != nil {
+		return ctx.Err() // told to stop: the next run goes on from here
 	}
-	return u.end(j, StepFailed, why)
+	// The old version is in place. Trying again would only restart it, and cut
+	// off whatever it does, for as long as an app of the owner's is broken.
+	return u.end(j, StepFailed, errors.Join(why, err))
 }
 
+// end records the result first: without its files an update that is not over
+// could go neither forward nor back.
 func (u *Updater) end(j Journal, step string, why error) error {
 	j.Step, j.Ended = step, time.Now().UTC()
 	if why != nil {
 		j.Why = why.Error()
 	}
+	if err := j.write(u.Dir); err != nil {
+		return errors.Join(why, err)
+	}
 	for _, p := range []string{u.staged(), u.old()} {
 		_ = os.Remove(p)
 	}
-	return errors.Join(why, j.write(u.Dir))
+	return why
 }
 
 func copyExec(from, to string) error {

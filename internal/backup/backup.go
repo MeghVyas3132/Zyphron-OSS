@@ -1,10 +1,16 @@
 package backup
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,8 +109,39 @@ func RunAll(ctx context.Context, d runtime.Execer, c Config) (string, error) {
 }
 
 // backupHost is the host name in every snapshot: each runs in a new container,
-// whose random name would hide the previous snapshot from restic.
-const backupHost = "zyphron"
+// whose random name would hide the previous snapshot from restic. It is the same
+// for one installed system, and another one on a new server.
+var backupHost = hostName("/etc/machine-id")
+
+func hostName(machineID string) string {
+	id, err := os.ReadFile(machineID) //nolint:gosec // a fixed path
+	if err != nil || len(bytes.TrimSpace(id)) == 0 {
+		return "zyphron"
+	}
+	sum := sha256.Sum256(append([]byte("zyphron backup "), bytes.TrimSpace(id)...)) // the id itself is not to be shown around
+	return "zyphron-" + hex.EncodeToString(sum[:4])
+}
+
+// errOthers keeps a new server from backing up before anybody restored the old
+// one's data: its empty databases would be the latest, and push the real ones out.
+var errOthers = errors.New(`nothing is backed up here yet, because the storage holds the backups of another server, and new ones would take their place. ` +
+	`If this server replaces it, restore what you need first, then press "Back up now" (or: sudo zyphron backup run). ` +
+	`If the other server still runs, give this one a place of its own`)
+
+// onlyOthers reports whether snaps has Zyphron's backups, and none of them made here.
+func onlyOthers(snaps []Snapshot) bool {
+	others := false
+	for _, s := range snaps {
+		if !slices.ContainsFunc(s.Tags, func(t string) bool { return strings.HasPrefix(t, TagDatabase) || strings.HasPrefix(t, TagFiles) }) {
+			continue
+		}
+		if s.Host == backupHost {
+			return false
+		}
+		others = true
+	}
+	return others
+}
 
 // Forget removes the snapshots of src that keep does not keep, and the data
 // only they used. It counts snapshots, not age, so a source whose backups fail
@@ -112,7 +149,7 @@ const backupHost = "zyphron"
 func Forget(ctx context.Context, d runtime.Execer, t Target, src Sources, keep Keep) error {
 	args := []string{"forget", "--prune", "--group-by", "tags", "--retry-lock", "10m",
 		"--keep-daily", strconv.Itoa(keep.Daily), "--keep-weekly", strconv.Itoa(keep.Weekly), "--keep-monthly", strconv.Itoa(keep.Monthly),
-		"--tag", TagDatabase, "--tag", TagFiles}
+		"--tag", TagDatabase, "--tag", TagFiles, "--tag", tagPartial}
 	for _, db := range src.Databases {
 		args = append(args, "--tag", db.source().tag)
 	}
@@ -125,14 +162,10 @@ func Forget(ctx context.Context, d runtime.Execer, t Target, src Sources, keep K
 }
 
 // backupFiles backs up the host paths and named volumes as one snapshot. A
-// source that does not exist is an error: Docker would otherwise create it,
-// and the backup would be empty.
+// source that does not exist is an error, and the others are backed up: Docker
+// would otherwise create it, and its backup would be empty.
 func backupFiles(ctx context.Context, d runtime.Execer, t Target, src Sources) error {
-	args := append([]string{"backup", "--json", "--host", backupHost, "--tag", TagFiles}, srcPaths(src.Paths)...)
-	var mounts []plan.Mount
-	for _, p := range src.Paths {
-		mounts = append(mounts, plan.Mount{Source: p, Target: srcPath(p), ReadOnly: true})
-	}
+	var missing, volumes []string
 	for _, v := range src.Volumes {
 		if h, ok := d.(interface {
 			HasVolume(ctx context.Context, name string) (bool, error)
@@ -140,25 +173,77 @@ func backupFiles(ctx context.Context, d runtime.Execer, t Target, src Sources) e
 			if have, err := h.HasVolume(ctx, v); err != nil {
 				return err
 			} else if !have {
-				return fmt.Errorf("no Docker volume %s", v)
+				missing = append(missing, "there is no Docker volume "+v)
+				continue
 			}
 		}
+		volumes = append(volumes, v)
+	}
+	gone := func() error {
+		if len(missing) == 0 {
+			return nil
+		}
+		return fmt.Errorf("not backed up: %s (if it is gone for good, take it out of the backups)", strings.Join(missing, ", "))
+	}
+	for paths := slices.Clone(src.Paths); len(paths)+len(volumes) > 0; {
+		out, code, said, err := resticFiles(ctx, d, t, paths, volumes)
+		if err != nil {
+			// The agent does not see every folder itself (ProtectHome); Docker does.
+			if i := missingPath(err, paths); i >= 0 {
+				missing = append(missing, "there is no folder "+paths[i])
+				paths = slices.Delete(paths, i, i+1)
+				continue
+			}
+			return errors.Join(gone(), fmt.Errorf("restic backup: %w", err))
+		}
+		if code != 0 {
+			err = fmt.Errorf("restic backup: exit %d: %s", code, lastLine(said))
+			// 3: a snapshot without the files that could not be read. It must not
+			// push complete ones out.
+			if id := summaryID(out); code == 3 && id != "" {
+				tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+				defer cancel()
+				if _, terr := restic(tctx, d, t, nil, "tag", "--retry-lock", "1m", "--set", tagPartial, id); terr != nil {
+					err = errors.Join(err, fmt.Errorf("mark the snapshot %s as incomplete: %w", id, terr))
+				}
+			}
+			return errors.Join(gone(), err)
+		}
+		break
+	}
+	return gone()
+}
+
+func resticFiles(ctx context.Context, d runtime.Execer, t Target, paths, volumes []string) (out []byte, code int, said string, err error) {
+	args := append([]string{"backup", "--json", "--host", backupHost, "--tag", TagFiles}, srcPaths(paths)...)
+	for _, v := range volumes {
 		args = append(args, "/volumes/"+v)
 	}
+	if strings.HasPrefix(t.Repo, "/") { // the backups are not part of themselves
+		args = append(args, "--exclude", globEscape.Replace(srcPath(t.Repo)))
+	}
 	j := t.job(args...)
-	j.Mounts = mounts
-	for _, v := range src.Volumes {
+	for _, p := range paths {
+		j.Mounts = append(j.Mounts, plan.Mount{Source: p, Target: srcPath(p), ReadOnly: true})
+	}
+	for _, v := range volumes {
 		j.Binds = append(j.Binds, v+":/volumes/"+v+":ro")
 	}
-	var errb strings.Builder
-	code, err := d.RunJob(ctx, j, nil, io.Discard, &errb)
-	if err != nil {
-		return fmt.Errorf("restic backup: %w", err)
+	var o, e bytes.Buffer
+	code, err = d.RunJob(ctx, j, nil, &o, &e)
+	return o.Bytes(), code, e.String(), err
+}
+
+// globEscape makes a path a restic pattern that matches only that path.
+var globEscape = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`)
+
+// missingPath is the index of the path Docker refuses to mount in err, or -1.
+func missingPath(err error, paths []string) int {
+	_, p, ok := strings.Cut(err.Error(), "bind source path does not exist: ")
+	if !ok {
+		return -1
 	}
-	if code != 0 {
-		return fmt.Errorf("restic backup: exit %d: %s", code, lastLine(errb.String()))
-	}
-	return nil
+	return slices.IndexFunc(paths, func(x string) bool { return path.Clean(x) == path.Clean(strings.TrimSpace(p)) })
 }
 
 // rolesSQL renders, as one statement, the creation of every role the database's
@@ -210,11 +295,14 @@ func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src dbSourc
 	_ = pr.Close()
 	derr := <-dumpDone
 	id := summaryID(out)
+	if derr != nil && rerr != nil && errors.Is(derr, io.ErrClosedPipe) {
+		return "", rerr // restic went first, and says why
+	}
 	if derr != nil {
 		if id != "" {
 			// The dump usually failed because ctx ended: the cleanup must not.
 			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-			_, ferr := restic(fctx, d, t, nil, "forget", id)
+			_, ferr := restic(fctx, d, t, nil, "forget", "--retry-lock", "1m", id)
 			cancel()
 			if ferr != nil {
 				return "", fmt.Errorf("pg_dump failed (%v: %s) and the partial snapshot %s could not be removed: %w",
@@ -302,15 +390,41 @@ func RestoreTest(ctx context.Context, d runtime.Execer, t Target, dbs []Database
 	return errors.Join(errs...)
 }
 
+// testPrefix begins the names of the throwaway Postgres containers.
+const testPrefix = "zyphron-restore-test-"
+
+// removeLeftovers removes what an agent that was killed left of a restore test:
+// a copy of all data that nothing else would ever remove.
+func removeLeftovers(ctx context.Context, docker runtime.Execer) error {
+	d, ok := docker.(interface {
+		List(ctx context.Context) ([]runtime.Observed, error)
+	})
+	if !ok {
+		return nil
+	}
+	cs, err := d.List(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, c := range cs {
+		if c.Labels[runtime.LabelJob] == "true" && strings.HasPrefix(c.Name, testPrefix) {
+			errs = append(errs, docker.Remove(ctx, c.ID))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func restoreInto(ctx context.Context, d runtime.Execer, t Target, src dbSource) error {
 	image := src.image
 	if err := ensureImage(ctx, d, image); err != nil {
 		return err
 	}
-	name := "zyphron-restore-test-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	// Bounded: a restore test must not take memory from the apps it protects.
+	name := testPrefix + strconv.FormatInt(time.Now().UnixNano(), 36)
+	// Bounded: a restore test must not take memory from the apps it protects. And
+	// without a network: it holds everything, and asks nobody for a password.
 	id, err := d.StartJob(ctx, name, runtime.Job{Image: image, Env: map[string]string{"POSTGRES_HOST_AUTH_METHOD": "trust"},
-		MemoryMB: restoreTestMemoryMB})
+		MemoryMB: restoreTestMemoryMB, Network: "none"})
 	if err != nil {
 		return fmt.Errorf("restore test: %w", err)
 	}

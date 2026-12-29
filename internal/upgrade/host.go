@@ -1,6 +1,7 @@
 package upgrade
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -29,6 +30,7 @@ type Alive struct {
 	At      time.Time `json:"at"`
 	Synced  time.Time `json:"synced"` // when the server last took its report
 	Errors  []string  `json:"errors,omitempty"`
+	Busy    string    `json:"busy,omitempty"` // what stopping it now would cut off
 }
 
 const (
@@ -52,10 +54,10 @@ type Systemd struct {
 	TokenFile string // the agent's
 	Password  string // file with the Postgres password
 	Hold      time.Duration
-	Patience  time.Duration // for builds to end
+	Patience  time.Duration // for builds, releases and backups to end
+	Tick      time.Duration // how often it looks (tests)
 	Log       *slog.Logger
 
-	before  []string       // errors the old agent already had
 	stopped map[string]int // times each service had stopped by itself before
 }
 
@@ -141,9 +143,6 @@ func (h *Systemd) Try(ctx context.Context, path, version string) error {
 	if !slices.Contains(strings.Fields(string(out)), version) {
 		return fmt.Errorf("it says it is %q, not %s", strings.TrimSpace(string(out)), version)
 	}
-	if a, err := h.alive(); err == nil {
-		h.before = a.Errors
-	}
 	if !h.hasServer(ctx) {
 		return nil
 	}
@@ -190,26 +189,83 @@ func tail(s string) string {
 	return s[max(0, len(s)-600):]
 }
 
-// Idle waits until no build runs: a restart of the server would cut it off.
-// A server that does not answer is no reason to wait; the update may repair it.
+// How long an agent may say nothing before the update goes on without it, and
+// how long what it said last counts: the update may be what repairs it.
+const (
+	agentQuiet = 2 * time.Minute
+	agentStale = 15 * time.Minute
+)
+
+// Idle waits until no build, release or backup runs: a restart of the server or
+// the agent would cut it off. A server that does not answer is no reason to
+// wait; the update may repair it.
 func (h *Systemd) Idle(ctx context.Context) error {
-	if !h.hasServer(ctx) {
-		return nil
-	}
-	var st struct {
-		Busy string `json:"busy"`
-	}
-	for end := time.Now().Add(h.Patience); ; {
-		if err := h.get(ctx, "/v1/agent/busy", &st); err != nil || st.Busy == "" {
+	server := h.hasServer(ctx)
+	start := time.Now()
+	for {
+		busy := h.agentBusy(start)
+		if busy == "" && server {
+			var st struct {
+				Busy string `json:"busy"`
+			}
+			if err := h.get(ctx, "/v1/agent/busy", &st); err == nil {
+				busy = st.Busy
+			}
+		}
+		switch {
+		case ctx.Err() != nil:
 			return ctx.Err()
+		case busy == "":
+			return h.remember()
+		case time.Since(start) > h.Patience:
+			return fmt.Errorf("%s, and has for %s: tried again later", busy, h.Patience)
 		}
-		if time.Now().After(end) {
-			return fmt.Errorf("%s, and has for %s: tried again later", st.Busy, h.Patience)
-		}
-		if err := pause(ctx, 3*time.Second); err != nil {
+		if err := pause(ctx, h.every(3*time.Second)); err != nil {
 			return err
 		}
 	}
+}
+
+// agentBusy is what the agent says it is doing, in a pass after start: what it
+// said before may be over, or not have begun yet.
+func (h *Systemd) agentBusy(start time.Time) string {
+	a, err := h.alive()
+	switch {
+	case err != nil:
+		return ""
+	case a.Busy != "" && time.Since(a.At) < agentStale:
+		return a.Busy
+	case a.At.Before(start) && time.Since(start) < agentQuiet:
+		return "the agent is looking at the server"
+	}
+	return ""
+}
+
+// every is d, or Tick in tests.
+func (h *Systemd) every(d time.Duration) time.Duration { return cmp.Or(h.Tick, d) }
+
+func (h *Systemd) beforePath() string { return filepath.Join(h.Dir, "before.json") }
+
+// remember writes down the trouble the old agent has. The new one, and after a
+// power cut the next run, must not be blamed for it.
+func (h *Systemd) remember() error {
+	if h.Dir == "" {
+		return nil
+	}
+	a, _ := h.alive() // one that says nothing has no trouble to remember
+	b, err := json.Marshal(a.Errors)
+	if err != nil {
+		return err
+	}
+	return writeFile(h.beforePath(), b, 0o600)
+}
+
+func (h *Systemd) before() []string {
+	var out []string
+	if b, err := os.ReadFile(h.beforePath()); err == nil {
+		_ = json.Unmarshal(b, &out)
+	}
+	return out
 }
 
 // stops is how often systemd had to start unit again. A restart on purpose
@@ -246,8 +302,13 @@ func (h *Systemd) Proven(ctx context.Context, version string) error {
 	start := time.Now()
 	var since time.Time
 	var ids string
+	var last error
 	for {
 		now, why := h.working(ctx, version, start)
+		if ctx.Err() != nil && last != nil {
+			return last // what it says now is only that time ran out
+		}
+		last = why
 		switch {
 		case errors.Is(why, errHopeless):
 			return why
@@ -258,7 +319,7 @@ func (h *Systemd) Proven(ctx context.Context, version string) error {
 		case time.Since(since) >= h.Hold:
 			return nil
 		}
-		if err := pause(ctx, 2*time.Second); err != nil {
+		if err := pause(ctx, h.every(2*time.Second)); err != nil {
 			if why == nil {
 				why = errors.New("it kept restarting")
 			}
@@ -306,8 +367,9 @@ func (h *Systemd) working(ctx context.Context, version string, start time.Time) 
 	case a.At.Before(start):
 		return "", errors.New("the agent has not looked at the server yet")
 	}
+	before := h.before()
 	for _, e := range a.Errors {
-		if !slices.Contains(h.before, e) {
+		if !slices.Contains(before, e) {
 			return "", fmt.Errorf("the agent has trouble with %s, which it had not before", e)
 		}
 	}

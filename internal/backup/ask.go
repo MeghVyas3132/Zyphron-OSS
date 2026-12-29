@@ -85,16 +85,11 @@ func (s *Scheduler) Ask(ctx context.Context, q plan.BackupAsk) (plan.BackupStatu
 		if !managed {
 			return out, fmt.Errorf("you wrote the backup settings yourself: change %s in %s", q.Database, s.ConfigPath)
 		}
-		if q.Start == plan.BackupAdd {
-			c, err = s.cover(ctx, c, q.Database)
-		} else {
-			c, err = s.drop(c, q.Database)
-		}
-		if err != nil {
+		if c, err = s.change(ctx, q); err != nil {
 			return out, err
 		}
 	} else if q.Start != "" {
-		if err := s.queue(c, q); err != nil {
+		if err := s.queue(ctx, c, q); err != nil {
 			return out, err
 		}
 	}
@@ -117,6 +112,9 @@ func (s *Scheduler) Ask(ctx context.Context, q plan.BackupAsk) (plan.BackupStatu
 	}
 	run := func(j jobState) plan.JobRun { return plan.JobRun{Ran: j.Ran, OK: j.OK, Failing: j.Failing} }
 	out.Backup, out.Tested, out.At = run(s.view.Backup), run(s.view.Test), s.listed
+	if s.view.Others {
+		out.Problem = errOthers.Error()
+	}
 	if s.listErr != nil {
 		out.Problem = "the backups could not be listed: " + s.listErr.Error()
 	}
@@ -145,11 +143,11 @@ var jobNames = map[string]string{plan.BackupRun: "backup", plan.BackupTest: "res
 var snapshotID = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
 
 // queue leaves q for the loop.
-func (s *Scheduler) queue(c Config, q plan.BackupAsk) error {
+func (s *Scheduler) queue(ctx context.Context, c Config, q plan.BackupAsk) error {
 	switch q.Start {
 	case plan.BackupRun, plan.BackupTest:
 	case plan.BackupRestore:
-		if _, err := c.Sources.find(q.Database); err != nil {
+		if _, err := (Restore{Name: q.Database}).source(ctx, s.Docker, c.Sources); err != nil {
 			return err
 		}
 		if q.Snapshot != "" && !snapshotID.MatchString(q.Snapshot) {
