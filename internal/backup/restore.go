@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +28,18 @@ type Restore struct {
 // pgName is what a restore accepts as a database name: it needs no quoting.
 var pgName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
+var notPGName = regexp.MustCompile(`[^a-z0-9_]`)
+
+// restoredName is what a copy of db is called. The live one may have a name that
+// needs quoting, or no room for more.
+func restoredName(db string, at time.Time) string {
+	base := notPGName.ReplaceAllString(strings.ToLower(db), "_")
+	if base == "" || base[0] >= '0' && base[0] <= '9' {
+		base = "_" + base
+	}
+	return base[:min(len(base), 38)] + at.UTC().Format("_restored_20060102_150405")
+}
+
 // tables counts a database's tables outside Postgres's own schemas.
 const tables = "select count(*) from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema')"
 
@@ -44,7 +57,7 @@ func RestoreDatabase(ctx context.Context, d runtime.Execer, t Target, srcs Sourc
 	}
 	into := r.Into
 	if into == "" {
-		into = strings.ToLower(src.db) + time.Now().UTC().Format("_restored_20060102_150405")
+		into = restoredName(src.db, time.Now())
 	}
 	if !pgName.MatchString(into) {
 		return "", fmt.Errorf("database name %q: use lowercase letters, digits and _, starting with a letter", into)
@@ -133,8 +146,21 @@ func pick(ctx context.Context, d runtime.Execer, t Target, tag, id string) (stri
 	return "", fmt.Errorf("no snapshot %s tagged %s (see `zyphron backup list`)", id, tag)
 }
 
+// dumpEnd is what pg_dump writes last (newer ones add a \unrestrict line).
+const dumpEnd = "-- PostgreSQL database dump complete"
+
+// tail keeps the end of what is written to it.
+type tail struct{ b []byte }
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	t.b = t.b[max(0, len(t.b)-1024):]
+	return len(p), nil
+}
+
 // load streams a dump into a database in one transaction, committed only once
 // the whole dump has arrived: a dump cut short would otherwise look complete.
+// restic cannot tell: one whose agent was killed is a snapshot like any other.
 func load(ctx context.Context, d runtime.Execer, t Target, src dbSource, snapshot, container, user, db string) error {
 	pr, pw := io.Pipe()
 	dumped := make(chan error, 1)
@@ -143,9 +169,13 @@ func load(ctx context.Context, d runtime.Execer, t Target, src dbSource, snapsho
 		_, err := io.WriteString(pw, "begin;\n")
 		if err == nil {
 			var code int
-			code, err = d.RunJob(ctx, t.job("dump", snapshot, "/"+src.file), nil, pw, &errb)
+			var end tail
+			code, err = d.RunJob(ctx, t.job("dump", snapshot, "/"+src.file), nil, io.MultiWriter(pw, &end), &errb)
 			if err == nil && code != 0 {
 				err = fmt.Errorf("restic dump: exit %d: %s", code, lastLine(errb.String()))
+			}
+			if err == nil && !bytes.Contains(end.b, []byte(dumpEnd)) {
+				err = fmt.Errorf("the backup %.8s was cut short while it was made: use another one", snapshot)
 			}
 		}
 		if err == nil {

@@ -261,11 +261,14 @@ func backupDatabase(ctx context.Context, d runtime.Execer, t Target, src dbSourc
 	_ = pr.Close()
 	derr := <-dumpDone
 	id := summaryID(out)
+	if derr != nil && rerr != nil && errors.Is(derr, io.ErrClosedPipe) {
+		return "", rerr // restic went first, and says why
+	}
 	if derr != nil {
 		if id != "" {
 			// The dump usually failed because ctx ended: the cleanup must not.
 			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-			_, ferr := restic(fctx, d, t, nil, "forget", id)
+			_, ferr := restic(fctx, d, t, nil, "forget", "--retry-lock", "1m", id)
 			cancel()
 			if ferr != nil {
 				return "", fmt.Errorf("pg_dump failed (%v: %s) and the partial snapshot %s could not be removed: %w",

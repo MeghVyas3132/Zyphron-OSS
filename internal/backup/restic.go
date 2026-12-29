@@ -88,6 +88,9 @@ func restic(ctx context.Context, d runtime.Execer, t Target, stdin io.Reader, ar
 				return nil, fmt.Errorf("restic %s: no success in time: %s: %w", args[0], rest, err)
 			}
 		}
+		if strings.TrimSpace(errb.String()) != "" {
+			return nil, fmt.Errorf("restic %s: %s: %w", args[0], lastLine(errb.String()), err)
+		}
 		return nil, fmt.Errorf("restic %s: %w", args[0], err)
 	}
 	if code == 10 {

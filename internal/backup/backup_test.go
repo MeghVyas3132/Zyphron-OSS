@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -112,11 +113,12 @@ func TestPresentImagesNotPulledAndRestoreDBLimited(t *testing.T) {
 type dumpExec struct {
 	fakeExec
 	code int
+	dump string
 	fed  string
 }
 
 func (f *dumpExec) RunJob(_ context.Context, _ runtime.Job, _ io.Reader, stdout, _ io.Writer) (int, error) {
-	_, err := io.WriteString(stdout, "create table t();\n")
+	_, err := io.WriteString(stdout, "create table t();\n"+f.dump)
 	return f.code, err
 }
 
@@ -128,12 +130,55 @@ func (f *dumpExec) Exec(_ context.Context, _ string, _ []string, stdin io.Reader
 
 // A dump cut short is never committed: it would pass for a complete restore.
 func TestLoadCommitsOnlyACompleteDump(t *testing.T) {
-	ok := &dumpExec{}
+	const end = "--\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict abc\n\n"
+	ok := &dumpExec{dump: end}
 	if err := load(context.Background(), ok, Target{}, dbSource{}, "s", "pg", "u", "d"); err != nil || !strings.HasSuffix(ok.fed, "commit;\n") {
 		t.Fatalf("complete dump: %v %q", err, ok.fed)
 	}
-	cut := &dumpExec{code: 1}
-	if err := load(context.Background(), cut, Target{}, dbSource{}, "s", "pg", "u", "d"); err == nil || strings.Contains(cut.fed, "commit") {
-		t.Fatalf("dump cut short: %v %q", err, cut.fed)
+	// The second is one that restic knows nothing about: the agent died while it
+	// was made, and restic saved what it had.
+	for _, cut := range []*dumpExec{{code: 1, dump: end}, {}} {
+		if err := load(context.Background(), cut, Target{}, dbSource{}, "s", "pg", "u", "d"); err == nil || strings.Contains(cut.fed, "commit") {
+			t.Fatalf("dump cut short: %v %q", err, cut.fed)
+		}
+	}
+}
+
+// refuses is a restic that ends before it reads anything.
+type refuses struct{ fakeExec }
+
+func (*refuses) Exec(_ context.Context, _ string, cmd []string, _ io.Reader, stdout, _ io.Writer) (int, error) {
+	if cmd[0] == "psql" {
+		_, _ = io.WriteString(stdout, "do $zyphron$ begin end $zyphron$;")
+		return 0, nil
+	}
+	_, err := io.WriteString(stdout, "create table t();\n")
+	return -1, err
+}
+
+func (*refuses) RunJob(_ context.Context, _ runtime.Job, _ io.Reader, _, stderr io.Writer) (int, error) {
+	_, err := io.WriteString(stderr, "Fatal: wrong password or no key found\n")
+	return 12, err
+}
+
+func TestTheStorageSaysWhyItRefuses(t *testing.T) {
+	_, err := backupDatabase(t.Context(), &refuses{}, Target{Repo: "/r"}, dbSource{db: "d"})
+	if err == nil || !strings.Contains(err.Error(), "wrong password") || strings.Contains(err.Error(), "pipe") {
+		t.Fatal(err)
+	}
+}
+
+func TestRestoredName(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for db, want := range map[string]string{
+		"shop":                  "shop_restored_20260102_030405",
+		"My-Shop.v2":            "my_shop_v2_restored_20260102_030405",
+		"2nd":                   "_2nd_restored_20260102_030405",
+		"café":                  "caf__restored_20260102_030405",
+		strings.Repeat("a", 63): strings.Repeat("a", 38) + "_restored_20260102_030405",
+	} {
+		if got := restoredName(db, at); got != want || !pgName.MatchString(got) {
+			t.Errorf("%s: %s", db, got)
+		}
 	}
 }
