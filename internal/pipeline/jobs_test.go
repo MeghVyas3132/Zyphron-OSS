@@ -3,6 +3,7 @@ package pipeline
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ type jobQueue struct {
 	polls       int
 	hang        bool
 	afterCancel []time.Time // when status was read after the cancel
+	down        int         // so many more reads of the status fail
 }
 
 func (q *jobQueue) CreateJob(_ context.Context, j plan.Job) (string, error) {
@@ -43,6 +45,10 @@ func (q *jobQueue) JobLogs(_ context.Context, _ string, after int64) ([]db.LogCh
 func (q *jobQueue) JobStatus(context.Context, string) (db.JobState, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.down > 0 {
+		q.down--
+		return db.JobState{}, errors.New("the database system is starting up")
+	}
 	q.polls++
 	switch {
 	case q.cancelled && len(q.afterCancel) >= 5:
@@ -93,5 +99,15 @@ func TestAgentJobsCancelWithContext(t *testing.T) {
 		if gap := q.afterCancel[i].Sub(q.afterCancel[i-1]); gap < 5*time.Millisecond {
 			t.Fatalf("status read again after %s at a 10ms poll: busy loop after cancel", gap)
 		}
+	}
+}
+
+// The agent runs the job on while the database restarts, so the run goes on too.
+func TestAgentJobsWaitForTheDatabase(t *testing.T) {
+	q := &jobQueue{down: 3}
+	var logs bytes.Buffer
+	res, err := AgentJobs{DB: q, Poll: 10 * time.Millisecond}.Run(context.Background(), plan.Job{Image: "alpine:3.22", Cmd: []string{"false"}}, &logs)
+	if err != nil || res.ExitCode != 2 || logs.String() != "one\ntwo\n" {
+		t.Fatalf("result %+v, %v, logs %q", res, err, logs.String())
 	}
 }

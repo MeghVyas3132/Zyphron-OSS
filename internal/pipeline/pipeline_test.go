@@ -25,6 +25,16 @@ type memStore struct {
 	steps   map[string]map[string]string
 	logs    map[string]string
 	require bool
+	down    int // so many more writes of a state fail
+}
+
+// write is false while the database is away; the caller holds mu.
+func (m *memStore) write() error {
+	if m.down > 0 {
+		m.down--
+		return errors.New("the database system is starting up")
+	}
+	return nil
 }
 
 func newMemStore() *memStore {
@@ -59,6 +69,9 @@ func (m *memStore) Superseded(_ context.Context, project, service, branch, ref s
 func (m *memStore) SetRun(_ context.Context, id, status string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.write(); err != nil {
+		return err
+	}
 	m.runs[id].Status = status
 	return nil
 }
@@ -73,6 +86,9 @@ func (m *memStore) SetSHA(_ context.Context, id, sha string) error {
 func (m *memStore) SetStep(_ context.Context, id, step, status string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.write(); err != nil {
+		return err
+	}
 	m.steps[id][step] = status
 	return nil
 }
@@ -561,5 +577,23 @@ func TestReleaseRecordsStack(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"shop/web=express:3000"}) {
 		t.Fatalf("stack %v", got)
+	}
+}
+
+// A database that restarts just as a run ends does not leave it "running".
+func TestRunEndsAlthoughTheDatabaseIsAway(t *testing.T) {
+	g := newRig(t, nodeApp)
+	g.jobs.block, g.jobs.began = true, make(chan struct{}, 1)
+	id, err := g.r.Start(context.Background(), Request{Project: "shop", Service: "web", Trigger: "manual", Ref: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-g.jobs.began
+	g.store.mu.Lock()
+	g.store.down = 2
+	g.store.mu.Unlock()
+	g.r.Cancel(id)
+	if st, steps, _ := waitDone(t, g, id); st != StatusCancelled || steps[StepTest] != StatusCancelled {
+		t.Fatalf("run %s, steps %v", st, steps)
 	}
 }
