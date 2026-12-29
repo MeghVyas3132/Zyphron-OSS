@@ -130,7 +130,7 @@ func (d *DB) PutService(ctx context.Context, project string, s compile.Service) 
 			insert into services (project_id, name, port, replicas, strategy, policy, env, memory_mb, cpus, health_path, release_command, require_tests,
 				preview_pr, preview_of, env_sealed, max_memory_mb, volumes, command, networks, cron, http, no_heal, slo, max_replicas)
 			select p.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24 from projects p where p.name = $1
-			on conflict (project_id, name) do update set port = excluded.port, replicas = excluded.replicas,
+			on conflict (project_id, name) do update set port = excluded.port, port_auto = services.port_auto and excluded.port = services.port, replicas = excluded.replicas,
 				strategy = excluded.strategy, policy = excluded.policy, env = excluded.env, env_sealed = excluded.env_sealed,
 				memory_mb = excluded.memory_mb,
 				cpus = excluded.cpus, health_path = excluded.health_path, release_command = excluded.release_command,
