@@ -249,10 +249,16 @@ func (o *one) read(n int) {
 func (o *one) state(s string) { o.db.State, o.db.Running = s, s == "running" }
 
 func (o *one) again() {
-	if err := os.RemoveAll(filepath.Join(o.root, o.dir("4c"))); err != nil {
+	dir := filepath.Join(o.root, o.dir("4c"))
+	// The old one stays until the new one is there: a disk may give a new
+	// directory the number of one just removed, which the kernel's cgroups never do.
+	if err := os.Rename(dir, dir+".old"); err != nil {
 		o.t.Fatal(err)
 	}
 	o.container("4c", 1, 7<<20, 0)
+	if err := os.RemoveAll(dir + ".old"); err != nil {
+		o.t.Fatal(err)
+	}
 }
 
 func TestAPausedContainerIsNoNewOne(t *testing.T) {
