@@ -503,6 +503,7 @@ func (h *harness) id(release string, n int) string {
 // the release.
 func TestDockerAwayIsNotTheReleasesFault(t *testing.T) {
 	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	s.Release.ReadyPasses = 3
 	h.step(s)
 	h.rt.FailList(errors.New("docker is away"))
 	for range 2 {
@@ -510,5 +511,7 @@ func TestDockerAwayIsNotTheReleasesFault(t *testing.T) {
 		h.clock.Advance(s.Release.ReadyTimeout.D())
 	}
 	h.rt.FailList(nil)
+	h.until(s, KindStep)
+	h.clock.Advance(s.Release.Watch.D())
 	eq(t, h.until(s, KindPromoted), map[string]int{"r2": 100})
 }
