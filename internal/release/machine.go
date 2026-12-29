@@ -923,6 +923,7 @@ func (p *pass) ready() error {
 			c := p.s.Candidate.Container
 			job := ContainerJob(c, p.s.Candidate.ReleaseCommand)
 			job.Labels = map[string]string{LabelCommand: key}
+			job.MemoryMB, job.CPUs = c.MemoryMB, c.CPUs // or it could starve the apps beside it
 			// Stopped by its timeout, an abort, a failure or a newer release, not by this pass ending.
 			ctx, cancel := context.WithCancel(context.WithoutCancel(p.ctx))
 			p.m.jobs[key] = &releaseJob{done: ch, cancel: cancel}
@@ -944,7 +945,11 @@ func (p *pass) ready() error {
 					return p.fail(fmt.Sprintf("release command: %v", r.err))
 				}
 				if r.code != 0 {
-					return p.fail(fmt.Sprintf("release command %q exited with %d", strings.Join(p.s.Candidate.ReleaseCommand, " "), r.code))
+					why := fmt.Sprintf("release command %q exited with %d", strings.Join(p.s.Candidate.ReleaseCommand, " "), r.code)
+					if mb := p.s.Candidate.Container.MemoryMB; r.code == 137 && mb > 0 { // killed
+						why += fmt.Sprintf("; it probably needs more than the service's %d MB of memory", mb)
+					}
+					return p.fail(why)
 				}
 				st.Cmd = cmdDone
 			default: // asked last: it may have ended in time, while the release was paused

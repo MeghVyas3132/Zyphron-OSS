@@ -224,7 +224,7 @@ Every app container has a memory and a CPU limit. A service that sets none gets
 its stack's, from what its build detected: Node and Python apps 512 MB and half
 a CPU, Go and static sites 256 MB and half a CPU; anything
 else the server's default memory and one CPU. `zyphron services set` overrides
-them (`--memory`, `--cpus`).
+them (`--memory`, `--cpus`). Its release command and cron jobs run under the same limits.
 
 A service OOM-killed three times within 30 minutes gets half again as much
 memory (once an hour at most, up to `--max-memory`, by default four times its limit

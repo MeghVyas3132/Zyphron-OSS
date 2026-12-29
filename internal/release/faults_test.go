@@ -398,6 +398,20 @@ func TestReleaseCommandOfADeletedService(t *testing.T) {
 	waitCancels(t, h.jobs, 1)
 }
 
+func TestReleaseCommandHasTheServicesLimits(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	s.Candidate.ReleaseCommand = []string{"migrate"}
+	s.Candidate.Container.MemoryMB, s.Candidate.Container.CPUs = 256, 0.5
+	h.jobs.code = 137
+	h.until(s, KindFailed)
+	if j := h.jobs.jobs[0]; j.MemoryMB != 256 || j.CPUs != 0.5 {
+		t.Fatalf("job %+v", j)
+	}
+	if e := h.event(KindFailed); !strings.Contains(e.Message, "256 MB") {
+		t.Fatalf("no hint at the memory: %q", e.Message)
+	}
+}
+
 func (h *harness) id(release string, n int) string {
 	obs, _ := h.rt.List(context.Background())
 	for _, o := range obs {
