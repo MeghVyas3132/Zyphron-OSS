@@ -356,15 +356,41 @@ func RestoreTest(ctx context.Context, d runtime.Execer, t Target, dbs []Database
 	return errors.Join(errs...)
 }
 
+// testPrefix begins the names of the throwaway Postgres containers.
+const testPrefix = "zyphron-restore-test-"
+
+// removeLeftovers removes what an agent that was killed left of a restore test:
+// a copy of all data that nothing else would ever remove.
+func removeLeftovers(ctx context.Context, docker runtime.Execer) error {
+	d, ok := docker.(interface {
+		List(ctx context.Context) ([]runtime.Observed, error)
+	})
+	if !ok {
+		return nil
+	}
+	cs, err := d.List(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, c := range cs {
+		if c.Labels[runtime.LabelJob] == "true" && strings.HasPrefix(c.Name, testPrefix) {
+			errs = append(errs, docker.Remove(ctx, c.ID))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func restoreInto(ctx context.Context, d runtime.Execer, t Target, src dbSource) error {
 	image := src.image
 	if err := ensureImage(ctx, d, image); err != nil {
 		return err
 	}
-	name := "zyphron-restore-test-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	// Bounded: a restore test must not take memory from the apps it protects.
+	name := testPrefix + strconv.FormatInt(time.Now().UnixNano(), 36)
+	// Bounded: a restore test must not take memory from the apps it protects. And
+	// without a network: it holds everything, and asks nobody for a password.
 	id, err := d.StartJob(ctx, name, runtime.Job{Image: image, Env: map[string]string{"POSTGRES_HOST_AUTH_METHOD": "trust"},
-		MemoryMB: restoreTestMemoryMB})
+		MemoryMB: restoreTestMemoryMB, Network: "none"})
 	if err != nil {
 		return fmt.Errorf("restore test: %w", err)
 	}

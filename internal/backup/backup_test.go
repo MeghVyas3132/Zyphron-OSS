@@ -104,7 +104,8 @@ func TestPresentImagesNotPulledAndRestoreDBLimited(t *testing.T) {
 	if len(f.pulled) != 0 {
 		t.Fatalf("pulled %v", f.pulled)
 	}
-	if len(f.started) != 1 || f.started[0].MemoryMB <= 0 {
+	// It holds a copy of everything, open to whoever reaches it.
+	if len(f.started) != 1 || f.started[0].MemoryMB <= 0 || f.started[0].Network != "none" {
 		t.Fatalf("restore-test postgres %+v", f.started)
 	}
 }
@@ -180,5 +181,37 @@ func TestRestoredName(t *testing.T) {
 		if got := restoredName(db, at); got != want || !pgName.MatchString(got) {
 			t.Errorf("%s: %s", db, got)
 		}
+	}
+}
+
+type leftovers struct {
+	machine
+	down    bool
+	removed []string
+}
+
+func (l *leftovers) List(ctx context.Context) ([]runtime.Observed, error) {
+	if l.down {
+		return nil, errors.New("Docker is not up yet")
+	}
+	return l.machine.List(ctx)
+}
+
+func (l *leftovers) Remove(_ context.Context, id string) error {
+	l.removed = append(l.removed, id)
+	return nil
+}
+
+func TestLeftoverRestoreTestsAreRemoved(t *testing.T) {
+	job := map[string]string{runtime.LabelJob: "true"}
+	l := &leftovers{down: true, machine: machine{list: []runtime.Observed{{ID: "1", Name: "zyphron-restore-test-abc", Labels: job, Running: true},
+		{ID: "2", Name: "zyphron-restore-test-of-the-owner"}, {ID: "3", Name: "backup", Labels: job}}}}
+	s := &Scheduler{ConfigPath: t.TempDir() + "/none.yaml", StatePath: t.TempDir() + "/s.json", Docker: l}
+	s.Tick(t.Context())
+	l.down = false
+	s.Tick(t.Context())
+	s.Tick(t.Context())
+	if strings.Join(l.removed, " ") != "1" {
+		t.Fatalf("removed %v", l.removed)
 	}
 }

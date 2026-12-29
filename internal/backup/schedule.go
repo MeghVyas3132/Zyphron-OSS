@@ -51,7 +51,11 @@ type Scheduler struct {
 	list         func(context.Context, Config) ([]Snapshot, error)
 	create       func(context.Context, Config) error
 
+	swept bool // leftovers of an earlier agent are gone
+
 	st *schedulerState // read from disk once: with a full disk, what ran is still known
+
+	changing sync.Mutex // held while the dashboard's settings are changed
 
 	// What the owner asks for from outside the loop.
 	mu        sync.Mutex
@@ -106,6 +110,12 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		}
 		s.st = &st
 		s.show(st)
+	}
+	if !s.swept { // at boot Docker may not answer yet
+		err := removeLeftovers(ctx, s.Docker)
+		if s.swept = err == nil; err != nil {
+			s.Log.Warn("remove what is left of a restore test", "err", err)
+		}
 	}
 	st := s.st
 	ask := s.takeAsked()
