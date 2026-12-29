@@ -60,6 +60,11 @@ func TestImportComposeDryRunAndApply(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "exists"})
 			return
 		}
+		if r.Method == "GET" { // no such service yet
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not found"}`))
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{}`))
 	}))
@@ -71,7 +76,7 @@ func TestImportComposeDryRunAndApply(t *testing.T) {
 	for _, want := range []string{
 		`POST /v1/projects {"name":"shop"}`,
 		`POST /v1/projects/shop/adopted {"name":"legacy-db-1"}`,
-		`PUT /v1/projects/shop/services/web {"port":3000,"env":{"DATABASE_URL":"postgres://db/app"},"networks":["legacy_default"]}`,
+		`PUT /v1/projects/shop/services/web {"port":3000,"env":{"DATABASE_URL":"postgres://db/app"},"networks":["legacy_default"],"memory_mb":512}`,
 		`POST /v1/projects/shop/services/web/deploy {"image":"sha256:web"}`,
 	} {
 		if !strings.Contains(got, want) {
@@ -150,5 +155,35 @@ func TestImportArchiveRefusesUsedDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(dir + "/docker-compose.yml"); err != nil {
 		t.Fatal("the directory was moved")
+	}
+}
+
+// A slip in the project's name must not archive a directory that is in use,
+// and neither must a slash after it.
+func TestImportArchiveOfAWrongName(t *testing.T) {
+	dir := t.TempDir() + "/legacy"
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/docker-compose.yml", []byte("services: {}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := runtime.NewFake()
+	rt.AddInspected(runtime.Inspected{Name: "legacy-web-1", Running: true, Labels: map[string]string{
+		"com.docker.compose.project": "legacy", "com.docker.compose.service": "web", "com.docker.compose.project.working_dir": dir}})
+	t.Cleanup(SetComposeSource(rt))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"adopted":[]}`)) }))
+	t.Cleanup(srv.Close)
+	for _, name := range []string{"legasy", "legacy"} {
+		_, err := run(t, "import", "archive", name, "--into", "shop", "--dir", dir+"/", "--server", srv.URL, "--token", "t")
+		if err == nil || !strings.Contains(err.Error(), "legacy-web-1") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	rt2 := runtime.NewFake()
+	rt2.AddInspected(runtime.Inspected{Name: "app", Running: true, Mounts: []string{dir + ":/app"}})
+	t.Cleanup(SetComposeSource(rt2))
+	if _, err := run(t, "import", "archive", "legacy", "--into", "shop", "--dir", dir+"/", "--server", srv.URL, "--token", "t"); err == nil || !strings.Contains(err.Error(), "mounted by app") {
+		t.Fatal(err)
 	}
 }

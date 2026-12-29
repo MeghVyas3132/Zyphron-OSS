@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -66,6 +67,9 @@ stopping the old containers, is the next step (docs/MIGRATION.md).`,
 		}
 		p := compose.Propose(into, found, o)
 		printProposal(cmd.OutOrStdout(), p)
+		if len(p.Unknown) > 0 {
+			return fmt.Errorf("no container or Compose service is called %s", strings.Join(p.Unknown, ", "))
+		}
 		if !apply {
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nThis was a dry run: --apply makes these changes.")
 			return nil
@@ -108,9 +112,13 @@ adopted still runs.`,
 		if err != nil {
 			return err
 		}
+		if dir != "" {
+			dir = filepath.Clean(dir)
+		}
 		var running []string
 		for _, o := range obs {
-			if o.Labels[compose.LabelProject] != args[0] {
+			// Also what runs from that directory under another project's name.
+			if o.Labels[compose.LabelProject] != args[0] && (dir == "" || o.Labels[compose.LabelWorkingDir] != dir) {
 				continue
 			}
 			if dir == "" {
@@ -164,6 +172,9 @@ func printProposal(w io.Writer, p compose.Proposal) {
 			port = fmt.Sprintf("port %d", s.Port)
 		}
 		_, _ = fmt.Fprintf(w, "%s -> service %s/%s, %s, image %s\n", s.Container, p.Project, s.Name, port, s.Image)
+		if s.Replicas > 1 {
+			_, _ = fmt.Fprintf(w, "    %d copies\n", s.Replicas)
+		}
 		if len(s.Command) > 0 {
 			_, _ = fmt.Fprintf(w, "    command %q\n", s.Command)
 		}

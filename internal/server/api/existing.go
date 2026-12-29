@@ -1,9 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/compose"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 )
 
 // existingApp is an app Zyphron did not start, and the projects that look
@@ -68,6 +71,7 @@ type ImportService struct {
 	Networks  []string     `json:"networks,omitempty"`
 	MemoryMB  int          `json:"memory_mb,omitempty"`
 	CPUs      float64      `json:"cpus,omitempty"`
+	Replicas  int          `json:"replicas,omitempty"`
 }
 
 // ImportAdopt is a container that stays as it is.
@@ -90,14 +94,29 @@ func (s *server) propose(ctx context.Context, app, into string, o compose.Overri
 	if into == "" {
 		into = compose.ProjectName(strings.TrimPrefix(app, "container:"))
 	}
-	return compose.Propose(into, found, o), nil
+	p := compose.Propose(into, found, o)
+	if len(found) > 0 && len(p.Unknown) > 0 {
+		return p, fmt.Errorf("%w: no container or Compose service is called %s", compile.ErrInvalid, strings.Join(p.Unknown, ", "))
+	}
+	snap, err := s.model.Snapshot(ctx)
+	if err != nil {
+		return p, err
+	}
+	for _, x := range p.Services {
+		if have, ok := findService(snap, into, x.Name); ok {
+			if r := cmp.Or(have.Candidate, have.Stable); r != nil && r.Image != x.Image {
+				p.Notes = append([]string{fmt.Sprintf("Project %s already has a service %s, which runs something else: choose another project", into, x.Name)}, p.Notes...)
+			}
+		}
+	}
+	return p, nil
 }
 
 func imported(p compose.Proposal) Import {
 	out := Import{Project: p.Project, Services: []ImportService{}, Adopt: []ImportAdopt{}, Notes: append([]string{}, p.Notes...)}
 	for _, x := range p.Services {
 		out.Services = append(out.Services, ImportService{Name: x.Name, Container: x.Container, Port: x.Port,
-			Env: append([]string{}, slices.Sorted(maps.Keys(x.Env))...), Command: x.Command, Volumes: x.Volumes, Networks: x.Networks, MemoryMB: x.MemoryMB, CPUs: x.CPUs})
+			Env: append([]string{}, slices.Sorted(maps.Keys(x.Env))...), Command: x.Command, Volumes: x.Volumes, Networks: x.Networks, MemoryMB: x.MemoryMB, CPUs: x.CPUs, Replicas: x.Replicas})
 	}
 	for _, x := range p.Adopt {
 		out.Adopt = append(out.Adopt, ImportAdopt{Container: x.Container, Why: x.Why})
