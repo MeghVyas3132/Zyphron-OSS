@@ -52,7 +52,7 @@ type State struct {
 	PausedOf     string         `json:"paused_of,omitempty"` // phase to resume
 	Step         int            `json:"step"`                // canary step index
 	Rolled       int            `json:"rolled"`              // rolling: candidate replicas taking traffic
-	RollStop     bool           `json:"roll_stop,omitempty"` // rolling: stop stable replica Rolled next tick
+	RollStop     bool           `json:"roll_stop,omitempty"` // rolling: stop stable replica Rolled after the drain
 	Recreated    bool           `json:"recreated,omitempty"` // recreate: old version stopped
 	Weights      map[string]int `json:"weights,omitempty"`
 	ReadyPasses  int            `json:"ready_passes,omitempty"`

@@ -323,6 +323,26 @@ func TestRecreateNeverRunsTwo(t *testing.T) {
 	})
 }
 
+// Caddy learns the new shares after the pass that decides them: the first old
+// copy stops later, like the others.
+func TestRollingStopsAnOldCopyAfterItsTraffic(t *testing.T) {
+	h, s := deployed(t, plan.StrategyRolling, 3)
+	eq(t, h.until(s, KindStep), map[string]int{"r1": 2, "r2": 1})
+	if h.running("r1") != 3 {
+		t.Fatal("stopped in the pass that moved its traffic")
+	}
+	h.clock.Advance(time.Second)
+	h.step(s)
+	if h.running("r1") != 3 {
+		t.Fatal("stopped before its requests had time to finish")
+	}
+	h.clock.Advance(5 * time.Second)
+	h.step(s)
+	if h.running("r1") != 2 {
+		t.Fatalf("r1 running %d", h.running("r1"))
+	}
+}
+
 // A command that ended while the owner had paused the release did not time out.
 func TestReleaseCommandThatEndedDuringAPause(t *testing.T) {
 	h, s := deployed(t, plan.StrategyBlueGreen, 1)

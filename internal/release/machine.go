@@ -1183,11 +1183,14 @@ func (p *pass) stableRange() (from, to int) {
 }
 
 // rolling replaces stable replicas one at a time: start candidate k+1, wait until
-// it is ready, give it its share, then stop stable replica k+1 on the next tick
-// (after the proxy has the new weights).
+// it is ready, give it its share, then stop stable replica k+1 once the drain has
+// passed (the proxy has the new weights and its requests have finished).
 func (p *pass) rolling() error {
 	st, n := p.st, p.s.ReplicaCount()
 	if st.RollStop {
+		if p.now.Before(st.StepSince.Add(p.drain())) {
+			return nil
+		}
 		st.RollStop = false
 		return p.stop(st.Stable, st.Rolled)
 	}
