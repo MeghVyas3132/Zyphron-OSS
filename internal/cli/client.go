@@ -23,16 +23,21 @@ type ownerClient struct {
 func ownerFlags(cmd *cobra.Command) *ownerClient {
 	c := &ownerClient{}
 	cmd.Flags().StringVar(&c.server, "server", envOr("ZYPHRON_SERVER", "http://127.0.0.1:7800"), "server URL (or ZYPHRON_SERVER)")
-	cmd.Flags().StringVar(&c.token, "token", os.Getenv("ZYPHRON_TOKEN"), "owner token (or ZYPHRON_TOKEN; prefer --token-file, argv is visible to every user)")
-	cmd.Flags().StringVar(&c.tokenFile, "token-file", os.Getenv("ZYPHRON_TOKEN_FILE"), "file holding the owner token (or ZYPHRON_TOKEN_FILE)")
+	cmd.Flags().StringVar(&c.token, "token", "", "owner token (or ZYPHRON_TOKEN; prefer --token-file, argv is visible to every user)")
+	cmd.Flags().StringVar(&c.tokenFile, "token-file", "", "file holding the owner token (or ZYPHRON_TOKEN_FILE)")
 	return c
 }
 
-// ownerToken is the token given inline or the contents of file.
+// ownerToken is the token given inline or the contents of file; without either,
+// what the environment says. That is read here and is no flag's default: --help
+// prints those.
 func ownerToken(token, file string) (string, error) {
+	if token == "" && file == "" {
+		token, file = os.Getenv("ZYPHRON_TOKEN"), os.Getenv("ZYPHRON_TOKEN_FILE")
+	}
 	switch {
 	case token != "" && file != "":
-		return "", errors.New("give --token or --token-file, not both")
+		return "", errors.New("give --token or --token-file (ZYPHRON_TOKEN or ZYPHRON_TOKEN_FILE), not both")
 	case file != "":
 		b, err := os.ReadFile(file) //nolint:gosec // an owner-given path
 		if err != nil {

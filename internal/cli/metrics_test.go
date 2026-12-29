@@ -32,3 +32,18 @@ func TestPrintMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestAverageLatencyLeavesOutQuietSteps(t *testing.T) {
+	var b strings.Builder
+	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	var ps []metricValue
+	for i := range 10 {
+		ps = append(ps, metricValue{MetricPoint: plan.MetricPoint{At: at.Add(time.Duration(i) * time.Minute)}})
+	}
+	ps[3].Requests, ps[3].P95 = 30, 500
+	ps[7].Requests, ps[7].P95 = 10, 100
+	printMetrics(&b, "shop/web", at, at.Add(10*time.Minute), time.Minute, ps)
+	if !strings.Contains(b.String(), "400 ms") {
+		t.Errorf("want an average of 400 ms in\n%s", b.String())
+	}
+}

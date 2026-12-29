@@ -371,7 +371,18 @@ Previews do not get the service's environment: anyone who can open a pull
 request runs code in them, so production's secrets stay out. They get only
 the literal values under `preview: env:` in `zyphron.yaml` (point them at a
 test database outside the server: previews cannot reach its containers); `preview: enabled: false` turns previews off. Pull requests from forks are ignored. `zyphron run shop/web`
-runs the deploy branch by hand. The app's private key and webhook secret are
+runs the deploy branch by hand.
+
+With several services in one repository, `zyphron.yaml` has a section for each, by
+its name in Zyphron; a run whose service is not among them fails:
+
+```yaml
+services:
+  web: {build: {context: web}}
+  api: {build: {dockerfile: api/Dockerfile}}
+```
+
+The app's private key and webhook secret are
 stored encrypted with the master key (`/etc/zyphron/secrets/master.key`).
 
 ## Zyphron updating itself

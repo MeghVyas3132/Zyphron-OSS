@@ -58,7 +58,7 @@ func TestBuildPushesToZot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	spec, err := Detect(src)
+	spec, err := Detect(src, "web")
 	if err != nil || spec.Kind != KindGenerated {
 		t.Fatalf("detect: %+v, %v", spec, err)
 	}

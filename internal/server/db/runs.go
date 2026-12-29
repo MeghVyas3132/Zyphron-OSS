@@ -216,11 +216,11 @@ func (d *DB) Superseded(ctx context.Context, project, service, branch, ref strin
 	return stale, err
 }
 
-// ActiveRuns returns the ids of service's unfinished production runs (pull
-// request runs push to their own repository).
-func (d *DB) ActiveRuns(ctx context.Context, project, service string) ([]string, error) {
-	rows, err := d.pool.Query(ctx, `select id from runs where project = $1 and service = $2 and pr = 0
-		and status in (`+activeStatuses+`)`, project, service)
+// ActiveRuns returns the ids of service's unfinished runs: of pull request pr
+// (they push to their own repository), or (0) of production.
+func (d *DB) ActiveRuns(ctx context.Context, project, service string, pr int) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `select id from runs where project = $1 and service = $2 and pr = $3
+		and status in (`+activeStatuses+`)`, project, service, pr)
 	if err != nil {
 		return nil, err
 	}

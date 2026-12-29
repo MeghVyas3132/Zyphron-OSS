@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/build"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/db"
 )
 
 // Steps of a run, in order.
@@ -237,6 +239,18 @@ func (l stepLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// settle stores how something ended. It tries until that worked: a database
+// that restarts at the wrong moment would leave a run "running" until the
+// server restarts, and Zyphron waits for running builds before it updates.
+func settle(store func() error) {
+	for wait := 250 * time.Millisecond; ; wait = min(2*wait, 30*time.Second) {
+		if err := store(); err == nil || errors.Is(err, db.ErrNotFound) || errors.Is(err, db.ErrNoJob) {
+			return
+		}
+		time.Sleep(wait)
+	}
+}
+
 // run executes the steps and returns the run's final status.
 func (r *Runner) run(ctx context.Context, id string, req Request) string {
 	// Bookkeeping outlives cancellation: a cancelled run still records why.
@@ -244,10 +258,19 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 	logTo := func(step string) io.Writer { return stepLog{ctx: bk, store: r.Store, id: id, step: step} }
 	cur := Run{Request: req, ID: id, Status: StatusRunning}
 	set := func(step, status string) {
-		_ = r.Store.SetStep(bk, id, step, status)
+		store := func() error { return r.Store.SetStep(bk, id, step, status) }
+		if status == StatusRunning {
+			_ = store()
+		} else {
+			settle(store)
+		}
 		if r.Observer != nil {
 			r.Observer.StepChanged(cur, step, status)
 		}
+	}
+	finish := func(status string) string {
+		settle(func() error { return r.Store.SetRun(bk, id, status) })
+		return status
 	}
 	// Wait for a slot; a run superseded or cancelled meanwhile runs nothing.
 	select {
@@ -258,8 +281,7 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 		for _, s := range Steps[1:] {
 			set(s, StatusSkipped)
 		}
-		_ = r.Store.SetRun(bk, id, StatusCancelled)
-		return StatusCancelled
+		return finish(StatusCancelled)
 	}
 	_ = r.Store.SetRun(bk, id, StatusRunning)
 
@@ -272,8 +294,7 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 		for _, s := range Steps[next+1:] {
 			set(s, StatusSkipped)
 		}
-		_ = r.Store.SetRun(bk, id, status)
-		return status
+		return finish(status)
 	}
 	// failed names a step's outcome: cancelled if ctx ended, else failed.
 	failed := func(step string, err error) string {
@@ -297,7 +318,7 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 	_ = r.Store.SetSHA(bk, id, sha)
 	cur.SHA = sha
 	_, _ = fmt.Fprintf(logTo(StepCheckout), "=> checked out %s at %s\n", req.Ref, sha)
-	spec, err := build.Detect(dir)
+	spec, err := build.Detect(dir, req.Service)
 	if err != nil {
 		return failed(StepCheckout, err)
 	}
@@ -369,8 +390,7 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 			}
 			_, _ = fmt.Fprintf(logTo(StepRelease), "=> pull request: built and tested; %s, nothing deployed\n", why)
 			set(StepRelease, StatusSkipped)
-			_ = r.Store.SetRun(bk, id, StatusPassed)
-			return StatusPassed
+			return finish(StatusPassed)
 		}
 		set(StepRelease, StatusRunning)
 		url, rel, err := r.Preview(ctx, req, image, spec.Preview.Env)
@@ -382,8 +402,7 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 			r.Observer.Previewed(cur, rel, url)
 		}
 		set(StepRelease, StatusPassed)
-		_ = r.Store.SetRun(bk, id, StatusPassed)
-		return StatusPassed
+		return finish(StatusPassed)
 	}
 	set(StepRelease, StatusRunning)
 	if r.SetDetected != nil {
@@ -400,6 +419,5 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 		r.Observer.Released(cur, rel)
 	}
 	set(StepRelease, StatusPassed)
-	_ = r.Store.SetRun(bk, id, StatusPassed)
-	return StatusPassed
+	return finish(StatusPassed)
 }

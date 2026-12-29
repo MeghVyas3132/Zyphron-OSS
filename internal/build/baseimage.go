@@ -1,6 +1,8 @@
 package build
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,9 +14,12 @@ import (
 	"net/url"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/moby/buildkit/frontend/dockerfile/parser"
 )
 
 // CheckArch fails when a base image of spec's Dockerfile has no linux/<arch>
@@ -49,31 +54,39 @@ func (b Builder) arch() string {
 	return runtime.GOARCH
 }
 
-var fromRe = regexp.MustCompile(`(?i)^\s*FROM\s+(.*)$`)
+// instructions are a Dockerfile's instructions, each a lowercase name and its
+// arguments without flags, read by BuildKit's own parser: a line of a heredoc
+// or of a continued RUN is not an instruction. Nil when it cannot be read: the
+// build then says why.
+func instructions(dockerfile []byte) [][]string {
+	res, err := parser.Parse(bytes.NewReader(dockerfile))
+	if err != nil {
+		return nil
+	}
+	var out [][]string
+	for _, n := range res.AST.Children {
+		in := []string{strings.ToLower(n.Value)}
+		for a := n.Next; a != nil; a = a.Next {
+			in = append(in, a.Value)
+		}
+		out = append(out, in)
+	}
+	return out
+}
 
 // baseImages lists the external images a Dockerfile starts from: not scratch,
 // not earlier stages, not refs built from ARGs.
 func baseImages(dockerfile []byte) []string {
 	stages := map[string]bool{}
 	var out []string
-	for _, line := range strings.Split(string(dockerfile), "\n") {
-		m := fromRe.FindStringSubmatch(line)
-		if m == nil {
+	for _, in := range instructions(dockerfile) {
+		if in[0] != "from" || len(in) < 2 {
 			continue
 		}
-		var fields []string
-		for _, f := range strings.Fields(m[1]) {
-			if !strings.HasPrefix(f, "--") {
-				fields = append(fields, f)
-			}
-		}
-		if len(fields) == 0 {
-			continue
-		}
-		img := fields[0]
+		img := in[1]
 		external := !strings.EqualFold(img, "scratch") && !stages[strings.ToLower(img)] && !strings.Contains(img, "$")
-		if len(fields) >= 3 && strings.EqualFold(fields[1], "as") {
-			stages[strings.ToLower(fields[2])] = true
+		if len(in) >= 4 && strings.EqualFold(in[2], "as") {
+			stages[strings.ToLower(in[3])] = true
 		}
 		if external {
 			out = append(out, img)
@@ -82,17 +95,45 @@ func baseImages(dockerfile []byte) []string {
 	return out
 }
 
+// exposedPort is the port the final stage exposes, itself or through the stage
+// it starts from. When it exposes none (its base image may), the file's first is
+// the best guess. 0: none.
+func exposedPort(dockerfile []byte) int {
+	stages := map[string]int{}
+	first, port, own, name := 0, 0, false, ""
+	for _, in := range instructions(dockerfile) {
+		switch {
+		case in[0] == "from" && len(in) >= 2:
+			port, own, name = stages[strings.ToLower(in[1])], false, ""
+			if len(in) >= 4 && strings.EqualFold(in[2], "as") {
+				name = strings.ToLower(in[3])
+			}
+		case in[0] == "expose" && !own:
+			for _, a := range in[1:] {
+				if m := portRe.FindStringSubmatch(a); m != nil {
+					port, _ = strconv.Atoi(m[1])
+					first, own = cmp.Or(first, port), true
+					break
+				}
+			}
+		}
+		stages[name] = port
+	}
+	return cmp.Or(port, first)
+}
+
+var portRe = regexp.MustCompile(`(?i)^(\d+)(-\d+)?(/tcp)?$`)
+
 // imageRef is a parsed image reference.
 type imageRef struct{ host, repo, ref string }
 
 func parseRef(s string) imageRef {
 	r := imageRef{host: "registry-1.docker.io", ref: "latest"}
-	name := s
-	if i := strings.Index(name, "@"); i >= 0 {
-		name, r.ref = name[:i], name[i+1:]
-	} else if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+	name, digest, _ := strings.Cut(s, "@")
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
 		name, r.ref = name[:i], name[i+1:]
 	}
+	r.ref = cmp.Or(digest, r.ref) // image:tag@digest: the digest decides
 	first, rest, ok := strings.Cut(name, "/")
 	if ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
 		r.host, name = first, rest

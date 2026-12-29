@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -140,14 +141,21 @@ func TestRetainSkipsDigestSharedWithKeptTag(t *testing.T) {
 type fakeModel struct {
 	recs   map[string][]compile.ReleaseRecord
 	policy map[string]*plan.ReleasePolicy // by service name
-	active map[string][]string            // project/service -> unfinished run ids
+	active map[string][]string            // project/service (#pull request) -> unfinished run ids
+	snap   *compile.Snapshot
 }
 
-func (f fakeModel) ActiveRuns(_ context.Context, p, s string) ([]string, error) {
+func (f fakeModel) ActiveRuns(_ context.Context, p, s string, pr int) ([]string, error) {
+	if pr != 0 {
+		s = fmt.Sprintf("%s#%d", s, pr)
+	}
 	return f.active[p+"/"+s], nil
 }
 
 func (f fakeModel) Snapshot(context.Context) (compile.Snapshot, error) {
+	if f.snap != nil {
+		return *f.snap, nil
+	}
 	return compile.Snapshot{Projects: []compile.Project{{Name: "demo", Services: []compile.Service{
 		{Name: "web", Policy: f.policy["web"]}, {Name: "api", Policy: f.policy["api"]}}}}}, nil
 }
@@ -243,5 +251,62 @@ func TestKeepTagsIgnoresTheRegistryHostSpelling(t *testing.T) {
 	keep := KeepTags(recs, "demo/web", 5)
 	if !keep["w2"] || !keep["sha256:1"] || keep["w9"] || len(keep) != 2 {
 		t.Fatalf("keep = %v", keep)
+	}
+}
+
+// Deploying one commit again and again must not push the version before it out:
+// it is what a rollback needs.
+func TestKeepTagsCountsImagesNotReleases(t *testing.T) {
+	recs := []compile.ReleaseRecord{rec("r0", "127.0.0.1:5000/demo/web@sha256:old", "promoted", time.Hour)}
+	for i := range 5 {
+		recs = append(recs, rec(fmt.Sprintf("r%d", i+1), "127.0.0.1:5000/demo/web@sha256:new", "promoted", time.Duration(i)*time.Minute))
+	}
+	if keep := KeepTags(recs, "demo/web", 5); !keep["sha256:new"] || !keep["sha256:old"] {
+		t.Fatalf("keep = %v", keep)
+	}
+}
+
+// The running version stays although a hundred failed releases came after it
+// (the list of releases ends there), and so does a preview's image its run has
+// pushed but not released yet.
+func TestRetainAllKeepsWhatRunsAndWhatPreviewsBuild(t *testing.T) {
+	f := &fakeRegistry{tags: map[string]map[string]string{"demo/web": {"run1": "sha256:1"}, "demo/pr4-web": {"run2": "sha256:2", "run3": "sha256:3"}}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	m := fakeModel{active: map[string][]string{"demo/web#4": {"run3"}}, snap: &compile.Snapshot{Projects: []compile.Project{{Name: "demo", Services: []compile.Service{
+		{Name: "web", Stable: &compile.Release{Image: "127.0.0.1:5000/demo/web@sha256:1"}},
+		{Name: "pr4-web", PreviewPR: 4, PreviewOf: "web"}}}}}}
+	if err := RetainAll(context.Background(), Client{Base: srv.URL}, m, 2); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.deleted, []string{"demo/pr4-web:run2"}) {
+		t.Fatalf("deleted %v", f.deleted)
+	}
+}
+
+// endingRun is a model whose run ends between two questions: the first sees it
+// active, the next its release.
+type endingRun struct {
+	fakeModel
+	ended bool
+}
+
+func (e *endingRun) ActiveRuns(context.Context, string, string, int) ([]string, error) {
+	defer func() { e.ended = true }()
+	return map[bool][]string{false: {"run9"}}[e.ended], nil
+}
+
+func (e *endingRun) Releases(context.Context, string, string) ([]compile.ReleaseRecord, error) {
+	defer func() { e.ended = true }()
+	return map[bool][]compile.ReleaseRecord{true: {rec("r9", "127.0.0.1:5000/demo/web@sha256:9", "releasing", 0)}}[e.ended], nil
+}
+
+func TestRetainAllKeepsTheImageOfARunThatEndsMeanwhile(t *testing.T) {
+	f := &fakeRegistry{tags: map[string]map[string]string{"demo/web": {"run9": "sha256:9"}}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	m := &endingRun{fakeModel: fakeModel{snap: &compile.Snapshot{Projects: []compile.Project{{Name: "demo", Services: []compile.Service{{Name: "web"}}}}}}}
+	if err := RetainAll(context.Background(), Client{Base: srv.URL}, m, 2); err != nil || len(f.deleted) != 0 {
+		t.Fatalf("deleted %v, %v", f.deleted, err)
 	}
 }
