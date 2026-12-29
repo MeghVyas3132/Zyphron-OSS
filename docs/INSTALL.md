@@ -458,6 +458,10 @@ a type change without a `-- contract: <release>` comment), so the previous
 server always works against the newer schema. The server answers at the base
 domain and `zyphron.<domain>`.
 
+The previous server stays warm for 15 minutes and finishes the builds it was
+working on. One that it does not finish in that time is started over by the new
+server, unless its branch has a newer commit by then.
+
 Switching an install from the host server to the container (once):
 
 ```sh

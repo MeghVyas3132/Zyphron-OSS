@@ -76,8 +76,16 @@ func TestRestartMarksRunsInterrupted(t *testing.T) {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
 	queued, _ := d.CreateJob(ctx, testJob())
+	// This server's own run goes on, with its job.
+	own, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "api", Trigger: "push", Ref: "main"}, pipelineSteps)
+	mine := testJob()
+	mine.SourceDir = "/var/lib/zyphron/sources/" + own
+	ownJob, err := d.CreateJob(ctx, mine)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	ids, err := d.InterruptRuns(ctx)
+	ids, err := d.InterruptRuns(ctx, []string{own})
 	if err != nil || len(ids) != 1 || ids[0] != id {
 		t.Fatalf("interrupted %v, %v", ids, err)
 	}
@@ -90,8 +98,11 @@ func TestRestartMarksRunsInterrupted(t *testing.T) {
 	if again, err := d.CutOffBefore(ctx, other); err != nil || !again {
 		t.Fatalf("the same commit was cut off before: %v, %v", again, err)
 	}
-	if n, err := d.ActiveRunCount(ctx); err != nil || n != 0 {
-		t.Fatalf("%d runs still active, %v", n, err)
+	if n, err := d.ActiveRunCount(ctx); err != nil || n != 1 {
+		t.Fatalf("%d runs still active, want this server's own, %v", n, err)
+	}
+	if st, _ := d.JobStatus(ctx, ownJob); st.State != JobQueued {
+		t.Fatalf("this server's own job is %s", st.State)
 	}
 	want := map[string]string{"checkout": "passed", "test": "interrupted", "build": "skipped", "release": "skipped"}
 	for _, s := range r.Steps {
@@ -110,6 +121,9 @@ func TestRestartMarksRunsInterrupted(t *testing.T) {
 	}
 	if st, _ := d.JobStatus(ctx, queued); st.State != JobCancelled {
 		t.Fatalf("queued job is %s", st.State)
+	}
+	if ids, err := d.InterruptRuns(ctx, nil); err != nil || len(ids) != 1 || ids[0] != own {
+		t.Fatalf("at a start, with no runs of its own: %v, %v", ids, err)
 	}
 }
 
@@ -153,13 +167,56 @@ func TestActiveRuns(t *testing.T) {
 func TestSupersededPush(t *testing.T) {
 	d := open(t)
 	ctx := context.Background()
-	_, _ = d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "b", Branch: "main", Before: "a"}, pipelineSteps)
+	push := func(ref, before string) {
+		t.Helper()
+		if _, err := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: ref, Branch: "main", Before: before}, pipelineSteps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(branch, ref string, want bool) {
+		t.Helper()
+		if got, err := d.Superseded(ctx, "shop", "web", branch, ref); err != nil || got != want {
+			t.Fatalf("%s@%s: %v, %v", ref, branch, got, err)
+		}
+	}
+	push("b", "a")
+	check("main", "a", true)
+	check("main", "b", false)
+	check("dev", "a", false)
+	check("main", "", false)
+	push("a", "b") // forced back
+	check("main", "b", false)
+	push("b", "a") // and forward again
+	push("c", "b")
+	check("main", "b", false) // pushed twice, replaced twice: the next is a third push
+	push("d", "c")
+	push("e", "x")
+	check("main", "x", true)
+}
+
+func TestReplacedRun(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	run := func(branch string) Run {
+		t.Helper()
+		id, err := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "a", Branch: branch}, pipelineSteps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := d.GetRun(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	old, byHand, dev, last := run("main"), run(""), run("dev"), run("main")
+	_ = run("")
 	for _, c := range []struct {
-		branch, ref string
-		want        bool
-	}{{"main", "a", true}, {"main", "b", false}, {"dev", "a", false}, {"main", "", false}} {
-		if got, err := d.Superseded(ctx, "shop", "web", c.branch, c.ref); err != nil || got != c.want {
-			t.Fatalf("%s@%s: %v, %v", c.ref, c.branch, got, err)
+		r    Run
+		want bool
+	}{{old, true}, {byHand, false}, {dev, false}, {last, false}} {
+		if got, err := d.Replaced(ctx, c.r); err != nil || got != c.want {
+			t.Fatalf("%+v: %v, %v", c.r, got, err)
 		}
 	}
 }

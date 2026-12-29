@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -198,18 +197,36 @@ func newServerCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			runner, interrupted, err := pipe.runner(ctx, d, gh, log)
+			runner, own, err := pipe.runner(d, gh)
 			if err != nil {
 				return err
+			}
+			// A self-deploy starts this server beside the previous one, which
+			// still works on its runs until it stops.
+			var interrupted []string
+			selfRelease := os.Getenv("ZYPHRON_SELF_RELEASE")
+			beside := false
+			if selfRelease != "" {
+				st, err := d.ReleaseStatus(ctx, selfRelease)
+				if err != nil && !errors.Is(err, db.ErrNotFound) {
+					return err
+				}
+				beside = st == db.StatusReleasing
+			}
+			if !beside {
+				if interrupted, err = own.cutOff(ctx); err != nil {
+					return err
+				}
 			}
 			var ghCfg *api.GitHubConfig
 			var hook *github.Webhook
 			listeners := notifiers{noPreviews{notifier}}
+			report := func([]string) {}
 			if gh != nil {
 				reporter := &github.Reporter{Apps: gh, Logs: d, Deployments: d, Feed: d, Log: log}
 				defer reporter.Close()
 				runner.Observer = reporter
-				reportInterrupted(ctx, d, reporter, interrupted)
+				report = func(ids []string) { reportInterrupted(ctx, d, reporter, ids) }
 				listeners = append(listeners, reporter)
 				hook = &github.Webhook{Store: hookStore{DB: d, Settings: gh}, Runs: runner, Log: log}
 				ghCfg = &api.GitHubConfig{PublicURL: publicURL, App: gh, Links: d, Webhook: hook}
@@ -233,9 +250,26 @@ func newServerCmd() *cobra.Command {
 			go releaser.RunScaler(ctx)
 			go releaser.RunLearner(ctx)
 			go upkeep(ctx, d, recordAndNotify(d, listeners, log), log)
-			if !lite {
-				go runAgain(ctx, d, runner, interrupted, log)
-			}
+			go func() {
+				if beside {
+					if !previousStopped(ctx, d, selfRelease) {
+						return
+					}
+					var err error
+					if interrupted, err = own.cutOff(ctx); err != nil {
+						log.Error("mark the previous server's runs", "err", err)
+						return
+					}
+				}
+				if len(interrupted) == 0 {
+					return
+				}
+				log.Warn("runs interrupted by the last server stop", "runs", interrupted)
+				report(interrupted)
+				if !lite {
+					runAgain(ctx, d, runner, interrupted, log)
+				}
+			}()
 			if hook != nil {
 				hook.PRs = releaser // a closed pull request's preview is removed
 			}
@@ -663,31 +697,19 @@ type pipelineSettings struct {
 	buildkit, sources, localRepos, pushRegistry, pullRegistry string
 }
 
-// runner prepares the pipeline runner: runs left active by a previous server
-// process are marked interrupted and their checkouts removed.
-func (p pipelineSettings) runner(ctx context.Context, d *db.DB, gh *github.Settings, log *slog.Logger) (*pipeline.Runner, []string, error) {
-	interrupted, err := d.InterruptRuns(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(interrupted) > 0 {
-		log.Warn("runs interrupted by the last server stop", "runs", interrupted)
-	}
+// runner prepares the pipeline runner and the store that knows its runs.
+func (p pipelineSettings) runner(d *db.DB, gh *github.Settings) (*pipeline.Runner, *ownRuns, error) {
 	if err := os.MkdirAll(p.sources, 0o755); err != nil { //nolint:gosec // the agent reads checkouts from here
 		return nil, nil, err
-	}
-	if entries, err := os.ReadDir(p.sources); err == nil {
-		for _, e := range entries {
-			_ = os.RemoveAll(filepath.Join(p.sources, e.Name()))
-		}
 	}
 	src := pipeline.Sources{Local: pipeline.LocalSource{Root: p.localRepos}}
 	if gh != nil {
 		src.GitHub = github.Source{Apps: gh}
 	}
-	return &pipeline.Runner{Store: pipeline.DBStore{DB: d}, Source: src,
+	own := &ownRuns{Store: pipeline.DBStore{DB: d}, db: d, sources: p.sources}
+	return &pipeline.Runner{Store: own, Source: src,
 		Jobs: pipeline.AgentJobs{DB: d}, Builder: build.Builder{Addr: p.buildkit}, SourceRoot: p.sources,
-		PushRepo: p.pushRegistry, PullRepo: p.pullRegistry}, interrupted, nil
+		PushRepo: p.pushRegistry, PullRepo: p.pullRegistry}, own, nil
 }
 
 // gitHubSettings turns GitHub on when the server has a public URL and a
@@ -796,10 +818,12 @@ func reportInterrupted(ctx context.Context, runs interface {
 }
 
 // runAgain starts the runs over that the last stop of the server cut off, once
-// each. One that was releasing is left alone: the agent has the release.
+// each. One that was releasing is left alone: the agent has the release. So is
+// one whose branch has a newer run.
 func runAgain(ctx context.Context, d interface {
 	GetRun(ctx context.Context, id string) (db.Run, error)
 	CutOffBefore(ctx context.Context, r db.Run) (bool, error)
+	Replaced(ctx context.Context, r db.Run) (bool, error)
 }, runs interface {
 	Start(ctx context.Context, req pipeline.Request) (string, error)
 }, ids []string, log *slog.Logger) {
@@ -816,8 +840,14 @@ func runAgain(ctx context.Context, d interface {
 			log.Warn("a run was cut off and is not started again", "run", id, "twice", again, "err", err)
 			continue
 		}
+		if newer, err := d.Replaced(ctx, r); err != nil || newer {
+			log.Info("a run was cut off and is not started again", "run", id, "newer", newer, "err", err)
+			continue
+		}
+		// Forced: its push was let in already, and may itself have gone back to a
+		// commit that an earlier one replaced.
 		next, err := runs.Start(ctx, pipeline.Request{Project: r.Project, Service: r.Service, Trigger: r.Trigger, Ref: r.Ref,
-			Branch: r.Branch, PR: r.PR, Repo: r.Repo, Before: r.Before})
+			Branch: r.Branch, PR: r.PR, Repo: r.Repo, Forced: true})
 		if err != nil {
 			log.Warn("a run was cut off and is not started again", "run", id, "err", err)
 			continue

@@ -175,11 +175,16 @@ func (d *DB) RunLogs(ctx context.Context, id string, after int64) ([]RunLogChunk
 	})
 }
 
-// Superseded reports whether a run on branch was a push that replaced ref.
+// Superseded reports whether a run on branch was a push that replaced ref,
+// before ref's own push arrived. A commit can be pushed again after it was
+// replaced (a force push back, then forward): each push of it is replaced once
+// at most, so ref is out of date when it was replaced more often than it was
+// pushed. Runs started by hand or over have no before_sha and do not count.
 func (d *DB) Superseded(ctx context.Context, project, service, branch, ref string) (bool, error) {
 	var stale bool
-	err := d.pool.QueryRow(ctx, `select exists (select 1 from runs where project = $1 and service = $2 and branch = $3
-		and before_sha = $4 and before_sha <> '')`, project, service, branch, ref).Scan(&stale)
+	err := d.pool.QueryRow(ctx, `select $4::text <> '' and
+			count(*) filter (where before_sha = $4) > count(*) filter (where ref = $4 and before_sha <> '')
+		from runs where project = $1 and service = $2 and branch = $3`, project, service, branch, ref).Scan(&stale)
 	return stale, err
 }
 
@@ -196,26 +201,30 @@ func (d *DB) ActiveRuns(ctx context.Context, project, service string) ([]string,
 
 // InterruptRuns marks the runs left active by a server that stopped as
 // interrupted: the running step interrupted, the steps after it skipped, and
-// their jobs cancelled. It is called at server start, before any new run.
-func (d *DB) InterruptRuns(ctx context.Context) ([]string, error) {
+// their jobs cancelled. keep are the runs of the server that asks.
+func (d *DB) InterruptRuns(ctx context.Context, keep []string) ([]string, error) {
+	if keep == nil {
+		keep = []string{} // null would match nothing
+	}
 	var ids []string
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `update steps set
 			status = case when status = 'running' then 'interrupted' else 'skipped' end,
 			finished_at = now()
-			where status in (`+activeStatuses+`) and run_id in (select id from runs where status in (`+activeStatuses+`))`); err != nil {
+			where status in (`+activeStatuses+`) and run_id in (select id from runs where status in (`+activeStatuses+`) and id <> all($1))`, keep); err != nil {
 			return err
 		}
-		// Jobs belong to runs only, and no run is newer than this restart: every
-		// job still active is a cut-off run's. Its agent stops it on its next report.
+		// Jobs belong to runs only, by the checkout they use, which is named
+		// after the run. The agent stops one on its next report.
 		if _, err := tx.Exec(ctx, `update jobs set
 			state = case when state = 'queued' then 'cancelled' else 'cancelling' end,
 			finished_at = case when state = 'queued' then now() else finished_at end
-			where state in ('queued', 'running')`); err != nil {
+			where state in ('queued', 'running')
+				and regexp_replace(coalesce(spec->>'source_dir', ''), '^.*/', '') <> all($1)`, keep); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `update runs set status = 'interrupted', finished_at = now() where status in (`+activeStatuses+`)
-			returning id`)
+			and id <> all($1) returning id`, keep)
 		if err != nil {
 			return err
 		}
@@ -238,5 +247,13 @@ func (d *DB) CutOffBefore(ctx context.Context, r Run) (bool, error) {
 	var yes bool
 	err := d.pool.QueryRow(ctx, `select exists (select 1 from runs where project = $1 and service = $2 and ref = $3
 		and status = 'interrupted' and id <> $4 and created_at > now() - interval '1 day')`, r.Project, r.Service, r.Ref, r.ID).Scan(&yes)
+	return yes, err
+}
+
+// Replaced reports whether r's branch has a newer run.
+func (d *DB) Replaced(ctx context.Context, r Run) (bool, error) {
+	var yes bool
+	err := d.pool.QueryRow(ctx, `select exists (select 1 from runs where project = $1 and service = $2 and branch = $3
+		and branch <> '' and created_at > $4)`, r.Project, r.Service, r.Branch, r.CreatedAt).Scan(&yes)
 	return yes, err
 }
