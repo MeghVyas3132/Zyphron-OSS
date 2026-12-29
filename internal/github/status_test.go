@@ -307,3 +307,23 @@ func TestCloseDoesNotWaitOutRetries(t *testing.T) {
 		t.Fatalf("%d tries: queued reports were not tried", n)
 	}
 }
+
+// pagedLogs gives a step's output a few chunks at a time, as the database does.
+type pagedLogs struct{ chunks int }
+
+func (p pagedLogs) RunLogs(_ context.Context, _ string, after int64) ([]db.RunLogChunk, error) {
+	var out []db.RunLogChunk
+	for i := after + 1; i <= int64(p.chunks) && len(out) < 100; i++ {
+		out = append(out, db.RunLogChunk{Seq: i, Step: "test", Data: []byte(fmt.Sprintf("line %d %s\n", i, strings.Repeat("x", 1000)))})
+	}
+	return out, nil
+}
+
+// However much a step wrote, the check shows its last lines.
+func TestTailOfALongStep(t *testing.T) {
+	const chunks = 6000 // the last pages used to be left out
+	lines := strings.Split((&Reporter{Logs: pagedLogs{chunks}}).tail(t.Context(), "p1", "test", 50), "\n")
+	if len(lines) != 50 || !strings.HasPrefix(lines[49], "line 6000 ") || !strings.HasPrefix(lines[0], "line 5951 ") {
+		t.Fatalf("%d lines, from %.20q to %.20q", len(lines), lines[0], lines[len(lines)-1])
+	}
+}
