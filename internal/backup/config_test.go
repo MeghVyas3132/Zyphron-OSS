@@ -39,11 +39,27 @@ sources:
 	}
 }
 
+// What the owner did not write must not quietly leave the master key out.
+func TestLoadConfigDefaults(t *testing.T) {
+	const target = "target: {repo: /r, password_file: /x}\n"
+	for body, want := range map[string]string{
+		target: "/etc/zyphron /var/lib/zyphron/agent",
+		target + "sources: {databases: [{name: shop, container: c, db: d, user: u}]}": "/etc/zyphron /var/lib/zyphron/agent",
+		target + "sources: {paths: [/srv/files]}":                                     "/srv/files",
+		target + "sources: {paths: []}":                                               "",
+	} {
+		c, err := LoadConfig(writeConfig(t, body))
+		if err != nil || c.Sources.PostgresContainer != "zyphron-postgres" || c.Sources.DBName != "zyphron" || strings.Join(c.Sources.Paths, " ") != want {
+			t.Errorf("%q: %+v, %v", body, c.Sources, err)
+		}
+	}
+}
+
 func TestLoadConfigRejects(t *testing.T) {
 	cases := map[string]string{ //nolint:gosec // test inputs, no credentials
 		"no repo":           "target: {password_file: /x}\nsources: {postgres_container: pg, db_name: d, db_user: u}",
 		"no password file":  "target: {repo: /r}\nsources: {postgres_container: pg, db_name: d, db_user: u}",
-		"no database":       "target: {repo: /r, password_file: /x}\nsources: {}",
+		"no database":       "target: {repo: /r, password_file: /x}\nsources: {db_name: \"\"}",
 		"relative path":     "target: {repo: /r, password_file: /x}\nsources: {postgres_container: pg, db_name: d, db_user: u, paths: [etc]}",
 		"unknown field":     "target: {repo: /r, password_file: /x, passwrd: y}\nsources: {postgres_container: pg, db_name: d, db_user: u}",
 		"database no name":  "target: {repo: /r, password_file: /x}\nsources: {postgres_container: pg, db_name: d, db_user: u, databases: [{container: c, db: d, user: u}]}",

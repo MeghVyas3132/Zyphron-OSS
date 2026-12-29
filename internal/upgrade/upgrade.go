@@ -1,6 +1,6 @@
 // Package upgrade replaces the zyphron binary with a released one: checksum
 // (and, with cosign, signature) checked before anything on disk changes, the
-// old binary kept as zyphron.prev, then the agent restarted.
+// old binary kept as zyphron.prev, then the agent and the server restarted.
 package upgrade
 
 import (
@@ -66,7 +66,7 @@ func (u *Upgrader) Run(ctx context.Context, version string) error {
 	}
 	if u.Restart != nil {
 		if err := u.Restart(ctx); err != nil {
-			return fmt.Errorf("installed %s, but restarting the agent failed: %w; to roll back: sudo mv %s.prev %s && sudo systemctl restart zyphron-agent",
+			return fmt.Errorf("installed %s, but restarting failed: %w; to roll back: sudo mv %s.prev %s && sudo systemctl restart zyphron-agent && sudo systemctl try-restart zyphron-server",
 				v, err, u.Binary, u.Binary)
 		}
 	}

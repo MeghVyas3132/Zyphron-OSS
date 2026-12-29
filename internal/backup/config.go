@@ -59,7 +59,11 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c := Config{Schedule: "0 3 * * *", TestSchedule: "30 4 * * 0", Keep: Keep{Daily: 7, Weekly: 4, Monthly: 6}}
+	c := Config{Schedule: "0 3 * * *", TestSchedule: "30 4 * * 0", Keep: Keep{Daily: 7, Weekly: 4, Monthly: 6},
+		// Without the master key a restored database cannot be read: only an
+		// explicit "paths: []" leaves it out.
+		Sources: Sources{PostgresContainer: "zyphron-postgres", DBName: "zyphron", DBUser: "zyphron",
+			Paths: []string{"/etc/zyphron", "/var/lib/zyphron/agent"}}}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
@@ -82,7 +86,7 @@ func (c Config) check() error {
 	case c.Target.PasswordFile == "":
 		return errors.New("target.password_file is required")
 	case c.Sources.PostgresContainer == "" || c.Sources.DBName == "" || c.Sources.DBUser == "":
-		return errors.New("sources.postgres_container, db_name and db_user are required")
+		return errors.New("sources.postgres_container, db_name and db_user must not be empty")
 	}
 	seen := map[string]bool{}
 	for _, db := range c.Sources.Databases {

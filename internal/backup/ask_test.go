@@ -444,7 +444,7 @@ func TestChangesAtTheSameTime(t *testing.T) {
 		}
 	}
 	c, err := LoadConfig(s.ManagedPath)
-	if err != nil || len(c.Sources.Databases) != 4 || len(c.Sources.Paths) != 1 || len(c.Sources.Volumes) != 1 {
+	if err != nil || len(c.Sources.Databases) != 4 || len(c.Sources.Paths) != 3 || len(c.Sources.Volumes) != 1 {
 		t.Fatalf("%+v %v", c.Sources, err)
 	}
 	if left, _ := os.ReadDir(filepath.Dir(s.ManagedPath)); len(left) != 1 {
