@@ -52,6 +52,8 @@ type Drills struct {
 	Plan func() *plan.Plan
 	// Busy says in words what a drill must not disturb ("" for nothing).
 	Busy func() string
+	// NoCare: nothing restarts a copy that hangs.
+	NoCare bool
 	// Memory and Pressure read the machine. Nil: not watched.
 	Memory   func() (total, available uint64, err error)
 	Pressure func() (float64, error)
@@ -157,6 +159,9 @@ func (d *Drills) check(q *plan.Drill) error {
 		}
 		if q.Kind == plan.DrillHang && s.Port == 0 {
 			return fmt.Errorf("%s takes no requests, so nobody could tell that it hangs", s.Name)
+		}
+		if q.Kind == plan.DrillHang && d.NoCare {
+			return errors.New("this agent restarts no app (--care=false), so nothing would end the hang")
 		}
 		if q.Kind == plan.DrillHang && s.NoHeal {
 			return fmt.Errorf("Zyphron may not restart %s, so nothing would end the hang", s.Name) //nolint:staticcheck // a name
@@ -481,6 +486,9 @@ func (d *Drills) lose(ctx context.Context, q plan.Drill, s plan.Service, host st
 		}
 		if time.Since(gone) > d.Wait {
 			break
+		}
+		if p := d.Plan(); p != nil && slices.ContainsFunc(p.Services, func(x plan.Service) bool { return x.ID() == s.ID() && x.Candidate != nil }) {
+			return false, fmt.Sprintf("the drill of %s was ended early: a release of it began", s.Name)
 		}
 		if d.ready(ctx, s, name, up) {
 			oks++

@@ -7,6 +7,7 @@
 #   sh install.sh --version main       # the newest change that passed every check, not a release
 #   sh install.sh --profile lite       # deploys images only: no BuildKit, no registry (default: full)
 #   sh install.sh --require-signature  # refuse unsigned releases now and on every agent upgrade (needs cosign)
+#   sh install.sh --prefix ~/bin       # the CLI only, there
 #   sh install.sh --release-url <url>  # a mirror: releases at <url>/<version>/<file>, also used by upgrades
 #
 # Linux (amd64/arm64): installs the binary, the agent's systemd unit and
@@ -19,9 +20,9 @@ REPO="MeghVyas3132/Zyphron-OSS"
 VERSION=""
 DRY_RUN=0
 PREFIX="/usr/local/bin"
-PROFILE="full"
+PROFILE=""
 REQUIRE_SIG=0
-RELEASE_URL="${ZYPHRON_RELEASE_URL:-https://github.com/$REPO/releases/download}"
+RELEASE_URL="${ZYPHRON_RELEASE_URL:-}"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -41,11 +42,23 @@ while [ $# -gt 0 ]; do
     --profile) [ $# -ge 2 ] || die "--profile needs a value"; PROFILE=$2; shift ;;
     --require-signature) REQUIRE_SIG=1 ;;
     --release-url) [ $# -ge 2 ] || die "--release-url needs a value"; RELEASE_URL=${2%/}; shift ;;
-    -h | --help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,17p' "$0"; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
   shift
 done
+
+# What is not given stays as an earlier run set it.
+kept() {
+  [ "$(uname -s)" = Linux ] && [ -e /etc/zyphron ] || return 0
+  if [ -r /etc/zyphron/zyphron.env ]; then cat /etc/zyphron/zyphron.env; else sudo cat /etc/zyphron/zyphron.env 2>/dev/null; fi |
+    sed -n "s/^$1=//p" | tail -n 1
+}
+PROFILE=${PROFILE:-$(kept ZYPHRON_PROFILE)}
+PROFILE=${PROFILE:-full}
+RELEASE_URL=${RELEASE_URL:-$(kept ZYPHRON_RELEASE_URL)}
+RELEASE_URL=${RELEASE_URL:-https://github.com/$REPO/releases/download}
+[ "$(kept ZYPHRON_REQUIRE_SIGNATURE)" != 1 ] || REQUIRE_SIG=1
 
 case "$PROFILE" in
   lite | full) ;;
@@ -153,6 +166,11 @@ if [ "$os" != linux ]; then
   exit 0
 fi
 
+if [ "$PREFIX" != /usr/local/bin ]; then
+  say "done: the zyphron CLI is in $PREFIX. The services run /usr/local/bin/zyphron: leave --prefix out to set up a server."
+  exit 0
+fi
+
 # 6. Host setup (Linux).
 if ! command -v docker >/dev/null 2>&1; then
   say "warning: Docker Engine is not installed. Install it (https://docs.docker.com/engine/install/) before starting the agent."
@@ -203,9 +221,10 @@ run $sudo systemd-tmpfiles --create /etc/tmpfiles.d/zyphron.conf
 # AppArmor (Ubuntu 23.10+) get a profile that allows it, and BuildKit runs under it.
 # AppArmor before 4.0 (Ubuntu 22.04, Debian 12) restricts none and cannot read the
 # profile; one that v0.2.1 left there would make every later reload fail.
-if [ "$PROFILE" = full ] && [ "$DRY_RUN" -eq 0 ] && [ ! -e /etc/apparmor.d/abi/4.0 ]; then
+# The lite profile has no BuildKit; it gets this too, so that it can become a full one.
+if [ "$DRY_RUN" -eq 0 ] && [ ! -e /etc/apparmor.d/abi/4.0 ]; then
   $sudo rm -f /etc/apparmor.d/zyphron-buildkit
-elif [ "$PROFILE" = full ] && { [ "$DRY_RUN" -eq 1 ] || [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = "Y" ]; }; then
+elif [ "$DRY_RUN" -eq 1 ] || [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = "Y" ]; then
   run $sudo install -m 0644 "$tmp/deploy/apparmor/zyphron-buildkit" /etc/apparmor.d/zyphron-buildkit
   run $sudo apparmor_parser -r /etc/apparmor.d/zyphron-buildkit
   run $sudo sed -i 's/apparmor=unconfined/apparmor=zyphron-buildkit/' /etc/zyphron/system.yaml

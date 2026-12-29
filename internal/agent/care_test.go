@@ -343,3 +343,46 @@ func TestTheOwnerCleansTheDisk(t *testing.T) {
 		t.Fatalf("%v, %d left", h.removed, len(h.images))
 	}
 }
+
+// One broken copy of two is no outage: visitors are served.
+func TestCareOneBrokenCopyIsNoOutage(t *testing.T) {
+	w := newWard(t, svc("web", 2), svc("api", 1))
+	w.pass(time.Minute)
+	w.codes["shop-web-r1-2"] = 500
+	w.want(w.pass(30*time.Minute), "care.restarted shop-web", "care.restarted shop-web", "care.restarted shop-web", "copy_down shop-web", "care.gave_up shop-web")
+	w.codes["shop-web-r1-1"] = 500 // now nobody is
+	if got := w.pass(3 * time.Minute); got[0] != "service_down shop-web" {
+		t.Fatal(got)
+	}
+	delete(w.codes, "shop-web-r1-1")
+	if got := w.pass(5 * time.Minute); !slices.Contains(got, "service_down.resolved shop-web") || slices.Contains(got, "copy_down.resolved shop-web") {
+		t.Fatal(got)
+	}
+	delete(w.codes, "shop-web-r1-2")
+	w.want(w.pass(5*time.Minute), "copy_down.resolved shop-web")
+}
+
+// Copies that hang together all get their restarts, not the first three only.
+func TestCareRestartsEveryHungCopy(t *testing.T) {
+	w := newWard(t, svc("web", 6), svc("api", 1))
+	w.pass(time.Minute)
+	for i := 1; i <= 6; i++ {
+		w.codes[fmt.Sprintf("shop-web-r1-%d", i)] = 500
+	}
+	w.rt.OnRestart(func(string) { delete(w.codes, strings.TrimPrefix(w.rt.Calls[len(w.rt.Calls)-1], "restart ")) })
+	got := w.pass(10 * time.Minute)
+	if w.restarts() != 6 || slices.Contains(got, "care.gave_up shop-web") || !slices.Contains(got, "service_down.resolved shop-web") {
+		t.Fatalf("%d restarts, %v", w.restarts(), got)
+	}
+}
+
+// Nobody asks any more: that is no proof that the errors are gone.
+func TestCareErrorsStayOpenWithoutVisitors(t *testing.T) {
+	w := newWard(t, svc("web", 1))
+	w.stats = metrics.Stats{Requests: 400, ErrorRate: 1}
+	w.want(w.pass(15*time.Minute), "errors_high shop-web")
+	w.stats = metrics.Stats{}
+	w.want(w.pass(15 * time.Minute))
+	w.stats = metrics.Stats{Requests: 3}
+	w.want(w.pass(time.Minute), "errors_high.resolved shop-web")
+}

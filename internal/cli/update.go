@@ -188,6 +188,10 @@ func updateHost(ctx context.Context, dir string) error {
 			log.Error("Caddy was not replaced", "err", err) // the agent tells the owner
 		}
 	}
+	// Asked for while Caddy was being replaced: systemd starts this again.
+	if next, err := upgrade.Request(dir); err == nil && next.Version != "" {
+		return fmt.Errorf("%s was asked for meanwhile", next.Version)
+	}
 	return upgrade.RemoveUnit(ctx, dir)
 }
 

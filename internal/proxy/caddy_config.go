@@ -34,6 +34,9 @@ type Options struct {
 	// Cloudflare-proxied, Caddy takes the client's address from
 	// CF-Connecting-IP on requests from them (and only from them).
 	CloudflareRanges []string
+	// Proxies are the addresses of a proxy in front of this Caddy: what it says
+	// of the client's address and of https is believed.
+	Proxies []string
 	// InternalListen, when set (e.g. ":7800", published on the host's
 	// loopback), serves the Internal route there for the agent, host or not.
 	InternalListen string
@@ -72,10 +75,16 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 		if len(r.Hosts) == 0 {
 			return nil, fmt.Errorf("route %d has no hosts", i)
 		}
-		if len(r.Upstreams) == 0 {
+		if len(r.Upstreams) == 0 && !r.Down {
 			return nil, fmt.Errorf("route %d (%s) has no upstreams", i, r.Hosts[0])
 		}
-		proxy := proxyHandler(r.Upstreams, r.HTTP, upstreamAddr)
+		var proxy map[string]any
+		if len(r.Upstreams) > 0 {
+			proxy = proxyHandler(r.Upstreams, r.HTTP, upstreamAddr)
+		} else {
+			proxy = map[string]any{"handler": "static_response", "status_code": 503, "body": "This site is starting again. Try once more in a moment.\n",
+				"headers": map[string][]string{"Retry-After": {"10"}, "Cache-Control": {"no-store"}}}
+		}
 		handlers := httpHandlers(r.HTTP)
 		logged := func(proxy map[string]any) []any {
 			if !o.AccessLog {
@@ -107,6 +116,16 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 	if len(o.CloudflareRanges) > 0 && slices.ContainsFunc(routes, func(r plan.Route) bool { return r.Cloudflare }) {
 		server["trusted_proxies"] = map[string]any{"source": "static", "ranges": o.CloudflareRanges}
 		server["client_ip_headers"] = []string{"CF-Connecting-IP"}
+	}
+	if len(o.Proxies) > 0 {
+		headers := []string{"X-Forwarded-For"}
+		ranges := slices.Clone(o.Proxies)
+		if t, ok := server["trusted_proxies"].(map[string]any); ok {
+			ranges = append(ranges, t["ranges"].([]string)...)
+			headers = append([]string{"CF-Connecting-IP"}, headers...)
+		}
+		server["trusted_proxies"] = map[string]any{"source": "static", "ranges": ranges}
+		server["client_ip_headers"] = headers
 	}
 	servers := map[string]any{"zyphron": server}
 	if o.InternalListen != "" && internal != nil {

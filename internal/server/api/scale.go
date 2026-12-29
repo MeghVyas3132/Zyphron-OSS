@@ -82,7 +82,7 @@ func (s *server) scale(ctx context.Context, now time.Time) error {
 			}
 			stuck := "" // why it cannot grow
 			switch {
-			case svc.Candidate != nil || is(id, "incident.service_down"):
+			case svc.Candidate != nil || is(id, "incident.service_down") || is(id, "incident.copy_down"):
 				continue // a release or the caretaker is at work; their numbers mislead
 			case l.Copies > l.Min && s.allocMB > 0 && compile.Room(snap, s.allocMB, s.pub.base) != nil:
 				to, why = l.Copies-1, "another app may need its memory" // it was only lent

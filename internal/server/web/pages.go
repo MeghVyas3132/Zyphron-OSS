@@ -172,7 +172,7 @@ var kindNames = map[string]string{
 	"backup.failed": "Backup failed", "backup.test_failed": "Backup test failed",
 	domains.KindVerified: "Domain verified", domains.KindFailing: "Domain failing", domains.KindUnrouted: "Domain unrouted",
 	"preview.closed": "Preview removed", "preview.evicted": "Preview replaced",
-	"incident.service_down": "Not answering", "incident.errors_high": "Too many server errors",
+	"incident.service_down": "Not answering", "incident.copy_down": "A copy is broken", "incident.errors_high": "Too many server errors",
 	"incident.docker_down": "Docker unreachable", "incident.edge_down": "No app reachable", "incident.server_off": "Server was off", "incident.component_down": "Part of Zyphron down",
 	"care.restarted": "Copy restarted", "care.gave_up": "Restarts did not help", "care.cleaned": "Old images removed",
 	"host.disk_filling": "Disk filling up", "host.inodes_low": "Room for files low", "host.reboot_needed": "Restart needed",

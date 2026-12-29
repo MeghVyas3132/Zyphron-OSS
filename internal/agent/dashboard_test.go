@@ -83,12 +83,12 @@ func TestDashboardRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"dial":"unix//run/x.sock"`, `"www.zyphron.example"`, `"zyphron.example"`, "308"} {
+	for _, want := range []string{`"dial":"unix//run/x.sock"`, `"www.zyphron.example"`, `"zyphron.example"`, "308", `"/v1/agent/*"`} {
 		if !strings.Contains(string(cfg), want) {
 			t.Errorf("no %s in %s", want, cfg)
 		}
 	}
-	if r := dashboardRoute(plan.Dashboard{Host: "zyphron.example"}); r.HTTP != nil || len(r.Hosts) != 1 {
+	if r := dashboardRoute(plan.Dashboard{Host: "zyphron.example"}); r.HTTP == nil || len(r.HTTP.Redirects) != 0 || len(r.Hosts) != 1 {
 		t.Fatalf("%+v", r)
 	}
 }

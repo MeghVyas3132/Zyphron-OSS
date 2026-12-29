@@ -50,8 +50,15 @@ type Upgrader struct {
 // Run installs version (with or without its leading v).
 func (u *Upgrader) Run(ctx context.Context, version string) error {
 	v := strings.TrimPrefix(version, "v")
-	bin, err := u.Fetch(ctx, Build{Version: v, Dir: "v" + v})
+	b := Build{Version: v, Dir: "v" + v}
+	if strings.Contains(v, "-main.") { // only the newest build of main is kept
+		b.Dir = mainDir
+	}
+	bin, err := u.Fetch(ctx, b)
 	if err != nil {
+		if b.Dir == mainDir {
+			return fmt.Errorf("%w (only the newest build of main can be installed)", err)
+		}
 		return err
 	}
 	if err := u.swap(bin); err != nil {
@@ -181,6 +188,10 @@ func binaryIn(arc []byte) ([]byte, error) {
 // .prev and renames the new one into place (same directory: atomic).
 func (u *Upgrader) swap(bin []byte) error {
 	dir := filepath.Dir(u.Binary)
+	old, err := os.ReadFile(u.Binary)
+	if err == nil && bytes.Equal(old, bin) {
+		return nil // the one before it stays what it was
+	}
 	tmp := filepath.Join(dir, ".zyphron.new")
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755) //nolint:gosec // an executable
 	if err != nil {
@@ -197,15 +208,24 @@ func (u *Upgrader) swap(bin []byte) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	prev := u.Binary + ".prev"
-	if err := os.Rename(u.Binary, prev); err != nil {
+	// At no time is there no binary: a power cut would leave the machine
+	// without an agent.
+	keep := filepath.Join(dir, ".zyphron.prev")
+	_ = os.Remove(keep)
+	err = os.Link(u.Binary, keep)
+	if err == nil {
+		err = os.Rename(keep, u.Binary+".prev")
+	}
+	if err == nil {
+		err = os.Rename(tmp, u.Binary)
+	}
+	if err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, u.Binary); err != nil {
-		_ = os.Rename(prev, u.Binary)
-		_ = os.Remove(tmp)
-		return err
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
 	return nil
 }

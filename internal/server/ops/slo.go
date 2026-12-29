@@ -115,7 +115,7 @@ func (s SLO) Pace(troubled bool) Pace {
 // Troubled reports whether service has an open problem that a release may fix.
 func Troubled(open []compile.StoredEvent, service string) bool {
 	return slices.ContainsFunc(open, func(e compile.StoredEvent) bool {
-		return e.Service == service && slices.Contains([]string{"incident.service_down", "incident.errors_high", KindBurn, release.KindStableUnhealthy}, e.Kind)
+		return e.Service == service && slices.Contains([]string{"incident.service_down", "incident.copy_down", "incident.errors_high", KindBurn, release.KindStableUnhealthy}, e.Kind)
 	})
 }
 

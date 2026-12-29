@@ -366,6 +366,7 @@ func (p *pass) ensureRange(v plan.Version, from, to int) error {
 		}
 		if o, ok := p.have[c.Name]; ok {
 			if !o.Running {
+				delete(p.m.bg, "stop "+o.ID) // of the last time it ran
 				if err := p.m.RT.Start(p.ctx, o.ID); err != nil {
 					errs = append(errs, err)
 					continue

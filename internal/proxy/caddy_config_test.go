@@ -498,3 +498,19 @@ func TestAPathsHeaderWinsOverTheServices(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// Behind another proxy, an app must hear of https and of the client's address.
+func TestBehindAnotherProxy(t *testing.T) {
+	r := []plan.Route{{Hosts: []string{"a.example.test"}, Cloudflare: true, Upstreams: []plan.Upstream{{Service: "a", Port: 80, Weight: 1}}}}
+	b, err := BuildConfig(r, func(string, int) string { return "a:80" }, Options{Proxies: []string{"172.16.0.0/12"}, CloudflareRanges: []string{"173.245.48.0/20"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"client_ip_headers":["CF-Connecting-IP","X-Forwarded-For"]`; !strings.Contains(string(b), want) || !strings.Contains(string(b), `["172.16.0.0/12","173.245.48.0/20"]`) {
+		t.Fatal(string(b))
+	}
+	b, err = BuildConfig([]plan.Route{{Hosts: []string{"a.example.test"}, Down: true}}, nil, Options{})
+	if err != nil || !strings.Contains(string(b), `"status_code":503`) {
+		t.Fatal(string(b), err)
+	}
+}

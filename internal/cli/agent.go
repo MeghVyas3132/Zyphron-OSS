@@ -88,7 +88,7 @@ func newAgentCmd() *cobra.Command {
 						}
 						return fmt.Sprintf("%s:%d", s, p)
 					},
-					Options: proxy.Options{AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
+					Options: proxy.Options{Proxies: inFront(autoHTTPS, askListen), AdminListen: caddyListen, HTTPPort: httpPort, HTTPSPort: httpsPort,
 						AutoHTTPS: autoHTTPS, ACME: acme, CloudflareRanges: cloudflareRanges(), InternalListen: internalListen, AskListen: askListen, AccessLog: true, AccessLogFile: accessLog, ProbeListen: caddyProbeListen},
 				}
 				if serverSocket != "" {
@@ -232,4 +232,14 @@ func edgeNetwork(system plan.Plan) string {
 		}
 	}
 	return ""
+}
+
+// inFront are the addresses of the proxy that ends TLS for this Caddy, which
+// then has no certificates of its own and answers which it may get: a container
+// on one of Docker's networks (deploy/staging).
+func inFront(autoHTTPS bool, askListen string) []string {
+	if autoHTTPS || askListen == "" {
+		return nil
+	}
+	return []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fd00::/8"}
 }

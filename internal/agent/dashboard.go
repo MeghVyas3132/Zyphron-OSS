@@ -22,11 +22,13 @@ const DashboardUpstream = "zyphron-dashboard"
 // dashboardRoute is the route of the dashboard's own address. It goes last: a
 // service or the owner's own route with the same host comes before it.
 func dashboardRoute(d plan.Dashboard) plan.Route {
-	r := plan.Route{Hosts: []string{d.Host}, Upstreams: []plan.Upstream{{Service: DashboardUpstream, Port: 1, Weight: 1}}}
+	r := plan.Route{Hosts: []string{d.Host}, Upstreams: []plan.Upstream{{Service: DashboardUpstream, Port: 1, Weight: 1}},
+		// The agent asks the server itself, on this machine: nobody else has to.
+		HTTP: &plan.HTTPRules{Paths: []plan.PathRule{{Path: "/v1/agent/*", Status: 404}}}}
 	if d.WWW {
 		www := "www." + d.Host
 		r.Hosts = append(r.Hosts, www)
-		r.HTTP = &plan.HTTPRules{Redirects: []plan.Redirect{{From: www + "/*", To: "https://" + d.Host + "/*", Status: 308}}}
+		r.HTTP.Redirects = []plan.Redirect{{From: www + "/*", To: "https://" + d.Host + "/*", Status: 308}}
 	}
 	return r
 }

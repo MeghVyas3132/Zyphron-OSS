@@ -24,6 +24,8 @@ PrivateTmp=true
 NoNewPrivileges=true
 ReadWritePaths=/var/lib/zyphron /run/zyphron
 StateDirectory=zyphron
+# Backups' settings and, while a pipeline runs, private source code.
+StateDirectoryMode=0700
 RuntimeDirectory=zyphron
 RuntimeDirectoryPreserve=yes
 ConfigurationDirectory=zyphron

@@ -148,7 +148,7 @@ func (d *Docker) Create(ctx context.Context, c plan.Container, labels map[string
 	}
 	if c.Health != nil {
 		cfg.Healthcheck = &container.HealthConfig{
-			Test:     c.Health.Cmd,
+			Test:     healthTest(c.Health.Cmd),
 			Interval: time.Duration(c.Health.IntervalS) * time.Second,
 			Timeout:  time.Duration(c.Health.TimeoutS) * time.Second,
 			Retries:  c.Health.Retries,
@@ -544,4 +544,13 @@ func (d *Docker) DataRoot(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return res.Info.DockerRootDir, nil
+}
+
+// healthTest is a health check's command as Docker wants it: it runs none that
+// does not begin with one of its words, and does not say so.
+func healthTest(cmd []string) []string {
+	if len(cmd) == 0 || cmd[0] == "CMD" || cmd[0] == "CMD-SHELL" || cmd[0] == "NONE" {
+		return cmd
+	}
+	return append([]string{"CMD"}, cmd...)
 }

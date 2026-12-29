@@ -172,6 +172,8 @@ type Route struct {
 	// Internal marks Zyphron's own server's route: Caddy also serves it on the
 	// agent's internal listener, so the agent follows the blue-green switch.
 	Internal bool `json:"internal,omitempty"`
+	// Down is set by the agent: nothing of it runs, so Caddy answers 503.
+	Down bool `json:"down,omitempty"`
 	// HTTP are the header rules and redirects of the route's service.
 	HTTP *HTTPRules `json:"http,omitempty"`
 }

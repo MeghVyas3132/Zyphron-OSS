@@ -197,7 +197,8 @@ Planned: one command for all of it.
 
 - Root-equivalent access (Docker socket) only in the agent; the server and CI
   containers never get the socket.
-- Agent API on a Unix socket or loopback only.
+- Agent API on a Unix socket or loopback only: the dashboard's address answers
+  404 for it.
 - Public ports: 22 (keys only), 80, 443.
 - Passkey login for the single owner (user verification required, bound to the
   dashboard's address); sessions end after 7 idle days or 30 in all. The first

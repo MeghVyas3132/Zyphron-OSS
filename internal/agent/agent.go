@@ -529,11 +529,28 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		return ""
 	}
+	out := &outbox{queue: queue.Put, log: log}
+	var crons *cronRunner
+	if cfg.Jobs != nil {
+		crons = newCronRunner(cfg.Jobs, out.put, time.Now())
+		crons.keepIn(filepath.Dir(cfg.StatePath))
+	}
 	busyOrDrill := func() string {
 		if cfg.Drills != nil && cfg.Drills.Running() {
 			return "a drill is going on"
 		}
+		if key := crons.busy(); key != "" {
+			return "the cron job " + key + " is running"
+		}
 		return busyWith()
+	}
+	if cfg.Reboot != nil && cfg.Reboot.Serves == nil {
+		cfg.Reboot.Serves = func(service, rel string) bool {
+			svcs := cronServices.Load()
+			return svcs == nil || slices.ContainsFunc(*svcs, func(s plan.Service) bool {
+				return s.ID() == service && s.Stable != nil && s.Stable.ReleaseID == rel
+			})
+		}
 	}
 	if cfg.Reboot != nil && cfg.Reboot.Busy == nil {
 		cfg.Reboot.Busy = busyOrDrill
@@ -548,11 +565,8 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if dr := cfg.Drills; dr != nil {
 		dr.RT, dr.Probe, dr.Stats, dr.Log, dr.Plan, dr.Busy = cfg.Runtime, cfg.Probe, stats, log, running.Load, busyWith
-		dr.Put = func(evs []release.Event) {
-			if err := queue.Put(evs); err != nil {
-				log.Error("queue events", "err", err)
-			}
-		}
+		dr.Put = func(evs []release.Event) { _ = out.put(evs) }
+		dr.NoCare = cfg.Care == nil
 		drillsDone := make(chan struct{})
 		defer func() { <-drillsDone }() // a frozen copy is woken first
 		go func() {
@@ -566,16 +580,12 @@ func Run(ctx context.Context, cfg Config) error {
 		cronServices.Store(&svcs)
 	}
 	if cfg.Jobs != nil {
-		crons := newCronRunner(cfg.Jobs, queue.Put, time.Now())
-		crons.path = filepath.Join(filepath.Dir(cfg.StatePath), "cron.json")
-		if err := loadJSON(crons.path, &crons.failing); err != nil || crons.failing == nil {
-			crons.failing = map[string]bool{}
-		}
 		cronDone := make(chan struct{})
 		defer func() { <-cronDone }()
 		go func() {
 			defer close(cronDone)
 			defer crons.wait() // a cancelled ctx stops the jobs
+			crons.sweep(ctx, cfg.Runtime)
 			t := time.NewTicker(10 * time.Second)
 			defer t.Stop()
 			for {
@@ -606,9 +616,7 @@ func Run(ctx context.Context, cfg Config) error {
 				for _, e := range evs {
 					log.Warn("caretaker", "service", e.Service, "kind", e.Kind, "message", e.Message)
 				}
-				if err := queue.Put(emailNow(ctx, evs, cfg.Mail, urgent)); err != nil {
-					log.Error("queue events", "err", err)
-				}
+				_ = out.put(emailNow(ctx, evs, cfg.Mail, urgent))
 			})
 		}()
 	}
@@ -654,32 +662,24 @@ func Run(ctx context.Context, cfg Config) error {
 				for _, e := range evs {
 					log.Warn("host", "kind", e.Kind, "message", e.Message)
 				}
-				if err := queue.Put(evs); err != nil {
-					log.Error("queue events", "err", err)
-				}
+				_ = out.put(emailNow(ctx, evs, cfg.Mail, urgent))
 			}
 			if cfg.Presence != nil { // before Reboot, which forgets that it was planned
-				if err := queue.Put(cfg.Presence.Tick()); err != nil {
-					log.Error("queue events", "err", err)
-				}
+				_ = out.put(cfg.Presence.Tick())
 			}
 			if cfg.Reboot != nil {
 				evs := cfg.Reboot.Tick(ctx)
 				for _, e := range evs {
 					log.Warn("host", "kind", e.Kind, "message", e.Message)
 				}
-				if err := queue.Put(evs); err != nil {
-					log.Error("queue events", "err", err)
-				}
+				_ = out.put(evs)
 			}
 			if cfg.Updates != nil {
 				evs := cfg.Updates.Tick(ctx)
 				for _, e := range evs {
 					log.Warn("host", "kind", e.Kind, "message", e.Message)
 				}
-				if err := queue.Put(evs); err != nil {
-					log.Error("queue events", "err", err)
-				}
+				_ = out.put(evs)
 			}
 			if cfg.Clean != nil && have {
 				low := cfg.Pressure != nil && cfg.Pressure.DiskFilling()
@@ -691,9 +691,7 @@ func Run(ctx context.Context, cfg Config) error {
 				for _, e := range evs {
 					log.Info("cleaned", "message", e.Message)
 				}
-				if err := queue.Put(evs); err != nil {
-					log.Error("queue events", "err", err)
-				}
+				_ = out.put(evs)
 			}
 			if cfg.Ballast != nil && cfg.Pressure != nil {
 				if err := cfg.Ballast.Tick(ctx, cfg.Pressure.Host); err != nil {
@@ -712,9 +710,7 @@ func Run(ctx context.Context, cfg Config) error {
 				}
 				// Off the loop: a handshake per host can take a while.
 				go func(hosts []string) {
-					if err := queue.Put(cfg.Certs.Check(ctx, hosts)); err != nil {
-						log.Error("queue events", "err", err)
-					}
+					_ = out.put(cfg.Certs.Check(ctx, hosts))
 				}(hosts)
 			}
 		case st, ok := <-starts:
@@ -735,9 +731,7 @@ func Run(ctx context.Context, cfg Config) error {
 				cfg.Usage.Killed(k.ID)
 			}
 			if have {
-				if err := queue.Put(oom.Kill(ctx, current, k.Service, k.At)); err != nil {
-					log.Error("queue events", "err", err)
-				}
+				_ = out.put(oom.Kill(ctx, current, k.Service, k.At))
 			}
 		}
 	}
@@ -835,7 +829,8 @@ func (r *pollRecord) by(release string, since time.Time) bool {
 // self-deploy keeper counts only a poll begun after its switch and answered
 // by the new server.
 func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), lastRev *atomic.Int64, polled *pollRecord, out chan<- plan.Plan) {
-	backoff := cfg.RetryMin
+	backoff, refused := cfg.RetryMin, cfg.RetryMin
+	var sent int64
 	warnedNoToken := false
 	for ctx.Err() == nil {
 		c, ok := client()
@@ -880,10 +875,15 @@ func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), la
 		case <-ctx.Done():
 			return
 		}
-		if p.Revision <= after || p.Validate() != nil {
-			// The server keeps offering something we will not take; don't spin.
-			sleep(ctx, cfg.RetryMin)
+		if p.Revision <= after || p.Revision == sent || p.Validate() != nil {
+			// The server keeps offering something we will not take, or cannot
+			// store (the disk is full); don't spin.
+			sleep(ctx, refused)
+			refused = min(refused*2, cfg.RetryMax)
+		} else {
+			refused = cfg.RetryMin
 		}
+		sent = p.Revision
 	}
 }
 
@@ -901,8 +901,8 @@ func routesHash(r []plan.Route) [32]byte {
 
 // effectiveRoutes expands routes that name plan services into the running
 // version containers with the release machine's weights. A route left with no
-// upstream (a first deploy still starting) is left out rather than failing the
-// whole proxy config.
+// upstream is left out while its first deploy starts, rather than failing the
+// whole proxy config; one that served before answers 503.
 func effectiveRoutes(ctx context.Context, rt runtime.Runtime, p plan.Plan, weights map[string]map[string]int, warm *warming) ([]plan.Route, error) {
 	if len(p.Services) == 0 {
 		return p.Routes, nil
@@ -925,14 +925,27 @@ func effectiveRoutes(ctx context.Context, rt runtime.Runtime, p plan.Plan, weigh
 		warm.leaveOut(ctx, services, obs, running)
 	}
 	out := make([]plan.Route, 0, len(p.Routes))
-	for _, r := range p.Routes {
+	for i, r := range p.Routes {
 		r.Upstreams = expandUpstreams(r, services, running, weights)
-		if len(r.Upstreams) > 0 {
+		if len(r.Upstreams) == 0 && slices.ContainsFunc(p.Routes[i].Upstreams, func(u plan.Upstream) bool { return serves(weights[u.Service]) }) {
+			r.Down = true // it had visitors: they get a 503, not "no such site"
+		}
+		if len(r.Upstreams) > 0 || r.Down {
 			r.HTTP = expandPaths(r.HTTP, services, running, weights)
 			out = append(out, r)
 		}
 	}
 	return out, nil
+}
+
+// serves reports whether a version with these weights had visitors.
+func serves(weights map[string]int) bool {
+	for _, w := range weights {
+		if w > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // removeOrphanVersions removes the version containers of services no longer in
