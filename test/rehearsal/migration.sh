@@ -118,7 +118,16 @@ services:
 networks: {edge: {external: true}}
 CF
   done
-  for s in shop blog store edge; do docker compose --project-directory /srv/$s up -d --quiet-pull 2>&1 | grep -i error || true; done
+  for s in shop blog store edge; do
+    # The machine may hold port 443 for a moment, before anything of ours runs.
+    for _ in 1 2 3 4 5 6; do
+      docker compose --project-directory /srv/$s up -d --quiet-pull >$work/up.log 2>&1 && continue 2
+      grep -i error $work/up.log || true
+      sleep 5
+    done
+    ss -Hltnup '( sport = :80 or sport = :443 )' >&2
+    fail "the old project $s does not start"
+  done
   # This host trusts the authority, as it trusts Let's Encrypt.
   local ip
   ip=$(docker inspect -f '{{.NetworkSettings.Networks.edge.IPAddress}}' pebble)
