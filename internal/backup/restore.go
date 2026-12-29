@@ -2,6 +2,7 @@ package backup
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ type Restore struct {
 	Snapshot  string // a snapshot id; "" is the latest
 	Into      string // the database to create or fill; "" makes <db>_restored_<time>
 	Container string // the Postgres container; "" is the one it was backed up from
+	User      string // its superuser; "" is the one the backup was made as
 }
 
 // pgName is what a restore accepts as a database name: it needs no quoting.
@@ -48,12 +50,9 @@ const tables = "select count(*) from information_schema.tables where table_schem
 // owner checks the restored one and switches over. A restore that fails leaves
 // nothing behind.
 func RestoreDatabase(ctx context.Context, d runtime.Execer, t Target, srcs Sources, r Restore) (string, error) {
-	src, err := srcs.find(r.Name)
+	src, err := r.source(ctx, d, srcs)
 	if err != nil {
 		return "", err
-	}
-	if r.Container != "" {
-		src.container = r.Container
 	}
 	into := r.Into
 	if into == "" {
@@ -113,19 +112,41 @@ func RestoreDatabase(ctx context.Context, d runtime.Execer, t Target, srcs Sourc
 	return into, nil
 }
 
-// find is the source called name.
-func (s Sources) find(name string) (dbSource, error) {
-	if name == "zyphron" {
-		return zyphronSource(s), nil
+// source is the database r names. One that is not in the settings, because it was
+// left out or was backed up on another server, can be restored too: into the
+// Postgres that runs here under the same name, or the one r names.
+func (r Restore) source(ctx context.Context, d runtime.Execer, srcs Sources) (dbSource, error) {
+	src, names := dbSource{}, []string{"zyphron"}
+	if r.Name == "zyphron" {
+		src = zyphronSource(srcs)
 	}
-	names := []string{"zyphron"}
-	for _, db := range s.Databases {
-		if db.Name == name {
-			return db.source(), nil
+	dbs := srcs.Databases
+	if !slices.ContainsFunc(dbs, func(db Database) bool { return db.Name == r.Name }) && src.tag == "" {
+		here, _, err := found(ctx, d, Config{Sources: srcs})
+		if err != nil && len(here) == 0 {
+			return src, fmt.Errorf("look for %s: %w", r.Name, err)
+		}
+		dbs = slices.Concat(dbs, here)
+	}
+	user := "postgres"
+	for _, db := range dbs {
+		if db.Name == r.Name {
+			src = db.source()
+		}
+		if db.Container == r.Container {
+			user = db.User
 		}
 		names = append(names, db.Name)
 	}
-	return dbSource{}, fmt.Errorf("no database %q in the backup settings (there are: %s)", name, strings.Join(names, ", "))
+	if src.tag == "" && r.Container != "" && dbLabel.MatchString(r.Name) {
+		src = Database{Name: r.Name, Container: r.Container, DB: r.Name, User: user}.source()
+	}
+	if src.tag == "" {
+		return src, fmt.Errorf("no database %q is backed up or runs here (there are: %s). Start its Postgres first, or restore it into another: zyphron backup restore %s --container <name>",
+			r.Name, strings.Join(names, ", "), r.Name)
+	}
+	src.container, src.user = cmp.Or(r.Container, src.container), cmp.Or(r.User, src.user)
+	return src, nil
 }
 
 // pick finds the snapshot id (or a prefix; "" is the latest) with tag, so a

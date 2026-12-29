@@ -655,7 +655,8 @@ name networks that an older agent does not create.
 
 **From the dashboard.** Open *Backups*, give the address of an S3 bucket and its
 keys (or a folder, such as a mounted disk), and Zyphron does the rest: it finds the
-Postgres databases, volumes and writable folders of the containers that run,
+Postgres databases (every one in a server that has tables), volumes and writable
+folders of the containers that run,
 backs all of them up at once and then every night, and tests a restore now and
 every week. The page says when something new is not backed up. Another kind of
 database (MySQL, MongoDB, Redis) is copied as files while it runs, which may not
@@ -746,7 +747,10 @@ sudo zyphron backup restore-files /root/restored   # src/<path> and volumes/<nam
 
 A restore never touches the live database: it fills a new one next to it, in
 the same Postgres, and refuses one that has tables. If it fails, nothing is
-left behind. Check the restored database, then switch, with the app stopped:
+left behind. A database you left out of the backups since, or that another
+server backed up, goes into the Postgres that runs here under the same name; if
+there is none, say which one: `zyphron backup restore shop --container <name>`.
+Check the restored database, then switch, with the app stopped:
 
 ```sql
 -- in psql, connected to the database "postgres"
