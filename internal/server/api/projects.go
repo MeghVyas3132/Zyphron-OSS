@@ -306,8 +306,21 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "unknown field "+strconv.Quote(k))
 			return
 		}
-		if k == "http" {
-			cfg.HTTP = nil // the rules are replaced as a whole
+		// Lists and rules are replaced as a whole: decoding into the old ones would
+		// keep what a new entry leaves out (read_only, timezone, timeout).
+		switch k {
+		case "http":
+			cfg.HTTP = nil
+		case "volumes":
+			cfg.Volumes = nil
+		case "cron":
+			cfg.Cron = nil
+		case "command":
+			cfg.Command = nil
+		case "release_command":
+			cfg.ReleaseCommand = nil
+		case "networks":
+			cfg.Networks = nil
 		}
 		if err := json.Unmarshal(v, dst); err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("%s: %v", k, err))
