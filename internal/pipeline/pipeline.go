@@ -297,7 +297,7 @@ func (r *Runner) run(ctx context.Context, id string, req Request) string {
 	_ = r.Store.SetSHA(bk, id, sha)
 	cur.SHA = sha
 	_, _ = fmt.Fprintf(logTo(StepCheckout), "=> checked out %s at %s\n", req.Ref, sha)
-	spec, err := build.Detect(dir)
+	spec, err := build.Detect(dir, req.Service)
 	if err != nil {
 		return failed(StepCheckout, err)
 	}

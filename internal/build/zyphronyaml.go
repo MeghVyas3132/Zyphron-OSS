@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"slices"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -16,7 +19,7 @@ const ConfigFile = "zyphron.yaml"
 // Config is zyphron.yaml. Unknown keys are an error.
 type Config struct {
 	Name     string                   `yaml:"name"`
-	Services map[string]ServiceConfig `yaml:"services"`
+	Services map[string]ServiceConfig `yaml:"services"` // by their names in Zyphron
 	Tests    []TestConfig             `yaml:"tests"`
 	Preview  PreviewConfig            `yaml:"preview"`
 }
@@ -81,13 +84,17 @@ func LoadConfig(dir string) (*Config, error) {
 	return &c, nil
 }
 
-// service picks the service a single-service build describes: the only one, or "web".
-func (c *Config) service() (ServiceConfig, bool) {
-	if len(c.Services) == 1 {
-		for _, s := range c.Services {
-			return s, true
-		}
+// service picks what the file says about service name. A file with one service
+// describes whatever is built from the repository.
+func (c *Config) service(name string) (ServiceConfig, error) {
+	if s, ok := c.Services[name]; ok || len(c.Services) == 0 {
+		return s, nil
 	}
-	s, ok := c.Services["web"]
-	return s, ok
+	names := slices.Sorted(maps.Keys(c.Services))
+	if len(names) == 1 {
+		return c.Services[names[0]], nil
+	}
+	// Building another service's image would put it online in this one's place.
+	return ServiceConfig{}, fmt.Errorf("%s describes the services %s, but not %s, which this run builds: add it there", ConfigFile,
+		strings.Join(names, ", "), name)
 }

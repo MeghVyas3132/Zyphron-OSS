@@ -54,7 +54,7 @@ func generated(t *testing.T, s Spec, framework string, port int, want ...string)
 
 func detect(t *testing.T, files map[string]string) Spec {
 	t.Helper()
-	s, err := Detect(tree(t, files))
+	s, err := Detect(tree(t, files), "web")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,5 +200,44 @@ func TestNoTestsWarns(t *testing.T) {
 	s := detect(t, map[string]string{"package.json": `{"scripts":{"start":"node a.js"},"dependencies":{"express":"4"}}`})
 	if len(s.Tests) != 0 || !slices.ContainsFunc(s.Warnings, func(w string) bool { return strings.Contains(w, "no tests") }) {
 		t.Fatalf("tests %v, warnings %v", s.Tests, s.Warnings)
+	}
+}
+
+// What detection cannot work out does not matter when the repository says how
+// it is built, but its tests still run.
+func TestDockerfileNeedsNoFrameworkRule(t *testing.T) {
+	files := map[string]string{"requirements.txt": "django\n", "manage.py": "", "src/mysite/wsgi.py": "", "tests/test_x.py": ""}
+	if _, err := Detect(tree(t, files), "web"); err == nil || !strings.Contains(err.Error(), "wsgi.py") {
+		t.Fatalf("without a Dockerfile: %v", err)
+	}
+	files["Dockerfile"] = "FROM python:3.13-slim\n"
+	if s := detect(t, files); s.Kind != KindDockerfile || len(s.Tests) != 1 {
+		t.Fatalf("%+v", s)
+	}
+	s := detect(t, map[string]string{"Dockerfile": "FROM node:24\n", "package.json": "{"})
+	if s.Kind != KindDockerfile || !strings.Contains(strings.Join(s.Warnings, "\n"), "package.json") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// A package.json that only builds assets does not make a Go or Python app a
+// Node one.
+func TestPackageJSONForAssets(t *testing.T) {
+	const tailwind = `{"scripts":{"build":"tailwindcss -o x.css"},"devDependencies":{"tailwindcss":"4"}}`
+	const vite = `{"scripts":{"build":"vite build","test":"vitest"},"devDependencies":{"vite":"5"}}`
+	for _, pkg := range []string{tailwind, vite} {
+		s := detect(t, map[string]string{"package.json": pkg, "requirements.txt": "django\n", "manage.py": "", "mysite/wsgi.py": ""})
+		if s.Framework != "django" || !strings.Contains(strings.Join(s.Warnings, "\n"), "package.json is not built") {
+			t.Errorf("%s: %+v", pkg, s)
+		}
+		s = detect(t, map[string]string{"package.json": pkg, "go.mod": "module x\n", "main.go": "package main\n", "x_test.go": "package main\n",
+			"Dockerfile": "FROM scratch\n"})
+		if len(s.Tests) != 1 || s.Tests[0][0] != "go" {
+			t.Errorf("%s: %+v", pkg, s)
+		}
+	}
+	s := detect(t, map[string]string{"package.json": `{"dependencies":{"next":"15"}}`, "go.mod": "module x\n", "main.go": "package main\n"})
+	if s.Framework != "nextjs" {
+		t.Errorf("%+v", s)
 	}
 }

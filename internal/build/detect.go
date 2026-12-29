@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -45,27 +46,41 @@ type Spec struct {
 	Warnings   []string
 }
 
-// Detect decides how to build the repository in dir: zyphron.yaml's build
-// section, then a Dockerfile, then the framework rules, then Railpack.
-func Detect(dir string) (Spec, error) {
+// Detect decides how to build service (its name in Zyphron) of the repository
+// in dir: zyphron.yaml's build section, then a Dockerfile, then the framework
+// rules, then Railpack.
+func Detect(dir, service string) (Spec, error) {
 	cfg, err := LoadConfig(dir)
 	if err != nil {
 		return Spec{}, err
 	}
 	var svc ServiceConfig
 	if cfg != nil {
-		svc, _ = cfg.service()
+		if svc, err = cfg.service(service); err != nil {
+			return Spec{}, err
+		}
 	}
-	stack, err := detectStack(dir)
-	if err != nil {
-		return Spec{}, err
+	// A context of its own is where the service is: what it holds decides, and
+	// the root only when it holds nothing known.
+	at, sub := dir, ""
+	if svc.Build.Context != "" {
+		c, err := within(dir, svc.Build.Context)
+		if err != nil {
+			return Spec{}, err
+		}
+		if st, err := detectStack(c); st != nil || err != nil || exists(c, "Dockerfile") {
+			at, sub = c, filepath.ToSlash(filepath.Clean(svc.Build.Context))
+		}
 	}
+	stack, stackErr := detectStack(at)
 	var s Spec
 	switch df := svc.Build.Dockerfile; {
 	case df != "":
 		s, err = dockerfileSpec(dir, df)
-	case exists(dir, "Dockerfile"):
-		s, err = dockerfileSpec(dir, "Dockerfile")
+	case exists(at, "Dockerfile"):
+		s, err = dockerfileSpec(dir, path.Join(sub, "Dockerfile"))
+	case stackErr != nil:
+		err = stackErr
 	case stack != nil:
 		s = stack.spec
 	default:
@@ -75,8 +90,17 @@ func Detect(dir string) (Spec, error) {
 	if err != nil {
 		return Spec{}, err
 	}
-	if stack != nil {
+	switch {
+	case stack != nil:
 		s.Tests, s.TestImage = stack.spec.Tests, stack.spec.TestImage
+		if sub != "" && sub != "." {
+			// A job's working directory is where the whole checkout is mounted.
+			for i, t := range s.Tests {
+				s.Tests[i] = append([]string{"sh", "-c", `cd "$0" && exec "$@"`, sub}, t...)
+			}
+		}
+	case stackErr != nil: // the Dockerfile decides the build, but the tests are not known
+		s.Warnings = append(s.Warnings, "looking for tests: "+stackErr.Error())
 	}
 	if cfg != nil {
 		s.Preview = cfg.Preview
@@ -101,6 +125,10 @@ func Detect(dir string) (Spec, error) {
 	}
 	if cfg != nil {
 		s.Warnings = append(s.Warnings, unapplied(svc, cfg.Tests)...)
+		if cfg.Preview.TTLHours != 0 {
+			s.Warnings = append(s.Warnings, "zyphron.yaml: preview.ttl_hours not applied yet: a preview runs until its pull request "+
+				"is closed or newer previews take its place")
+		}
 	}
 	return s, nil
 }
@@ -143,13 +171,34 @@ func dockerfileSpec(dir, name string) (Spec, error) {
 	return Spec{Kind: KindDockerfile, Dockerfile: b, Context: ".", Port: exposedPort(b)}, nil
 }
 
-type stack struct{ spec Spec }
+type stack struct {
+	spec   Spec
+	serves bool // a package.json with a server, not only files for the browser
+}
 
-// detectStack applies the framework rules; nil when none matches.
+// detectStack applies the framework rules; nil when none matches. With an error
+// it still has the tests, if those are known.
 func detectStack(dir string) (*stack, error) {
+	if !exists(dir, "package.json") {
+		return detectBackend(dir)
+	}
+	node, err := detectNode(dir)
+	if node != nil && node.serves {
+		return node, nil
+	}
+	// Without a server it is often only the assets of a Go or Python app.
+	if app, aerr := detectBackend(dir); app != nil || aerr != nil {
+		if app != nil {
+			app.spec.Warnings = append(app.spec.Warnings, "package.json is not built: it has no server, so it is taken for the assets of "+
+				"this "+app.spec.Framework+" app; if they need a build step, add a Dockerfile")
+		}
+		return app, aerr
+	}
+	return node, err
+}
+
+func detectBackend(dir string) (*stack, error) {
 	switch {
-	case exists(dir, "package.json"):
-		return detectNode(dir)
 	case exists(dir, "go.mod"):
 		return detectGo(dir)
 	case exists(dir, "requirements.txt") || exists(dir, "pyproject.toml"):
@@ -283,7 +332,7 @@ func detectNode(dir string) (*stack, error) {
 		s.Tests = [][]string{{"sh", "-c", m.install + " && " + m.run + " test"}}
 		s.TestImage = base
 	}
-	return &stack{s}, nil
+	return &stack{spec: s, serves: framework != "static" && (framework != "bun" || script("start"))}, nil
 }
 
 // ---- Python ----
@@ -306,7 +355,7 @@ func detectPython(dir string) (*stack, error) {
 	case strings.Contains(deps, "django") && exists(dir, "manage.py"):
 		mod, err := djangoProject(dir)
 		if err != nil {
-			return nil, err
+			return &stack{spec: pythonTested(dir, install, Spec{})}, err
 		}
 		framework, cmd = "django", []string{"gunicorn", "-b", "0.0.0.0:8000", mod + ".wsgi:application"}
 	case strings.Contains(deps, "fastapi"):
@@ -338,12 +387,16 @@ USER nobody
 EXPOSE 8000
 CMD %[5]s
 `, framework, pythonImage, install, server, quote(cmd...))
-	s := generatedSpec(framework, 8000, df)
+	return &stack{spec: pythonTested(dir, install, generatedSpec(framework, 8000, df))}, nil
+}
+
+// pythonTested is s with the tests in dir, if it has any.
+func pythonTested(dir, install string, s Spec) Spec {
 	if pythonTests(dir) {
 		s.Tests = [][]string{{"sh", "-c", install + " && pip install --no-cache-dir pytest && pytest"}}
 		s.TestImage = pythonImage
 	}
-	return &stack{s}, nil
+	return s
 }
 
 // djangoProject finds the package holding wsgi.py.
@@ -414,7 +467,7 @@ CMD ["/app"]
 	if goTests(dir) {
 		s.Tests, s.TestImage = [][]string{{"go", "test", "./..."}}, image
 	}
-	return &stack{s}, nil
+	return &stack{spec: s}, nil
 }
 
 func goTests(dir string) bool {
