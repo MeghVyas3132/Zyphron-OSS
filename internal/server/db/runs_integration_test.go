@@ -139,14 +139,15 @@ func TestActiveRuns(t *testing.T) {
 	ctx := context.Background()
 	live, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
 	done, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
-	_, _ = d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "pr", Ref: "x", PR: 4}, pipelineSteps)
+	pr, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "pr", Ref: "x", PR: 4}, pipelineSteps)
 	_, _ = d.CreateRun(ctx, Run{Project: "shop", Service: "api", Trigger: "push", Ref: "main"}, pipelineSteps)
 	if err := d.SetRunStatus(ctx, done, "passed"); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := d.ActiveRuns(ctx, "shop", "web")
-	if err != nil || len(ids) != 1 || ids[0] != live {
-		t.Fatalf("active runs %v, %v; want [%s]", ids, err, live)
+	for n, want := range map[int]string{0: live, 4: pr} {
+		if ids, err := d.ActiveRuns(ctx, "shop", "web", n); err != nil || len(ids) != 1 || ids[0] != want {
+			t.Fatalf("active runs of %d: %v, %v; want [%s]", n, ids, err, want)
+		}
 	}
 }
 

@@ -100,9 +100,10 @@ func (c Client) DeleteDigest(ctx context.Context, repo, digest string) error {
 	return resp.Body.Close()
 }
 
-// KeepTags returns what to keep of repo: releases in progress and the
-// newest keep promoted releases, never fewer than two so the previous stable
-// stays available for rollback. A release names its image by tag
+// KeepTags returns what to keep of repo: the images of releases in progress and
+// the newest keep that were promoted, never fewer than two so the previous
+// stable stays available for rollback. An image released again counts once. A
+// release names its image by tag
 // (host/repo:tag) or, from a pipeline, by digest (host/repo@sha256:...); the
 // map holds tags and digests. The registry host is not compared: the same
 // registry has several names, and a mismatch would keep nothing.
@@ -119,7 +120,7 @@ func KeepTags(recs []compile.ReleaseRecord, repo string, keep int) map[string]bo
 		switch {
 		case r.Status == "releasing":
 			out[tag] = true
-		case r.Status == "promoted" && promoted < max(keep, 2):
+		case r.Status == "promoted" && !out[tag] && promoted < max(keep, 2):
 			out[tag] = true
 			promoted++
 		}
@@ -148,6 +149,10 @@ func Retain(ctx context.Context, c Client, repo string, keep map[string]bool) er
 	if err != nil {
 		return err
 	}
+	return retain(ctx, c, repo, tags, keep)
+}
+
+func retain(ctx context.Context, c Client, repo string, tags []string, keep map[string]bool) error {
 	keptDigests := map[string]bool{}
 	digests := map[string]string{}
 	for _, t := range tags {
@@ -185,9 +190,10 @@ const ZotImage = "ghcr.io/project-zot/zot:v2.1.23"
 type Model interface {
 	Snapshot(ctx context.Context) (compile.Snapshot, error)
 	Releases(ctx context.Context, project, service string) ([]compile.ReleaseRecord, error)
-	// ActiveRuns lists the service's unfinished pipeline runs: their images
-	// (tagged with the run id) may be pushed before any release names them.
-	ActiveRuns(ctx context.Context, project, service string) ([]string, error)
+	// ActiveRuns lists the service's unfinished pipeline runs, of pull request pr
+	// or (0) of production: their images (tagged with the run id) may be pushed
+	// before any release names them.
+	ActiveRuns(ctx context.Context, project, service string, pr int) ([]string, error)
 }
 
 // RetainAll applies retention to every service's repository
@@ -201,25 +207,44 @@ func RetainAll(ctx context.Context, c Client, m Model, keep int) error {
 	var errs []error
 	for _, p := range snap.Projects {
 		for _, s := range p.Services {
+			repo, n := p.Name+"/"+s.Name, keep
+			if s.Policy != nil && s.Policy.KeepReleases > 0 {
+				n = s.Policy.KeepReleases
+			}
+			// The order matters: a tag that is there now belongs to a run that is
+			// still active in the next answer, or to a release in the last one.
+			tags, err := c.Tags(ctx, repo)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			builds := s.Name
+			if s.PreviewPR != 0 {
+				builds = s.PreviewOf
+			}
+			runs, err := m.ActiveRuns(ctx, p.Name, builds, s.PreviewPR)
+			if err != nil {
+				errs = append(errs, err)
+				continue // never delete without knowing what runs are about to release
+			}
 			recs, err := m.Releases(ctx, p.Name, s.Name)
 			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			repo, n := p.Name+"/"+s.Name, keep
-			if s.Policy != nil && s.Policy.KeepReleases > 0 {
-				n = s.Policy.KeepReleases
-			}
-			runs, err := m.ActiveRuns(ctx, p.Name, s.Name)
-			if err != nil {
-				errs = append(errs, err)
-				continue // never delete without knowing what runs are about to release
-			}
 			keepTags := KeepTags(recs, repo, n)
 			for _, id := range runs {
 				keepTags[id] = true
 			}
-			if err := Retain(ctx, c, repo, keepTags); err != nil {
+			// What runs is kept also when it is older than the releases listed.
+			for _, r := range []*compile.Release{s.Stable, s.Candidate} {
+				if r != nil {
+					if tag, ok := imageTag(r.Image, repo); ok {
+						keepTags[tag] = true
+					}
+				}
+			}
+			if err := retain(ctx, c, repo, tags, keepTags); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", repo, err))
 			}
 		}
