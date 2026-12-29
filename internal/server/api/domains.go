@@ -31,9 +31,11 @@ type domainView struct {
 
 // record is the DNS record the owner creates for host. Without a base domain
 // (sslip.io quick start) there is no name to CNAME to: an address record.
-func (s *server) record(host, label string) domains.Record {
+// Behind Cloudflare it is an address record too: a CNAME from a zone Cloudflare
+// does not serve to one of its proxied names is refused.
+func (s *server) record(host, label string, proxied bool) domains.Record {
 	b := s.pub.base
-	if b.Domain == "" {
+	if b.Domain == "" || proxied && b.PublicIP.IsValid() {
 		ip := b.PublicIP
 		if !ip.IsValid() {
 			ip = netip.IPv4Unspecified()
@@ -64,6 +66,10 @@ func (s *server) addDomain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if rec := domains.RecordFor(host, "x", s.pub.base.Domain, s.pub.base.PublicIP); s.pub.base.Domain != "" && rec.Type != "CNAME" && !s.pub.base.PublicIP.IsValid() {
+		writeError(w, http.StatusBadRequest, host+" cannot hold a CNAME, so it needs this server's address, which Zyphron does not know: set ZYPHRON_PUBLIC_IP in /etc/zyphron/server.env and restart zyphron-server")
+		return
+	}
 	if err := s.domains.AddDomain(r.Context(), project, b.Service, host); err != nil {
 		if errors.Is(err, db.ErrDomainTaken) {
 			writeError(w, http.StatusConflict, err.Error())
@@ -73,6 +79,7 @@ func (s *server) addDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	label := s.label(r.Context(), project)
+	proxied, _ := s.domains.CloudflareOn(r.Context(), project)
 	defer func() {
 		select {
 		case s.domainAdded <- struct{}{}:
@@ -88,7 +95,7 @@ func (s *server) addDomain(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, domainView{Made: made, Note: note,
 		Domain: domains.Domain{Host: host, Project: project, Service: b.Service, Status: domains.StatusPending,
 			Why: why},
-		Record: s.record(host, label)})
+		Record: s.record(host, label, proxied)})
 }
 
 func (s *server) listDomains(w http.ResponseWriter, r *http.Request) {
@@ -100,13 +107,16 @@ func (s *server) listDomains(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]domainView, 0, len(ds))
 	for _, d := range ds {
-		out = append(out, domainView{Domain: d, Record: s.record(d.Host, d.Label)})
+		out = append(out, domainView{Domain: d, Record: s.record(d.Host, d.Label, d.Proxied)})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) removeDomain(w http.ResponseWriter, r *http.Request) {
 	project, host := r.PathValue("p"), r.PathValue("host")
+	if h, err := domains.Normalize(host, s.pub.base.Domain, s.pub.base.PublicIPs()); err == nil {
+		host = h // as it was stored
+	}
 	s.pub.mu.Lock()
 	defer s.pub.mu.Unlock()
 	if err := s.domains.RemoveDomain(r.Context(), project, host); err != nil {

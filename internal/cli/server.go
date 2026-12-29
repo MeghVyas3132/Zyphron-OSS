@@ -259,6 +259,17 @@ func newServerCmd() *cobra.Command {
 			go (&watchdog.Watchdog{Store: d, Feed: recordOrFail(d, listeners), Log: log, Open: openKinds(d)}).Run(ctx)
 			go api.RunBurn(ctx, d, recordAndNotify(d, listeners, log), log)
 			go releaser.RunScaler(ctx)
+			go releaser.RunRecords(ctx)
+			if hook != nil {
+				go hook.KeepUp(ctx, gh.App, func(ctx context.Context) ([]github.Pushed, error) {
+					links, shas, err := d.LastPushes(ctx)
+					out := make([]github.Pushed, len(links))
+					for i, l := range links {
+						out[i] = github.Pushed{Link: github.Link(l), SHA: shas[i]}
+					}
+					return out, err
+				})
+			}
 			go releaser.RunLearner(ctx)
 			go upkeep(ctx, d, recordAndNotify(d, listeners, log), log)
 			go func() {

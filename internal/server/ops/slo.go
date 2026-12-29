@@ -77,15 +77,23 @@ func Target(s compile.Service) (float64, bool) {
 
 // Measure works out service's SLO at now over the window before it. The budget is
 // used up by failed requests or by time down, whichever used more of it:
-// requests alone would not see a quiet site that was down all night.
-func Measure(service string, target float64, own bool, c Count, incidents []Incident, window time.Duration, now time.Time) SLO {
+// requests alone would not see a quiet site that was down all night. Nothing from
+// before since, when the service was made, counts.
+func Measure(service string, target float64, own bool, c Count, incidents []Incident, window time.Duration, since, now time.Time) SLO {
 	s := SLO{Service: service, Target: target, Own: own, Days: int(window / (24 * time.Hour)), Requests: c.Requests, Errors: c.Errors, Answered: 100 * (1 - c.rate())}
-	down := covered(away(service, nil, incidents, now), now.Add(-window), now)
+	down := covered(away(service, nil, incidents, now), later(now.Add(-window), since), now)
 	s.Down, s.Up = int64(down.Seconds()), 100*(1-down.Seconds()/window.Seconds())
 	may := 1 - target/100
 	used := max(float64(c.Errors)/max(may*float64(c.Requests), fewErrors), down.Seconds()/(may*window.Seconds()))
 	s.Left = math.Round(1000*max(1-used, 0)) / 1000
 	return s
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // Pace is how a release may go.
@@ -197,6 +205,10 @@ func away(service string, hosts []string, incidents []Incident, now time.Time) [
 	for _, i := range incidents {
 		switch i.Kind {
 		case "incident.edge_down", "incident.server_off":
+		case "incident.component_down":
+			if i.Service != "zyphron-caddy" { // every visitor comes through it
+				continue
+			}
 		case "incident.service_down":
 			if i.Service != service {
 				continue

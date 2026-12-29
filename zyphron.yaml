@@ -1,0 +1,7 @@
+# How Zyphron deploys its own server (docs/INSTALL.md, "Zyphron deploying itself").
+services:
+  server:
+    build:
+      dockerfile: deploy/server/Dockerfile
+    port: 7800
+    health: /healthz

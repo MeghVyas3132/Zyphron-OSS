@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
 
 // Token kinds.
@@ -163,9 +164,11 @@ func (d *DB) WatchLastSeen(ctx context.Context) (time.Time, bool, error) {
 }
 
 // SwapWatchHeartbeat stores the watcher's latest heartbeat (its probe
-// results) and returns the one it replaced (nil before the first). The old
+// results) in place of the one before (nil for the first). The old
 // row is locked, so two heartbeats at once each see the other's or the older.
-func (d *DB) SwapWatchHeartbeat(ctx context.Context, body []byte) ([]byte, error) {
+// events makes what is to be recorded with it from the old one, and the new events
+// are returned.
+func (d *DB) SwapWatchHeartbeat(ctx context.Context, body []byte, events func(prev []byte) []release.Event) ([]release.Event, error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -180,7 +183,11 @@ func (d *DB) SwapWatchHeartbeat(ctx context.Context, body []byte) ([]byte, error
 		on conflict (id) do update set body = excluded.body, received_at = now()`, body); err != nil {
 		return nil, err
 	}
-	return prev, tx.Commit(ctx)
+	fresh, err := insertEvents(ctx, tx, events(prev))
+	if err != nil {
+		return nil, err
+	}
+	return fresh, tx.Commit(ctx)
 }
 
 func (d *DB) lastSeen(ctx context.Context, q string) (time.Time, bool, error) {

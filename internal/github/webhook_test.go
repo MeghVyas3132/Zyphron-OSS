@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -77,7 +79,10 @@ func (s *starter) Start(_ context.Context, r pipeline.Request) (string, error) {
 
 type closer struct{ prs []int }
 
-func (c *closer) ClosePR(_ context.Context, _ Link, pr int) { c.prs = append(c.prs, pr) }
+func (c *closer) ClosePR(_ context.Context, _ Link, pr int) error {
+	c.prs = append(c.prs, pr)
+	return nil
+}
 
 func newHook() (*Webhook, *starter, *closer) {
 	st, cl := &starter{}, &closer{}
@@ -258,5 +263,52 @@ func TestWebhookDoesNotHoldStrangersBodies(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest || len(bodies) != 0 {
 		t.Fatalf("%d, %d bodies held", resp.StatusCode, len(bodies))
+	}
+}
+
+// A push made while the server was away is found and deployed, once.
+func TestCatchUpDeploysMissedPushes(t *testing.T) {
+	const head = "2222222222222222222222222222222222222222"
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/installation"):
+			_, _ = w.Write([]byte(`{"id":7}`))
+		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
+			_, _ = w.Write([]byte(`{"token":"tok","expires_at":"2099-01-01T00:00:00Z"}`))
+		case r.URL.Path == "/repos/acme/shop/git/ref/heads/main":
+			asked++
+			_, _ = w.Write([]byte(`{"object":{"sha":"` + head + `"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, st, _ := newHook()
+	app := &App{ID: 1, Key: key, API: srv.URL}
+	web := Link{Project: "shop", Service: "web", Repo: "acme/shop", Branch: "main"}
+	list := []Pushed{{Link: web, SHA: "1111"}, {Link: Link{Project: "shop", Service: "worker", Repo: "Acme/Shop", Branch: "main"}, SHA: head},
+		{Link: Link{Project: "blog", Service: "web", Repo: "acme/blog", Branch: "main"}, SHA: "1111"}}
+	look := func(context.Context) ([]Pushed, error) { return list, nil }
+	if err := h.CatchUp(t.Context(), app, look, 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.reqs) != 1 || st.reqs[0].Service != "web" || st.reqs[0].Ref != head || st.reqs[0].Before != "1111" || st.reqs[0].Installation != 7 || asked != 2 {
+		t.Fatalf("asked %d times, started %+v", asked, st.reqs)
+	}
+	// Its webhook came while Zyphron waited.
+	n := 0
+	if err := h.CatchUp(t.Context(), app, func(context.Context) ([]Pushed, error) {
+		if n++; n == 2 {
+			return []Pushed{{Link: web, SHA: head}}, nil
+		}
+		return list, nil
+	}, 0); err != nil || len(st.reqs) != 1 {
+		t.Fatalf("%v, %+v", err, st.reqs)
 	}
 }

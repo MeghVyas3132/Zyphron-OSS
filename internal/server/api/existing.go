@@ -201,6 +201,7 @@ func (s *server) call(ctx context.Context, method, path string, body, out any) e
 func (s *server) powerContainer(start bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
+		q := plan.PowerAsk{Container: name, Start: start}
 		if !start {
 			// What Zyphron looks after may be serving visitors.
 			adopted, err := s.adopted.ListAdopted(r.Context(), "")
@@ -213,9 +214,10 @@ func (s *server) powerContainer(start bool) http.HandlerFunc {
 					writeError(w, http.StatusConflict, "it is adopted by the project "+a.Project+": release it there first")
 					return
 				}
+				q.Adopted = append(q.Adopted, plan.Adopted{Project: a.Project, Name: a.Name, ID: a.ID, ComposeProject: a.ComposeProject, ComposeService: a.ComposeService})
 			}
 		}
-		if _, err := s.asks.ask(r.Context(), plan.Ask{Power: &plan.PowerAsk{Container: name, Start: start}}); err != nil {
+		if _, err := s.asks.ask(r.Context(), plan.Ask{Power: &q}); err != nil {
 			s.askFailed(w, err)
 			return
 		}

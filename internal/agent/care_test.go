@@ -300,7 +300,7 @@ func TestTheOwnerCleansTheDisk(t *testing.T) {
 		{ID: "sha256:2", Names: []string{"app@sha256:rollback"}, Size: 1, Created: old},
 		{ID: "sha256:3", Size: 1, Created: old}, // imported by id; a release keeps it
 		{ID: "sha256:4", Names: []string{"app@sha256:old"}, Size: 5, Created: old},
-		{ID: "sha256:5", Size: 7, Created: old}, // lost its name
+		{ID: "sha256:5", Size: 7, Created: old}, // without a name: it may be the owner's only copy
 		{ID: "sha256:6", Names: []string{"handmade:1"}, Size: 11, Created: old},
 		{ID: "sha256:7", Names: []string{"new:1"}, Size: 1, Created: now},
 		{ID: "sha256:8", Names: []string{"justpulled:1"}, Size: 1, Created: old},
@@ -311,14 +311,14 @@ func TestTheOwnerCleansTheDisk(t *testing.T) {
 	c.Pulled("justpulled:1")
 	keep := []string{"app@sha256:rollback", "sha256:3"}
 	st, err := c.Disk(t.Context(), plan.DiskAsk{Keep: keep}, time.Second)
-	if err != nil || st.Images != 8 || st.Unused != 2 || st.UnusedBytes != 12 || st.Others != 1 || st.OthersBytes != 11 || len(h.removed) != 0 {
+	if err != nil || st.Images != 8 || st.Unused != 1 || st.UnusedBytes != 5 || st.Others != 2 || st.OthersBytes != 18 || len(h.removed) != 0 {
 		t.Fatalf("%+v %v %v", st, err, h.removed)
 	}
 	st, err = c.Disk(t.Context(), plan.DiskAsk{Keep: keep, Clean: true}, time.Second)
-	if err != nil || st.Images != 6 || st.Unused != 0 || st.Others != 1 || strings.Join(h.removed, " ") != "app@sha256:old sha256:5" {
+	if err != nil || st.Images != 7 || st.Unused != 0 || st.Others != 2 || strings.Join(h.removed, " ") != "app@sha256:old" {
 		t.Fatalf("%+v %v %v", st, err, h.removed)
 	}
-	if evs := c.Tick(t.Context(), plan.Plan{}, nil, false); len(evs) != 1 || !strings.Contains(evs[0].Message, "2 of 2") {
+	if evs := c.Tick(t.Context(), plan.Plan{}, nil, false); len(evs) != 1 || !strings.Contains(evs[0].Message, "1 of 1") {
 		t.Fatalf("%+v", evs)
 	}
 	// A slow disk: the answer does not wait, and the agent's loop is not held up.

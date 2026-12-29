@@ -134,7 +134,7 @@ func newAgentCmd() *cobra.Command {
 			cfg.Drills = &agent.Drills{Memory: resources.ProcHost{}.Memory, Pressure: resources.ProcHost{}.CPUPressureNow, Visit: agent.Visitor(edge, autoHTTPS)}
 			if clean {
 				cfg.Clean = &agent.Cleaner{RT: rt, StatePath: filepath.Join(filepath.Dir(state), "images.json"), Log: log}
-				rt.OnPull = cfg.Clean.Pulled
+				rt.OnPull, rt.OnUse = cfg.Clean.Pulled, cfg.Clean.Used
 			}
 			if self, err := os.Executable(); err == nil {
 				cfg.Ballast = &resources.Ballast{Runtime: rt, FloorPercent: ballastFloor, Binary: self}

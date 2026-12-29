@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -106,5 +107,42 @@ func TestRouteOfAnAppThatIsDown(t *testing.T) {
 		if err != nil || len(rs) != want || want == 1 && !rs[0].Down {
 			t.Fatalf("weight %d: %+v, %v", weight, rs, err)
 		}
+	}
+}
+
+// Docker takes a name it does not know for the start of an id.
+type prefixHost struct {
+	*runtime.Fake
+	in runtime.Inspected
+}
+
+func (h prefixHost) Inspect(_ context.Context, ref string) (runtime.Inspected, error) {
+	if ref == h.in.Name || strings.HasPrefix(h.in.ID, ref) {
+		return h.in, nil
+	}
+	return runtime.Inspected{}, runtime.ErrNoContainer
+}
+func (prefixHost) Update(context.Context, string, int, float64, string) error { return nil }
+
+func TestAdoptedIsNeverFoundByTheStartOfAnID(t *testing.T) {
+	h := prefixHost{runtime.NewFake(), runtime.Inspected{ID: "db12ff", Name: "someone-elses"}}
+	if _, err := find(t.Context(), h, h, plan.Adopted{Name: "db", ID: "aa"}); !errors.Is(err, runtime.ErrNoContainer) {
+		t.Fatal(err)
+	}
+	h.in.Name = "db"
+	if in, err := find(t.Context(), h, h, plan.Adopted{Name: "db", ID: "aa"}); err != nil || in.ID != "db12ff" {
+		t.Fatal(in, err)
+	}
+}
+
+func TestAnImageOfAJobStays(t *testing.T) {
+	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	c := &Cleaner{RT: runtime.NewFake(), StatePath: filepath.Join(t.TempDir(), "images.json"), Now: func() time.Time { return now }}
+	c.Pulled("restic:1")
+	now = now.Add(6 * 24 * time.Hour)
+	c.Used("restic:1")
+	c.Used("the-owners:1") // not one the agent pulled
+	if len(c.pulled) != 1 || !c.pulled["restic:1"].Equal(now) {
+		t.Fatal(c.pulled)
 	}
 }

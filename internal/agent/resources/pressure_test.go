@@ -74,10 +74,19 @@ func TestResolvedOnce(t *testing.T) {
 	check(p, t0)
 	check(p, t0.Add(15*time.Minute))
 	h.avail = 12 * gb
-	if got := check(p, t0.Add(16*time.Minute)); kinds(got) != KindMemoryLow+".resolved" {
+	if got := check(p, t0.Add(16*time.Minute)); len(got) != 0 {
+		t.Fatalf("one good reading resolved it: %v", got)
+	}
+	h.avail = gb // to and fro: neither over nor new
+	if got := check(p, t0.Add(20*time.Minute)); len(got) != 0 {
+		t.Fatalf("hovering: %v", got)
+	}
+	h.avail = 12 * gb
+	check(p, t0.Add(21*time.Minute))
+	if got := check(p, t0.Add(36*time.Minute)); kinds(got) != KindMemoryLow+".resolved" {
 		t.Fatalf("resolved: %v", got)
 	}
-	if got := check(p, t0.Add(17*time.Minute)); len(got) != 0 {
+	if got := check(p, t0.Add(37*time.Minute)); len(got) != 0 {
 		t.Fatalf("resolved twice: %v", got)
 	}
 }

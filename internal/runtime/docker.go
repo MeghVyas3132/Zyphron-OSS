@@ -35,6 +35,8 @@ type Docker struct {
 
 	// OnPull, when set, is told of every image fetched.
 	OnPull func(image string)
+	// OnUse is told of the image of every job.
+	OnUse func(image string)
 
 	callTimeout time.Duration // how long Docker may take to answer (default 30 s)
 

@@ -46,7 +46,7 @@ func SLOs(ctx context.Context, st SLOStore, window time.Duration, now time.Time)
 			}
 			target, own := ops.Target(s)
 			id := p.Name + "-" + s.Name
-			out = append(out, ops.Measure(id, target, own, counts[id].Window, incidents, window, now))
+			out = append(out, ops.Measure(id, target, own, counts[id].Window, incidents, window, s.CreatedAt, now))
 		}
 	}
 	ops.SortSLOs(out)

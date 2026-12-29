@@ -2,6 +2,7 @@ package release
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -496,4 +497,18 @@ func (h *harness) id(release string, n int) string {
 		}
 	}
 	return ""
+}
+
+// While Docker is silent no copy can become ready: that time is not held against
+// the release.
+func TestDockerAwayIsNotTheReleasesFault(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	h.step(s)
+	h.rt.FailList(errors.New("docker is away"))
+	for range 2 {
+		_, _, _ = h.m.Step(t.Context(), s)
+		h.clock.Advance(s.Release.ReadyTimeout.D())
+	}
+	h.rt.FailList(nil)
+	eq(t, h.until(s, KindPromoted), map[string]int{"r2": 100})
 }

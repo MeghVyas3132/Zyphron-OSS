@@ -37,6 +37,13 @@ func (v Verifier) Check(ctx context.Context, host, label string, proxied bool) (
 	if c, err := v.Resolver.LookupCNAME(ctx, host); err == nil {
 		c = strings.ToLower(strings.TrimSuffix(c, "."))
 		if c == want {
+			at, _ := v.Resolver.LookupHost(ctx, host)
+			if v.Cloudflare != nil && len(at) > 0 && !slices.ContainsFunc(at, func(s string) bool {
+				a, err := netip.ParseAddr(s)
+				return err != nil || !v.Cloudflare(a.Unmap())
+			}) {
+				return true, "CNAME to " + want + ", which is behind Cloudflare. If its DNS is not in the same Cloudflare account, Cloudflare refuses its visitors: use address records " + v.addresses()
+			}
 			return true, "CNAME to " + want
 		}
 	}
@@ -74,11 +81,15 @@ func (v Verifier) Check(ctx context.Context, host, label string, proxied bool) (
 }
 
 func (v Verifier) wanted(cname string) string {
+	return "a CNAME to " + cname + " or address records " + v.addresses()
+}
+
+func (v Verifier) addresses() string {
 	ips := make([]string, 0, len(v.PublicIPs))
 	for _, a := range v.PublicIPs {
 		ips = append(ips, a.String())
 	}
-	return "a CNAME to " + cname + " or address records " + strings.Join(ips, ", ")
+	return strings.Join(ips, ", ")
 }
 
 // Record is the DNS record the owner creates for a custom domain.

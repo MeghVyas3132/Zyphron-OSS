@@ -170,7 +170,13 @@ func find(ctx context.Context, rt runtime.Runtime, ad runtime.Adopter, a plan.Ad
 	if stopped != "" {
 		return ad.Inspect(ctx, stopped)
 	}
-	return ad.Inspect(ctx, a.Name)
+	// Docker takes a name it does not know for the start of an id: "db" could be
+	// any container.
+	in, err := ad.Inspect(ctx, a.Name)
+	if err == nil && in.Name != a.Name {
+		return runtime.Inspected{}, runtime.ErrNoContainer
+	}
+	return in, err
 }
 
 // isAdopted reports whether the container that was started is a, or replaces it.

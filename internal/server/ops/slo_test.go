@@ -30,18 +30,18 @@ func TestMeasure(t *testing.T) {
 		"43 minutes down is all of 99.9%": {99.9, Count{100, 0}, down, 0},
 		"and a fifth of 99.5%":            {99.5, Count{100, 0}, down, 0.8},
 	} {
-		if s := Measure("a-web", c.target, true, c.c, c.incidents, SLOWindow, now); s.Left != c.left {
+		if s := Measure("a-web", c.target, true, c.c, c.incidents, SLOWindow, time.Time{}, now); s.Left != c.left {
 			t.Errorf("%s: %+v", name, s)
 		}
 	}
-	s := Measure("a-web", 99.9, true, Count{1000000, 1}, down, SLOWindow, now)
+	s := Measure("a-web", 99.9, true, Count{1000000, 1}, down, SLOWindow, time.Time{}, now)
 	if s.String() != "99.999% of 1000000 requests answered in 30 days, down for 43m. 0% of its error budget is left (target 99.9%)" {
 		t.Error(s)
 	}
 }
 
 func TestAFewRequestsSayWhy(t *testing.T) {
-	s := Measure("a-web", 99.9, true, Count{181, 1}, nil, SLOWindow, t0)
+	s := Measure("a-web", 99.9, true, Count{181, 1}, nil, SLOWindow, time.Time{}, t0)
 	if s.String() != "99.447% of 181 requests answered in 30 days. 90% of its error budget is left (target 99.9%; with so few requests, 10 may fail)" {
 		t.Error(s)
 	}

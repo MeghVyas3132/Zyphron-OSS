@@ -486,6 +486,7 @@ zyphron services set zyphron/server --port 7800 --health-path /healthz \
   --env ZYPHRON_DOMAIN=zyphron.example --env ZYPHRON_PUBLIC_IP=203.0.113.7   # and the mail settings
 zyphron services link zyphron/server --repo <owner>/Zyphron-OSS
 zyphron run zyphron/server            # the host server builds and releases the container
+zyphron releases zyphron/server       # go on only when it says promoted
 # then: stop the host server, let Caddy serve the agent's door on 127.0.0.1:7800
 sudo systemctl disable --now zyphron-server
 # in /etc/zyphron/system.yaml, zyphron-caddy ports: add {host_ip: 127.0.0.1, host: 7800, container: 7800}

@@ -48,7 +48,9 @@ func (d *dnsSync) sync(ctx context.Context, want *plan.DNS) bool {
 	})
 	if err != nil {
 		d.fail(err)
-		return false
+		if !changed {
+			return false
+		}
 	}
 	if !changed && !d.refused {
 		d.err = nil

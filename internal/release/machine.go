@@ -101,11 +101,16 @@ type Machine struct {
 	states map[string]*State
 	unsent map[string][]Event     // service -> events the Outbox did not take yet
 	jobs   map[string]*releaseJob // service/release -> running release command
-	// started is this machine's first pass: metrics before it were never seen.
+	// started is this machine's first pass, or the first one after Docker
+	// was away: metrics before it were never seen.
 	started time.Time
+	blind   time.Time             // since when Docker does not answer; zero while it does
 	bg      map[string]chan error // pulls and stops still running
 	memory  map[string]int        // container id -> the limit in MB it is known to have, at least
 }
+
+// away is how long Docker has to be silent for a release's time to start over.
+const away = time.Minute
 
 type jobResult struct {
 	code int
@@ -164,9 +169,6 @@ type pass struct {
 func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []Event, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.started.IsZero() {
-		m.started = m.Now()
-	}
 	if m.states == nil {
 		m.states, m.jobs, m.bg = map[string]*State{}, map[string]*releaseJob{}, map[string]chan error{}
 		m.unsent, m.memory = map[string][]Event{}, map[string]int{}
@@ -203,8 +205,15 @@ func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []E
 	}
 	obs, err := p.observe()
 	if err != nil {
+		if m.blind.IsZero() {
+			m.blind = p.now
+		}
 		return nil, nil, err
 	}
+	if m.started.IsZero() || !m.blind.IsZero() && p.now.Sub(m.blind) > away {
+		m.started = p.now
+	}
+	m.blind = time.Time{}
 	err = errors.Join(p.stopStrays(obs), p.raiseMemory(s.Stable, s.Candidate)) // the plan's, not those pinned for a release
 	if s.Candidate == nil {
 		err = errors.Join(err, p.steady())

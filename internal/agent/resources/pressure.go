@@ -215,8 +215,10 @@ func (p *Pressure) Check(now time.Time) []release.Event {
 		if wait == 0 {
 			wait = hold
 		}
+		off := "off:" + c.key
 		switch {
 		case c.on:
+			delete(p.st.Since, off)
 			first, ok := p.st.Since[c.key]
 			if !ok {
 				p.st.Since[c.key] = now
@@ -229,6 +231,18 @@ func (p *Pressure) Check(now time.Time) []release.Event {
 		default:
 			delete(p.st.Since, c.key)
 			if p.st.Reported[c.key] {
+				// A reading near the limit goes to and fro: it is over once it has
+				// been over as long as it had to last.
+				if c.hold == 0 {
+					since, ok := p.st.Since[off]
+					if !ok {
+						p.st.Since[off], since = now, now
+					}
+					if now.Sub(since) < wait {
+						continue
+					}
+				}
+				delete(p.st.Since, off)
 				delete(p.st.Reported, c.key)
 				out = append(out, hostEvent(c, c.kind+".resolved", resolved(c), now))
 			}

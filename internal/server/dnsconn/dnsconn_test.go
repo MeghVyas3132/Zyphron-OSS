@@ -132,3 +132,26 @@ func TestInUse(t *testing.T) {
 		t.Fatalf("%q, %v", why, err)
 	}
 }
+
+// Another Zyphron's record in the same zone is somebody else's.
+func TestAnotherServersRecordsStay(t *testing.T) {
+	api := cftest.New(t, token, "zyphron.example")
+	ctx := t.Context()
+	a := conn(api, store{})
+	if err := a.Connect(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	b := conn(api, store{})
+	b.Base.PublicIP = netip.MustParseAddr("198.51.100.4")
+	if err := b.Connect(ctx, token); !errors.Is(err, ErrRefused) || api.At("*.zyphron.example") != "A 203.0.113.7" {
+		t.Fatalf("%v, now %s", err, api.At("*.zyphron.example"))
+	}
+	// Its own it moves with it, also after it was disconnected.
+	if err := a.Disconnect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a.Base.PublicIP = netip.MustParseAddr("198.51.100.5")
+	if err := a.Connect(ctx, token); err != nil || api.At("*.zyphron.example") != "A 198.51.100.5" {
+		t.Fatalf("%v, now %s", err, api.At("*.zyphron.example"))
+	}
+}

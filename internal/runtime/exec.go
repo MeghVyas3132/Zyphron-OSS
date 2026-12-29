@@ -98,6 +98,9 @@ type Execer interface {
 // StartJob creates and starts a named, detached job container (for example a
 // throwaway database) and returns its id. The caller removes it.
 func (d *Docker) StartJob(ctx context.Context, name string, j Job) (string, error) {
+	if d.OnUse != nil {
+		d.OnUse(j.Image)
+	}
 	cfg := &container.Config{Image: j.Image, Cmd: j.Cmd, Env: envList(j.Env), User: j.User, WorkingDir: j.Workdir,
 		Labels: j.labels()}
 	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: d.jobHost(ctx, j)})
@@ -178,6 +181,9 @@ func (d *Docker) component(ctx context.Context, service string) string {
 // RunJob runs j to completion, streaming stdin in and output out, and removes
 // the container afterwards. When ctx ends the container is killed at once.
 func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if d.OnUse != nil {
+		d.OnUse(j.Image)
+	}
 	cfg := &container.Config{
 		Image: j.Image, Cmd: j.Cmd, Env: envList(j.Env), User: j.User, WorkingDir: j.Workdir,
 		Labels:       j.labels(),

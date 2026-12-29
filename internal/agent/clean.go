@@ -74,6 +74,21 @@ func (c *Cleaner) Pulled(image string) {
 	}
 }
 
+// Used records that something runs image for a moment, a backup or a test, which
+// no look at the containers would see.
+func (c *Cleaner) Used(image string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.load()
+	if at, ok := c.pulled[image]; !ok || c.Now().Sub(at) < time.Hour {
+		return
+	}
+	c.pulled[image] = c.Now()
+	if err := saveJSON(c.StatePath, c.pulled); err != nil {
+		c.Log.Error("save the list of pulled images", "err", err)
+	}
+}
+
 // Tick removes what is due, at most once per Every.
 func (c *Cleaner) Tick(ctx context.Context, p plan.Plan, system []plan.Container, diskLow bool) []release.Event {
 	c.mu.Lock()
@@ -219,14 +234,13 @@ func (c *Cleaner) Disk(ctx context.Context, q plan.DiskAsk, wait time.Duration) 
 }
 
 // unused says nothing needs i, and whether it can go without asking: the agent
-// pulled it, or it lost its name. Needs c.mu.
+// pulled it. One without a name may be the owner's only copy. Needs c.mu.
 func (c *Cleaner) unused(i runtime.LocalImage, keep []string) (unused, mine bool) {
 	names := append([]string{i.ID}, i.Names...)
 	needed := func(n string) bool { return slices.Contains(keep, n) }
 	if i.Used || c.Now().Sub(i.Created) < freshImage || slices.ContainsFunc(names, needed) {
 		return false, false
 	}
-	mine = len(i.Names) == 0
 	for _, n := range names {
 		if at, ok := c.pulled[n]; ok {
 			if c.Now().Sub(at) < freshImage {

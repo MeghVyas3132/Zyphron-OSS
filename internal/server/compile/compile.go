@@ -116,6 +116,7 @@ type Service struct {
 	MaxReplicas    int       // the most the load may ask for; 0: it does not scale
 	Scaled         int       // what the load asks for now
 	ScaledAt       time.Time // since when
+	CreatedAt      time.Time
 	LearnSince     time.Time // what it taught before is forgotten
 	Strategy       string
 	Policy         *plan.ReleasePolicy // nil: the spec defaults
@@ -524,6 +525,21 @@ func barer(proj Project) string {
 		}
 	}
 	return cmp.Or(live, releasing)
+}
+
+// OwnHosts are the names under the base domain a project answers at: its own, and
+// those of its other services that are routed. Previews are left out.
+func OwnHosts(proj Project, base Base) []string {
+	if base.Domain == "" {
+		return nil
+	}
+	out, bare := []string{base.Host(proj.Label())}, barer(proj)
+	for _, s := range proj.Services {
+		if s.PreviewPR == 0 && s.Port != 0 && s.Name != bare && (s.Stable != nil || s.Candidate != nil) {
+			out = append(out, base.Host(s.Name+"-"+proj.Label()))
+		}
+	}
+	return out
 }
 
 // PreviewHost is the hostname of of's preview for pull request pr, one label

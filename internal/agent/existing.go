@@ -53,6 +53,11 @@ func power(ctx context.Context, rt runtime.Runtime, q plan.PowerAsk) error {
 	if q.Start {
 		return rt.Start(ctx, cs[i].ID)
 	}
+	for _, a := range q.Adopted {
+		if cs[i].ID == a.ID || isAdopted(a, runtime.Started{Name: cs[i].Name, Labels: cs[i].Labels}) {
+			return fmt.Errorf("it is %s, adopted by the project %s: release it there first", a.Name, a.Project)
+		}
+	}
 	// Docker starts one with the policy "always" again when it starts itself.
 	if a, ok := rt.(runtime.Adopter); ok {
 		in, err := a.Inspect(ctx, cs[i].ID)

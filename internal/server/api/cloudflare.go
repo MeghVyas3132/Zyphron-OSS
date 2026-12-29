@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/cloudflare"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/compile"
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/dnsconn"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/server/domains"
 )
 
 type skippedName struct {
@@ -65,6 +67,8 @@ func (s *server) connectCloudflare(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "publish", fmt.Errorf("connected, plan not published: %w", err))
 		return
 	}
+	// The server may have another address than when it made its records.
+	s.syncRecords(r.Context(), true)
 	s.audit(r, "cloudflare.connect", map[string]any{"domain": s.pub.base.Domain})
 	s.cloudflareStatus(w, r)
 }
@@ -143,7 +147,7 @@ func (s *server) makeRecord(ctx context.Context, project, label, host string) (m
 
 // records are the records that point host at this server.
 func (s *server) records(host, label string) []cloudflare.Record {
-	r := s.record(host, label)
+	r := s.record(host, label, false)
 	if r.Type == "CNAME" {
 		return []cloudflare.Record{{Type: r.Type, Content: r.Value}}
 	}
@@ -162,11 +166,18 @@ func (s *server) dropRecord(ctx context.Context, host string) {
 }
 
 // ownNames are the names that stop answering when services gone of p go: their
-// custom domains, and the project's own address with the whole project.
+// custom domains and their own addresses, and the project's with the whole project.
 func (s *server) ownNames(ctx context.Context, p compile.Project, gone []compile.Service, whole bool) []string {
 	var out []string
-	if whole && s.pub.base.Domain != "" {
-		out = append(out, s.pub.base.Host(p.Label()))
+	own := compile.OwnHosts(p, s.pub.base)
+	if whole {
+		out = append(out, own...)
+	} else if len(own) > 0 {
+		for _, x := range gone {
+			if h := s.pub.base.Host(x.Name + "-" + p.Label()); slices.Contains(own, h) {
+				out = append(out, h)
+			}
+		}
 	}
 	if s.domains == nil {
 		return out
@@ -191,6 +202,11 @@ func (s *server) ownNames(ctx context.Context, p compile.Project, gone []compile
 // elsewhere are listed as skipped.
 func (s *server) setCloudflare(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("p")
+	s.pub.mu.Lock()
+	defer s.pub.mu.Unlock()
+	s.recMu.Lock() // or a pass over the records undoes half of this
+	defer s.recMu.Unlock()
+	s.recMade = nil
 	var b struct {
 		Proxied *bool `json:"proxied"`
 	}
@@ -219,25 +235,46 @@ func (s *server) setCloudflare(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "cloudflare", err)
 		return
 	}
-	var names []string
-	own := ""
-	if s.pub.base.Domain != "" {
-		own = s.pub.base.Host(s.label(r.Context(), project))
-		names = append(names, own)
+	snap, err := s.model.Snapshot(r.Context())
+	if err != nil {
+		s.fail(w, "cloudflare", err)
+		return
 	}
+	if *b.Proxied {
+		// Cloudflare refuses visitors of a name that leads to one of its proxied
+		// names from a zone it does not serve.
+		for _, d := range ds {
+			if !domains.Routed(d.Status) {
+				continue
+			}
+			if _, err := cf.Zone(r.Context(), d.Host); errors.Is(err, cloudflare.ErrNoRecord) && s.dns.Aliased(r.Context(), d.Host) {
+				rec := s.record(d.Host, d.Label, true)
+				writeError(w, http.StatusConflict, fmt.Sprintf("%s would stop answering: its DNS is not in the connected Cloudflare account, and it is a CNAME to a name that goes behind Cloudflare now. "+
+					"First change its record to %s %s, or move its DNS to that account", d.Host, rec.Type, rec.Value))
+				return
+			}
+		}
+	}
+	own := compile.OwnHosts(projectOf(snap, project), s.pub.base)
+	names := slices.Clone(own)
+	pending := map[string]bool{}
 	for _, d := range ds {
 		names = append(names, d.Host)
+		pending[d.Host] = !domains.Routed(d.Status)
 	}
 	changed, skipped := []string{}, []skippedName{}
 	for _, n := range names {
 		var err error
-		if n == own {
+		switch {
+		case slices.Contains(own, n):
 			err = s.proxyOwn(r.Context(), cf, n, *b.Proxied)
-		} else {
+		case pending[n]:
+			err = s.proxyPending(r.Context(), cf, n, *b.Proxied)
+		default:
 			err = cf.SetProxied(r.Context(), n, *b.Proxied)
 		}
 		switch {
-		case errors.Is(err, cloudflare.ErrNoRecord):
+		case errors.Is(err, cloudflare.ErrNoRecord), errors.Is(err, cloudflare.ErrTaken):
 			skipped = append(skipped, skippedName{Name: n, Why: err.Error()})
 		case err != nil:
 			writeError(w, http.StatusBadGateway, fmt.Sprintf("%s: %v (names already changed: %v)", n, err, changed))
@@ -246,8 +283,6 @@ func (s *server) setCloudflare(w http.ResponseWriter, r *http.Request) {
 			changed = append(changed, n)
 		}
 	}
-	s.pub.mu.Lock()
-	defer s.pub.mu.Unlock()
 	if err := s.domains.SetCloudflare(r.Context(), project, *b.Proxied); err != nil {
 		s.fail(w, "cloudflare", err)
 		return
@@ -260,13 +295,98 @@ func (s *server) setCloudflare(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"proxied": *b.Proxied, "changed": changed, "skipped": skipped})
 }
 
+// proxyPending switches the proxy for a custom domain that does not lead here yet,
+// unless its record still serves the site from where it was before.
+func (s *server) proxyPending(ctx context.Context, cf cloudflare.Client, host string, on bool) error {
+	recs, err := cf.Records(ctx, host)
+	if err != nil {
+		return err
+	}
+	for _, r := range recs {
+		if !cf.Ours(r) && !s.dns.Here(r) {
+			return fmt.Errorf("%w: %s leads elsewhere still, so Zyphron leaves it alone", cloudflare.ErrTaken, r)
+		}
+	}
+	return cf.SetProxied(ctx, host, on)
+}
+
+// syncRecords gives every name of a project behind Cloudflare its proxied record:
+// a service may be new, or have another address since. It asks Cloudflare only
+// about what changed. all looks at everything again, custom domains too.
+func (s *server) syncRecords(ctx context.Context, all bool) {
+	s.recMu.Lock()
+	defer s.recMu.Unlock()
+	cf, err := s.cloudflareClient(ctx)
+	if err != nil || s.model == nil || s.domains == nil {
+		return
+	}
+	snap, err := s.model.Snapshot(ctx)
+	if err != nil {
+		s.log.Error("cloudflare records", "err", err)
+		return
+	}
+	if all {
+		s.recMade = nil
+	}
+	want := map[string]bool{}
+	for _, p := range snap.Projects {
+		if p.Cloudflare {
+			for _, h := range compile.OwnHosts(p, s.pub.base) {
+				want[h] = true
+			}
+		}
+	}
+	made := map[string]bool{}
+	for h := range want {
+		if !s.recMade[h] {
+			if err := s.proxyOwn(ctx, cf, h, true); err != nil {
+				s.log.Error("cloudflare record", "host", h, "err", err)
+				continue
+			}
+		}
+		made[h] = true
+	}
+	s.recMade = made
+	if !all {
+		return
+	}
+	for _, p := range snap.Projects {
+		ds, err := s.domains.ListDomains(ctx, p.Name)
+		if err != nil {
+			s.log.Error("cloudflare records", "err", err)
+			continue
+		}
+		for _, d := range ds {
+			if recs, err := cf.Records(ctx, d.Host); err == nil && slices.ContainsFunc(recs, cf.Ours) {
+				if _, note := s.makeRecord(ctx, p.Name, d.Label, d.Host); note != "" {
+					s.log.Error("cloudflare record", "host", d.Host, "why", note)
+				}
+			}
+		}
+	}
+}
+
+// RunRecords keeps the records of names behind Cloudflare until ctx ends.
+func (r Releaser) RunRecords(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		r.s.syncRecords(ctx, false)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 // proxyOwn switches the proxy for a name under the wildcard record.
 func (s *server) proxyOwn(ctx context.Context, cf cloudflare.Client, host string, on bool) error {
 	recs, err := cf.Records(ctx, host)
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(recs, func(r cloudflare.Record) bool { return !r.Ours() }) {
+	if slices.ContainsFunc(recs, func(r cloudflare.Record) bool { return !cf.Ours(r) }) {
 		return cf.SetProxied(ctx, host, on)
 	}
 	if !on {

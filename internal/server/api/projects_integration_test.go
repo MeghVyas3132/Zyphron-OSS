@@ -786,3 +786,56 @@ func TestDashboardAddress(t *testing.T) {
 		t.Fatalf("revision %d (was %d), dashboard %+v", p.Revision, rev, p.Dashboard)
 	}
 }
+
+// Behind Cloudflare every name of the project is, a new service's too; a record
+// that still serves the site from elsewhere stays as it is.
+func TestCloudflareCoversEveryName(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	ctx := context.Background()
+	cf := e.withCloudflare()
+	e.call("PUT", "/v1/cloudflare", `{"token":"`+cfToken+`"}`, http.StatusOK)
+	ship := func(service string) {
+		t.Helper()
+		id, err := e.rel.CreateRelease(ctx, "demo", service, service+":1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.promote(id)
+	}
+	ship("web")
+	e.call("PUT", "/v1/projects/demo/services/api", `{"port":8080,"memory_mb":128}`, http.StatusOK)
+	ship("api")
+	cf.Put("example.com", cloudflare.Record{Type: "A", Name: "old.example.com", Content: "198.51.100.9"})
+	e.call("POST", "/v1/projects/demo/domains", `{"host":"OLD.example.com."}`, http.StatusCreated)
+	got := e.call("PUT", "/v1/projects/demo/cloudflare", `{"proxied":true}`, http.StatusOK)
+	if !cf.Proxied("demo.zyphron.test") || !cf.Proxied("api-demo.zyphron.test") || cf.Proxied("old.example.com") ||
+		!strings.Contains(fmt.Sprint(got["skipped"]), "198.51.100.9") {
+		t.Fatalf("%v", got)
+	}
+	e.call("PUT", "/v1/projects/demo/services/docs", `{"port":8080,"memory_mb":128}`, http.StatusOK)
+	ship("docs")
+	e.rel.s.syncRecords(ctx, false)
+	if !cf.Proxied("docs-demo.zyphron.test") {
+		t.Fatal("a new service's name is not behind Cloudflare")
+	}
+	e.call("DELETE", "/v1/projects/demo/services/api", "", http.StatusOK)
+	if cf.At("api-demo.zyphron.test") != "" || !cf.Proxied("demo.zyphron.test") {
+		t.Fatal("records after a service was deleted")
+	}
+	e.call("DELETE", "/v1/projects/demo/domains/OLD.example.com.", "", http.StatusNoContent)
+	if e.call("PUT", "/v1/projects/demo/cloudflare", `{"proxied":false}`, http.StatusOK); cf.At("demo.zyphron.test") != "" || cf.At("docs-demo.zyphron.test") != "" {
+		t.Fatal("records after the switch went off")
+	}
+}
+
+// A route written by hand to a deployed service would be dropped by the next
+// publish, so it is refused.
+func TestPlanCannotRouteToAService(t *testing.T) {
+	e := newEnv(t, 0)
+	e.setup()
+	got := e.call("PUT", "/v1/plan", `{"routes":[{"hosts":["a.example.com"],"upstreams":[{"service":"demo-web","port":8080,"weight":1}]}]}`, http.StatusBadRequest)
+	if !strings.Contains(fmt.Sprint(got["error"]), "zyphron domains add") {
+		t.Fatal(got)
+	}
+}

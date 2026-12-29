@@ -189,8 +189,10 @@ var redactions = []struct {
 }{
 	{regexp.MustCompile(`(?s)-----BEGIN [A-Z ]+-----.*?(?:-----END [A-Z ]+-----|$)`), "[hidden]"},
 	{regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9+/=._~-]{6,}`), "$1 [hidden]"},
-	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/@]*@`), "${1}[hidden]@"},
-	{regexp.MustCompile(`(?i)([\w.-]*(?:passw|passphrase|pwd|secret|token|api_?-?key|private_?-?key|access_?-?key|authorization|cookie|session|credential|signature|otp)[\w.-]*["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&"']+)`), "${1}[hidden]"},
+	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/]*@`), "${1}[hidden]@"},
+	{regexp.MustCompile(`(?im)\b((?:set-)?cookie\\*["']?\s*[:=]).*$`), "$1 [hidden]"},
+	{regexp.MustCompile(`(?i)\b(authorization\\*["']?\s*[:=]\s*\\*["']?)(?:[a-z]+\s+)?[^\s"',;\\]+`), "${1}[hidden]"},
+	{regexp.MustCompile(`(?i)([\w.-]*(?:passw|[_-]pass|\bpass|passphrase|pwd|secret|token|api_?-?key|private_?-?key|access_?-?key|authorization|cookie|session|credential|signature|otp)[\w.-]*\\*["']?\s*[:=]\s*)(?:\\*"[^"]*"|\\*'[^']*'|[^\s,;&"']+)`), "${1}[hidden]"},
 	{regexp.MustCompile(`\b(?:eyJ[\w-]+\.[\w-]+(?:\.[\w-]+)?|zy_[a-z]+_[\w-]+|gh[pousr]_\w+|github_pat_\w+|gsk_\w+|sk-[\w-]+|AKIA\w+|xox[a-z]-[\w-]+)`), "[hidden]"},
 	{regexp.MustCompile(`[\w.+%-]+@[\w-]+(?:\.[\w-]+)+`), "[email]"},
 	{regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`), "[address]"},

@@ -158,7 +158,11 @@ func (s *server) unusual(ctx context.Context, now time.Time) error {
 			case missing && !low && minutes >= 28 && !is(id, "incident.service_down"): // that one already says why
 				say(id, ops.KindTrafficLow, fmt.Sprintf("%d requests in half an hour where about %.0f are usual at this time. Zyphron sees nothing wrong with the app itself: look at its DNS, what links to it, or a page before it that fails", got, usual))
 			case low && back:
-				say(id, ops.KindTrafficLow+".resolved", "visitors are back")
+				msg := "visitors are back"
+				if usual == 0 {
+					msg = "what is usual at this time is not known any more, so this is no longer watched"
+				}
+				say(id, ops.KindTrafficLow+".resolved", msg)
 			}
 		}
 	}

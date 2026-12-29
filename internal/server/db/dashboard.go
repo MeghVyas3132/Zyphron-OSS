@@ -237,11 +237,13 @@ func (d *DB) OpenProblems(ctx context.Context) ([]compile.StoredEvent, error) {
 }
 
 // IncidentEvents returns the events incidents and reports are made of, since a
-// time, oldest first: problems, what Zyphron did about them, and releases.
+// time, oldest first: problems, what Zyphron did about them, and releases. A
+// problem that is still open is there however old it is.
 func (d *DB) IncidentEvents(ctx context.Context, since time.Time) ([]compile.StoredEvent, error) {
 	rows, err := d.pool.Query(ctx, `select seq, id, service, release, kind, message, numbers, at, subject from events
 		where at >= $1 and (`+problemKinds+` or kind like 'care.%' or kind like 'drill.%' or kind like '%.resolved'
 			or kind in ('release.started', 'release.promoted', 'resource.raised', 'incident.stable_recovered'))
+			or seq in (select seq from (`+openProblems+`) p)
 		order by seq`, since)
 	if err != nil {
 		return nil, err

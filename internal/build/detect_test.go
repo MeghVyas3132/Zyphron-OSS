@@ -258,3 +258,11 @@ func TestPackageJSONForAssets(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 }
+
+// This repository deploys itself with its own Dockerfile, not a generated one.
+func TestZyphronItself(t *testing.T) {
+	s, err := Detect("../..", "server")
+	if err != nil || !strings.Contains(string(s.Dockerfile), "ENTRYPOINT [\"/zyphron\", \"server\"]") {
+		t.Fatalf("%v: %s", err, s.Dockerfile)
+	}
+}

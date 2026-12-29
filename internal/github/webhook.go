@@ -54,7 +54,7 @@ type Starter interface {
 
 // PRCloser tears down what a pull request left (its preview).
 type PRCloser interface {
-	ClosePR(ctx context.Context, l Link, pr int)
+	ClosePR(ctx context.Context, l Link, pr int) error
 }
 
 // Webhook receives GitHub's deliveries at /api/github/webhook.
@@ -250,9 +250,11 @@ func (h *Webhook) pullRequest(ctx context.Context, body []byte) (int, error) {
 	switch ev.Action {
 	case "closed":
 		if h.PRs != nil {
+			var errs []error
 			for _, l := range links {
-				h.PRs.ClosePR(ctx, l, ev.Number)
+				errs = append(errs, h.PRs.ClosePR(ctx, l, ev.Number))
 			}
+			return 0, errors.Join(errs...)
 		}
 		return 0, nil
 	case "opened", "synchronize", "reopened":
@@ -275,4 +277,107 @@ func (h *Webhook) pullRequest(ctx context.Context, body []byte) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// Head is the commit a branch is at.
+func (a *App) Head(ctx context.Context, repo, branch string) (sha string, installation int64, err error) {
+	inst, err := a.Installation(ctx, repo)
+	if err != nil {
+		return "", 0, err
+	}
+	tok, err := a.InstallationToken(ctx, inst)
+	if err != nil {
+		return "", 0, err
+	}
+	var out struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := a.do(ctx, http.MethodGet, "/repos/"+repo+"/git/ref/heads/"+branch, "token "+tok, nil, &out); err != nil {
+		return "", 0, fmt.Errorf("branch %s of %s: %w", branch, repo, err)
+	}
+	return out.Object.SHA, inst, nil
+}
+
+// Pushed is a linked service and the commit of the last push to its branch that
+// was heard of.
+type Pushed struct {
+	Link
+	SHA string
+}
+
+// CatchUp starts what pushes would have that GitHub could not deliver: it tries a
+// webhook once, and the server may have been restarting. pushed lists the services
+// that were deployed by a push before.
+func (h *Webhook) CatchUp(ctx context.Context, a *App, pushed func(context.Context) ([]Pushed, error), wait time.Duration) error {
+	behind := func() (map[Link]string, map[Link]int64, map[Link]string, error) {
+		list, err := pushed(ctx)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		type branch struct{ repo, name string }
+		heads, insts := map[branch]string{}, map[branch]int64{}
+		at, inst, was := map[Link]string{}, map[Link]int64{}, map[Link]string{}
+		for _, p := range list {
+			b := branch{strings.ToLower(p.Repo), p.Branch}
+			if _, ok := heads[b]; !ok {
+				sha, i, err := a.Head(ctx, p.Repo, p.Branch)
+				if err != nil {
+					h.log().Warn("look for pushes that were missed", "repo", p.Repo, "err", err)
+				}
+				heads[b], insts[b] = sha, i
+			}
+			if sha := heads[b]; sha != "" && sha != p.SHA {
+				at[p.Link], inst[p.Link], was[p.Link] = sha, insts[b], p.SHA
+			}
+		}
+		return at, inst, was, nil
+	}
+	first, _, _, err := behind()
+	if err != nil || len(first) == 0 {
+		return err
+	}
+	// Its webhook may be on the way.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(wait):
+	}
+	at, inst, was, err := behind()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for l, sha := range at {
+		if first[l] != sha {
+			continue // pushed just now
+		}
+		id, err := h.Runs.Start(ctx, pipeline.Request{Project: l.Project, Service: l.Service, Trigger: "push", Ref: sha,
+			Branch: l.Branch, Repo: l.Repo, Installation: inst[l], Before: was[l], Forced: true})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		h.log().Info("a push was missed: its run starts now", "repo", l.Repo, "commit", sha, "service", l.Project+"/"+l.Service, "run", id)
+	}
+	return errors.Join(errs...)
+}
+
+// KeepUp catches up now and every quarter of an hour, until ctx ends.
+func (h *Webhook) KeepUp(ctx context.Context, app func(context.Context) (*App, error), pushed func(context.Context) ([]Pushed, error)) {
+	t := time.NewTicker(15 * time.Minute)
+	defer t.Stop()
+	for {
+		if a, err := app(ctx); err == nil && a != nil {
+			if err := h.CatchUp(ctx, a, pushed, time.Minute); err != nil && ctx.Err() == nil {
+				h.log().Error("look for pushes that were missed", "err", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

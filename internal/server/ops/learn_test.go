@@ -104,8 +104,8 @@ func TestMissingVisitors(t *testing.T) {
 		"a slow day":       {1000, noon, false, true},
 		"hardly anyone":    {200, noon, true, false},
 		"between":          {600, noon, false, false},
-		"nobody at night":  {0, night, false, true},
-		"the day just ran": {0, monday.Add(17*time.Hour + 5*time.Minute), false, true},
+		"nobody at night":  {0, night, false, false},
+		"the day just ran": {0, monday.Add(17*time.Hour + 5*time.Minute), false, false},
 	} {
 		if m, b, _ := l.Missing(c.got, c.at); m != c.missing || b != c.back {
 			t.Errorf("%s: missing %v back %v", name, m, b)

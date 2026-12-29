@@ -143,7 +143,12 @@ const filePrefix = "dns-"
 func (k *Keeper) Sync(ctx context.Context, want *plan.DNS, fetch func(context.Context) (Secret, error)) (w *proxy.Wildcard, changed bool, err error) {
 	if want != nil {
 		if err := k.follow(ctx, *want, fetch); err != nil {
-			return k.last, false, err
+			if k.loaded {
+				return k.last, false, err
+			}
+			// After a restart, what the host has is better than nothing.
+			w, changed, _ := k.Sync(ctx, nil, nil)
+			return w, changed, err
 		}
 	}
 	stamp := k.filesStamp()
@@ -203,7 +208,7 @@ func (k *Keeper) follow(ctx context.Context, want plan.DNS, fetch func(context.C
 		}
 		return nil // the host's own settings are not the server's to remove
 	}
-	if err == nil && have != nil && have.Rev == want.Rev {
+	if err == nil && have != nil && have.Rev == want.Rev && have.Domain == want.Domain {
 		return nil
 	}
 	got, err := fetch(ctx)
