@@ -2,6 +2,7 @@ package release
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -373,7 +374,7 @@ func TestReleaseCommandThatOutlivedTheAgent(t *testing.T) {
 	for range 5 {
 		h.step(s)
 	}
-	job := h.jobs.jobs[0]
+	job := h.jobs.first(t)
 	labels := map[string]string{runtime.LabelJob: "true"}
 	for k, v := range job.Labels {
 		labels[k] = v
@@ -424,7 +425,7 @@ func TestReleaseCommandHasTheServicesLimits(t *testing.T) {
 	s.Candidate.Container.MemoryMB, s.Candidate.Container.CPUs = 256, 0.5
 	h.jobs.code = 137
 	h.until(s, KindFailed)
-	if j := h.jobs.jobs[0]; j.MemoryMB != 256 || j.CPUs != 0.5 {
+	if j := h.jobs.first(t); j.MemoryMB != 256 || j.CPUs != 0.5 {
 		t.Fatalf("job %+v", j)
 	}
 	if e := h.event(KindFailed); !strings.Contains(e.Message, "256 MB") {
@@ -490,7 +491,7 @@ func TestFailedVersionServesUntilStableIsReady(t *testing.T) {
 func (h *harness) id(release string, n int) string {
 	obs, _ := h.rt.List(context.Background())
 	for _, o := range obs {
-		if o.Labels[LabelRelease] == release && strings.HasSuffix(o.Name, "-"+string(rune('0'+n))) {
+		if o.Labels[LabelRelease] == release && strings.HasSuffix(o.Name, fmt.Sprintf("-%d", n)) {
 			return o.ID
 		}
 	}
