@@ -99,8 +99,11 @@ func (d *DB) RevokeToken(ctx context.Context, plain string) error {
 	return err
 }
 
-// RecordAgentStatus stores the agent's latest report (by when it was observed).
+// RecordAgentStatus stores the agent's latest report (by when it was observed),
+// without the adopted containers: they come with their environment, and
+// RecordAdopted keeps what is needed of them.
 func (d *DB) RecordAgentStatus(ctx context.Context, s plan.Status) error {
+	s.Adopted = nil
 	body, err := json.Marshal(s)
 	if err != nil {
 		return err

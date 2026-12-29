@@ -505,8 +505,9 @@ func openKinds(d *db.DB) func(context.Context) ([]string, error) {
 	}
 }
 
-// upkeep looks after Zyphron's own history until ctx ends: once a day it
-// deletes what is past its time, and on Mondays it sends the week's report.
+// upkeep looks after Zyphron's own history until ctx ends: it seals what an
+// older server stored in the clear, once a day it deletes what is past its time,
+// and on Mondays it sends the week's report.
 func upkeep(ctx context.Context, d *db.DB, feed func(context.Context, []release.Event), log *slog.Logger) {
 	var pruned time.Time
 	reported := ""
@@ -527,6 +528,13 @@ func upkeep(ctx context.Context, d *db.DB, feed func(context.Context, []release.
 			}
 		} else {
 			rolled = now
+		}
+		if n, err := d.SealStored(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Error("seal what was stored in the clear", "err", err)
+			}
+		} else if n > 0 {
+			log.Info("sealed the environment in stored plans", "rows", n)
 		}
 		if now.Sub(pruned) >= 24*time.Hour {
 			if n, err := d.Prune(ctx, now); err != nil {

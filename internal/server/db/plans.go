@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -33,11 +32,15 @@ func (d *DB) PutPlan(ctx context.Context, p plan.Plan) (int64, error) {
 		return 0, err
 	}
 	p.Revision = rev
-	body, err := json.Marshal(p)
+	releasing, err := selfReleasing(ctx, tx)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, "insert into plan_revisions(revision, body) values ($1, $2)", rev, body); err != nil {
+	body, sealed, err := d.encodePlan(p, !releasing)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, "insert into plan_revisions(revision, body, env_sealed) values ($1, $2, $3)", rev, body, sealed); err != nil {
 		return 0, fmt.Errorf("store plan: %w", err)
 	}
 	if _, err := tx.Exec(ctx, "select pg_notify($1, $2)", planChannel, fmt.Sprint(rev)); err != nil {
@@ -70,19 +73,15 @@ func (d *DB) AdvanceRevisions(ctx context.Context, past int64) error {
 
 // LatestPlan returns the newest plan, or ErrNoPlan.
 func (d *DB) LatestPlan(ctx context.Context) (plan.Plan, error) {
-	var body []byte
-	err := d.pool.QueryRow(ctx, "select body from plan_revisions order by revision desc limit 1").Scan(&body)
+	var body, sealed []byte
+	err := d.pool.QueryRow(ctx, "select body, env_sealed from plan_revisions order by revision desc limit 1").Scan(&body, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return plan.Plan{}, ErrNoPlan
 	}
 	if err != nil {
 		return plan.Plan{}, err
 	}
-	var p plan.Plan
-	if err := json.Unmarshal(body, &p); err != nil {
-		return plan.Plan{}, fmt.Errorf("decode stored plan: %w", err)
-	}
-	return p, nil
+	return d.decodePlan(body, sealed)
 }
 
 // WaitForPlanAfter returns the latest plan once its revision is above rev. It
