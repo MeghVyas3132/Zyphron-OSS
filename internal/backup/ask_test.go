@@ -21,7 +21,7 @@ import (
 
 //nolint:gosec // made-up credentials: the answer must hide them
 const withShop = `target: {repo: "rest:https://me:hunter2@backup.example/zy", password_file: /x}
-sources: {postgres_container: pg, db_name: d, db_user: u, volumes: [uploads], databases: [{name: shop, container: c, db: shop, user: u}]}
+sources: {postgres_container: pg, db_name: d, db_user: u, paths: [], volumes: [uploads], databases: [{name: shop, container: c, db: shop, user: u}]}
 `
 
 func TestAsk(t *testing.T) {
@@ -444,7 +444,7 @@ func TestChangesAtTheSameTime(t *testing.T) {
 		}
 	}
 	c, err := LoadConfig(s.ManagedPath)
-	if err != nil || len(c.Sources.Databases) != 4 || len(c.Sources.Paths) != 3 || len(c.Sources.Volumes) != 1 {
+	if err != nil || len(c.Sources.Databases) != 4 || len(c.Sources.Paths) != 1 || len(c.Sources.Volumes) != 1 {
 		t.Fatalf("%+v %v", c.Sources, err)
 	}
 	if left, _ := os.ReadDir(filepath.Dir(s.ManagedPath)); len(left) != 1 {

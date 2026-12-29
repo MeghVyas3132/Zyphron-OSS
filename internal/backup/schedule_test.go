@@ -13,7 +13,7 @@ import (
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/release"
 )
 
-const minimal = "target: {repo: /r, password_file: /x}\nsources: {postgres_container: pg, db_name: d, db_user: u}\n"
+const minimal = "target: {repo: /r, password_file: /x}\nsources: {postgres_container: pg, db_name: d, db_user: u, paths: []}\n"
 
 type sched struct {
 	*Scheduler
