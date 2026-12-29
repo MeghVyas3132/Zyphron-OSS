@@ -150,7 +150,11 @@ func (d *DB) AppendJobLog(ctx context.Context, id string, chunk []byte) (cancell
 		return false, err
 	}
 	if len(chunk) > 0 {
-		if _, err := d.pool.Exec(ctx, `insert into job_logs (job_id, data) values ($1, $2)`, id, chunk); err != nil {
+		var seq int64
+		if err := d.pool.QueryRow(ctx, `insert into job_logs (job_id, data) values ($1, $2) returning seq`, id, chunk).Scan(&seq); err != nil {
+			return false, err
+		}
+		if err := d.trimLog(ctx, "job_logs", "job_id", "data", id, seq, len(chunk)); err != nil {
 			return false, err
 		}
 	}

@@ -463,6 +463,10 @@ a type change without a `-- contract: <release>` comment), so the previous
 server always works against the newer schema. The server answers at the base
 domain and `zyphron.<domain>`.
 
+The previous server stays warm for 15 minutes and finishes the builds it was
+working on. One that it does not finish in that time is started over by the new
+server, unless its branch has a newer commit by then.
+
 Switching an install from the host server to the container (once):
 
 ```sh
@@ -595,6 +599,14 @@ ZYPHRON_MAIL_TO=you@example.com
 ENV
 sudo install -m 0644 deploy/systemd/zyphron-watch.service /etc/systemd/system/
 sudo systemctl enable --now zyphron-watch
+```
+
+If the watcher's token or the agent's may have leaked, make a new one, put it in
+place of the old one and revoke that on the Zyphron server:
+
+```sh
+sudo zyphron server token list                   # every kind, and when each was last used
+sudo zyphron server token revoke 7
 ```
 
 ## Header rules, redirects, paths and compression

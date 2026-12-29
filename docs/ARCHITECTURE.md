@@ -203,7 +203,11 @@ Planned: one command for all of it.
   dashboard's address); sessions end after 7 idle days or 30 in all. The first
   passkey needs a one-time link printed on the server. API tokens for the CLI; a
   dashboard session does not open the API.
-- Secrets AES-256-GCM encrypted at rest; master key and backup password kept offline by the owner.
+- Secrets AES-256-GCM encrypted at rest, the environment in stored plans and of
+  adopted containers included; master key and backup password kept offline by the
+  owner. Two exceptions: the containers of a hand-written `plan.json` keep their
+  `env` as written, and while Zyphron's own server is being released plans are
+  stored as its previous version reads them, and sealed when the release ends.
 - Webhook HMAC, cross-origin requests refused (also from projects' own
   subdomains), a content security policy without inline code, audit log of every human and automatic action.
 - Least-privilege tokens: DNS provider (one zone, DNS only, sealed at rest and

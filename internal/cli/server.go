@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -14,11 +15,12 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -198,18 +200,36 @@ func newServerCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			runner, interrupted, err := pipe.runner(ctx, d, gh, log)
+			runner, own, err := pipe.runner(d, gh)
 			if err != nil {
 				return err
+			}
+			// A self-deploy starts this server beside the previous one, which
+			// still works on its runs until it stops.
+			var interrupted []string
+			selfRelease := os.Getenv("ZYPHRON_SELF_RELEASE")
+			beside := false
+			if selfRelease != "" {
+				st, err := d.ReleaseStatus(ctx, selfRelease)
+				if err != nil && !errors.Is(err, db.ErrNotFound) {
+					return err
+				}
+				beside = st == db.StatusReleasing
+			}
+			if !beside {
+				if interrupted, err = own.cutOff(ctx); err != nil {
+					return err
+				}
 			}
 			var ghCfg *api.GitHubConfig
 			var hook *github.Webhook
 			listeners := notifiers{noPreviews{notifier}}
+			report := func([]string) {}
 			if gh != nil {
 				reporter := &github.Reporter{Apps: gh, Logs: d, Deployments: d, Feed: d, Log: log}
 				defer reporter.Close()
 				runner.Observer = reporter
-				reportInterrupted(ctx, d, reporter, interrupted)
+				report = func(ids []string) { reportInterrupted(ctx, d, reporter, ids) }
 				listeners = append(listeners, reporter)
 				hook = &github.Webhook{Store: hookStore{DB: d, Settings: gh}, Runs: runner, Log: log}
 				ghCfg = &api.GitHubConfig{PublicURL: publicURL, App: gh, Links: d, Webhook: hook}
@@ -233,9 +253,26 @@ func newServerCmd() *cobra.Command {
 			go releaser.RunScaler(ctx)
 			go releaser.RunLearner(ctx)
 			go upkeep(ctx, d, recordAndNotify(d, listeners, log), log)
-			if !lite {
-				go runAgain(ctx, d, runner, interrupted, log)
-			}
+			go func() {
+				if beside {
+					if !previousStopped(ctx, d, selfRelease) {
+						return
+					}
+					var err error
+					if interrupted, err = own.cutOff(ctx); err != nil {
+						log.Error("mark the previous server's runs", "err", err)
+						return
+					}
+				}
+				if len(interrupted) == 0 {
+					return
+				}
+				log.Warn("runs interrupted by the last server stop", "runs", interrupted)
+				report(interrupted)
+				if !lite {
+					runAgain(ctx, d, runner, interrupted, log)
+				}
+			}()
 			if hook != nil {
 				hook.PRs = releaser // a closed pull request's preview is removed
 			}
@@ -468,9 +505,80 @@ func newTokenCmd(open func(context.Context) (*db.DB, error)) *cobra.Command {
 	}
 	create.Flags().StringVar(&kind, "kind", "", "owner, agent or watch (required)")
 	create.Flags().StringVar(&file, "file", "", "write the token to this new file (mode 0600) instead of printing it")
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List the tokens that work, the agent's and the outside monitor's too",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			d, err := open(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			return listTokens(cmd.Context(), cmd.OutOrStdout(), d)
+		},
+	}
+	revoke := &cobra.Command{
+		Use:   "revoke <id>",
+		Short: "Make a token of any kind useless at once (the ids: zyphron server token list)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil {
+				return fmt.Errorf("token id %q: want a number (see: zyphron server token list)", args[0])
+			}
+			d, err := open(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			return revokeToken(cmd.Context(), cmd.OutOrStdout(), d, id)
+		},
+	}
 	cmd := &cobra.Command{Use: "token", Short: "Manage API tokens"}
-	cmd.AddCommand(create)
+	cmd.AddCommand(create, list, revoke)
 	return cmd
+}
+
+type tokenStore interface {
+	Tokens(ctx context.Context) ([]db.Token, error)
+	RevokeTokenID(ctx context.Context, id int64) (string, error)
+	Audit(ctx context.Context, actor, action string, detail any) error
+}
+
+func listTokens(ctx context.Context, w io.Writer, d tokenStore) error {
+	toks, err := d.Tokens(ctx)
+	if err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "ID\tKIND\tNAME\tCREATED\tLAST USED")
+	for _, t := range toks {
+		used := "never"
+		if t.LastUsedAt != nil {
+			used = t.LastUsedAt.Local().Format("2006-01-02 15:04")
+		}
+		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", t.ID, t.Kind, t.Name, t.CreatedAt.Local().Format("2006-01-02 15:04"), used)
+	}
+	return tw.Flush()
+}
+
+func revokeToken(ctx context.Context, w io.Writer, d tokenStore, id int64) error {
+	kind, err := d.RevokeTokenID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if kind == "" {
+		return fmt.Errorf("no token %d works (see: zyphron server token list)", id)
+	}
+	if err := d.Audit(ctx, "owner", "token.revoke", map[string]any{"id": id, "kind": kind}); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s token %d works no more\n", kind, id)
+	if err == nil && kind != db.KindOwner {
+		_, err = fmt.Fprintf(w, "If it was the one in use: zyphron server token create --kind %s, and put the new one in its place.\n", kind)
+	}
+	return err
 }
 
 // retention deletes images beyond each service's keep_releases (default 5) promoted releases.
@@ -505,8 +613,9 @@ func openKinds(d *db.DB) func(context.Context) ([]string, error) {
 	}
 }
 
-// upkeep looks after Zyphron's own history until ctx ends: once a day it
-// deletes what is past its time, and on Mondays it sends the week's report.
+// upkeep looks after Zyphron's own history until ctx ends: it seals what an
+// older server stored in the clear, once a day it deletes what is past its time,
+// and on Mondays it sends the week's report.
 func upkeep(ctx context.Context, d *db.DB, feed func(context.Context, []release.Event), log *slog.Logger) {
 	var pruned time.Time
 	reported := ""
@@ -515,8 +624,8 @@ func upkeep(ctx context.Context, d *db.DB, feed func(context.Context, []release.
 	defer t.Stop()
 	for {
 		now := time.Now()
-		// Two days back at first and once a day, as an agent sends what it kept
-		// while the server was away; the last hours otherwise.
+		// Two days back at first and once a day, the last hours otherwise. What
+		// an agent kept while the server was away is added up as it comes.
 		since := now.Add(-2 * time.Hour)
 		if rolled.IsZero() || now.Sub(pruned) >= 24*time.Hour {
 			since = now.Add(-50 * time.Hour)
@@ -527,6 +636,13 @@ func upkeep(ctx context.Context, d *db.DB, feed func(context.Context, []release.
 			}
 		} else {
 			rolled = now
+		}
+		if n, err := d.SealStored(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Error("seal what was stored in the clear", "err", err)
+			}
+		} else if n > 0 {
+			log.Info("sealed the environment in stored plans", "rows", n)
 		}
 		if now.Sub(pruned) >= 24*time.Hour {
 			if n, err := d.Prune(ctx, now); err != nil {
@@ -655,31 +771,19 @@ type pipelineSettings struct {
 	buildkit, sources, localRepos, pushRegistry, pullRegistry string
 }
 
-// runner prepares the pipeline runner: runs left active by a previous server
-// process are marked interrupted and their checkouts removed.
-func (p pipelineSettings) runner(ctx context.Context, d *db.DB, gh *github.Settings, log *slog.Logger) (*pipeline.Runner, []string, error) {
-	interrupted, err := d.InterruptRuns(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(interrupted) > 0 {
-		log.Warn("runs interrupted by the last server stop", "runs", interrupted)
-	}
+// runner prepares the pipeline runner and the store that knows its runs.
+func (p pipelineSettings) runner(d *db.DB, gh *github.Settings) (*pipeline.Runner, *ownRuns, error) {
 	if err := os.MkdirAll(p.sources, 0o755); err != nil { //nolint:gosec // the agent reads checkouts from here
 		return nil, nil, err
-	}
-	if entries, err := os.ReadDir(p.sources); err == nil {
-		for _, e := range entries {
-			_ = os.RemoveAll(filepath.Join(p.sources, e.Name()))
-		}
 	}
 	src := pipeline.Sources{Local: pipeline.LocalSource{Root: p.localRepos}}
 	if gh != nil {
 		src.GitHub = github.Source{Apps: gh}
 	}
-	return &pipeline.Runner{Store: pipeline.DBStore{DB: d}, Source: src,
+	own := &ownRuns{Store: pipeline.DBStore{DB: d}, db: d, sources: p.sources}
+	return &pipeline.Runner{Store: own, Source: src,
 		Jobs: pipeline.AgentJobs{DB: d}, Builder: build.Builder{Addr: p.buildkit}, SourceRoot: p.sources,
-		PushRepo: p.pushRegistry, PullRepo: p.pullRegistry}, interrupted, nil
+		PushRepo: p.pushRegistry, PullRepo: p.pullRegistry}, own, nil
 }
 
 // gitHubSettings turns GitHub on when the server has a public URL and a
@@ -788,10 +892,12 @@ func reportInterrupted(ctx context.Context, runs interface {
 }
 
 // runAgain starts the runs over that the last stop of the server cut off, once
-// each. One that was releasing is left alone: the agent has the release.
+// each. One that was releasing is left alone: the agent has the release. So is
+// one whose branch has a newer run.
 func runAgain(ctx context.Context, d interface {
 	GetRun(ctx context.Context, id string) (db.Run, error)
 	CutOffBefore(ctx context.Context, r db.Run) (bool, error)
+	Replaced(ctx context.Context, r db.Run) (bool, error)
 }, runs interface {
 	Start(ctx context.Context, req pipeline.Request) (string, error)
 }, ids []string, log *slog.Logger) {
@@ -808,8 +914,14 @@ func runAgain(ctx context.Context, d interface {
 			log.Warn("a run was cut off and is not started again", "run", id, "twice", again, "err", err)
 			continue
 		}
+		if newer, err := d.Replaced(ctx, r); err != nil || newer {
+			log.Info("a run was cut off and is not started again", "run", id, "newer", newer, "err", err)
+			continue
+		}
+		// Forced: its push was let in already, and may itself have gone back to a
+		// commit that an earlier one replaced.
 		next, err := runs.Start(ctx, pipeline.Request{Project: r.Project, Service: r.Service, Trigger: r.Trigger, Ref: r.Ref,
-			Branch: r.Branch, PR: r.PR, Repo: r.Repo, Before: r.Before})
+			Branch: r.Branch, PR: r.PR, Repo: r.Repo, Forced: true})
 		if err != nil {
 			log.Warn("a run was cut off and is not started again", "run", id, "err", err)
 			continue

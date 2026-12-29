@@ -21,6 +21,7 @@ var migrations embed.FS
 type DB struct {
 	pool *pgxpool.Pool
 	box  Sealer // nil: service env is stored in the clear
+	late lateMinutes
 }
 
 // Sealer seals values at rest (secret.Box).

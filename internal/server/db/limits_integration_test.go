@@ -44,3 +44,32 @@ func TestStackAndMemoryLimits(t *testing.T) {
 		t.Fatalf("unknown service: %v", err)
 	}
 }
+
+// A port the owner sets is no longer the build's to choose.
+func TestOwnersPortStays(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	if err := d.CreateProject(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	put := func(port, memory int) {
+		t.Helper()
+		if err := d.PutService(ctx, "shop", compile.Service{Name: "web", Port: port, MemoryMB: memory}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(0, 0)
+	if err := d.AutoPort(ctx, "shop", "web"); err != nil {
+		t.Fatal(err)
+	}
+	put(0, 256) // another setting leaves it to the build
+	for _, step := range []struct{ detected, want int }{{0, 0}, {3000, 8080}} {
+		if err := d.SetDetected(ctx, "shop", "web", "nextjs", step.detected); err != nil {
+			t.Fatal(err)
+		}
+		if got := service(t, d, "shop", "web").Port; got != step.want {
+			t.Fatalf("port %d after a build with %d, want %d", got, step.detected, step.want)
+		}
+		put(8080, 256)
+	}
+}

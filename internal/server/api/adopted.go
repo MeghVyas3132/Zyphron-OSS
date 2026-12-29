@@ -32,6 +32,23 @@ func (s *server) adopt(w http.ResponseWriter, r *http.Request) {
 	}
 	s.pub.mu.Lock()
 	defer s.pub.mu.Unlock()
+	// A name that something in the plan has would keep every later plan from
+	// being published. One already adopted is the store's to refuse.
+	if err := s.pub.check(r.Context(), func(snap *compile.Snapshot) {
+		for _, p := range snap.Projects {
+			if slices.ContainsFunc(p.Adopted, func(x plan.Adopted) bool { return x.Name == a.Name }) {
+				return
+			}
+		}
+		for i := range snap.Projects {
+			if snap.Projects[i].Name == project {
+				snap.Projects[i].Adopted = append(snap.Projects[i].Adopted, a)
+			}
+		}
+	}); err != nil {
+		s.fail(w, "adopt", fmt.Errorf("%s was not adopted: %w", a.Name, err))
+		return
+	}
 	if err := s.adopted.Adopt(r.Context(), project, a); err != nil {
 		s.fail(w, "adopt", err)
 		return

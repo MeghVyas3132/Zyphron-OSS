@@ -66,6 +66,9 @@ func newEventsCmd() *cobra.Command {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s  %-14s %-10s %-26s %s\n", e.At.Local().Format("15:04:05"), e.Service, e.Release, e.Kind, e.Message)
 				after = e.Seq
 			}
+			if len(evs) > 0 {
+				continue // one answer holds a part of them
+			}
 			if !follow {
 				return nil
 			}

@@ -3,11 +3,13 @@
 package compile
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -92,7 +94,8 @@ type Project struct {
 	Name       string
 	Subdomain  string    // its label under the base domain; "" for its name
 	Cloudflare bool      // behind Cloudflare's proxy (zyphron projects cloudflare)
-	Services   []Service // in creation order: the first routed one gets the bare project name
+	Services   []Service // in creation order
+	Main       string    // the service that has the bare project name (see barer)
 	// Adopted are containers Zyphron did not create (design §7.17).
 	Adopted []plan.Adopted
 }
@@ -221,7 +224,7 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 			a.Networks = []string{use(base.ProjectNetwork(proj.Name))}
 			p.Adopted = append(p.Adopted, a)
 		}
-		bareTaken := false
+		bare := barer(proj)
 		for _, s := range proj.Services {
 			if s.Stable == nil && s.Candidate == nil {
 				continue // nothing built yet
@@ -279,8 +282,8 @@ func compile(snap Snapshot, base Base) (plan.Plan, []Clash) {
 				hosts = []string{PreviewHost(proj, Service{Name: s.PreviewOf}, s.PreviewPR, base)}
 			} else {
 				label := s.Name + "-" + proj.Label()
-				if !bareTaken {
-					label, bareTaken = proj.Label(), true
+				if s.Name == bare {
+					label = proj.Label()
 				}
 				hosts = append([]string{base.Host(label)}, s.Domains...)
 				if self && base.Domain != "" {
@@ -501,15 +504,26 @@ func ReservedHost(name string) bool { return reservedHostRe.MatchString(name) }
 // PreviewName is the service name of service's preview for pull request pr.
 func PreviewName(service string, pr int) string { return fmt.Sprintf("pr%d-%s", pr, service) }
 
-// barer is the project's service that has the bare project name: the first
-// routed, deployed production service.
+// barer is the project's service that has the bare project name: Main while it
+// is routed, so that deploying another service never takes the address away from
+// a live one. Else the first that is live, or else the first being released.
 func barer(proj Project) string {
+	live, releasing := "", ""
 	for _, s := range proj.Services {
-		if s.PreviewPR == 0 && s.Port != 0 && (s.Stable != nil || s.Candidate != nil) {
+		if s.PreviewPR != 0 || s.Port == 0 || (s.Stable == nil && s.Candidate == nil) {
+			continue
+		}
+		if s.Name == proj.Main {
 			return s.Name
 		}
+		if live == "" && s.Stable != nil {
+			live = s.Name
+		}
+		if releasing == "" {
+			releasing = s.Name
+		}
 	}
-	return ""
+	return cmp.Or(live, releasing)
 }
 
 // PreviewHost is the hostname of of's preview for pull request pr, one label
@@ -542,12 +556,28 @@ const (
 	SelfService = "server"
 )
 
+// checkHealthPath refuses a path that no request can be made for. Caddy would
+// not take a configuration with one, and with that no other change either.
+func checkHealthPath(p string) error {
+	if p == "" {
+		return nil
+	}
+	_, err := url.ParseRequestURI(p)
+	if err != nil || p[0] != '/' || strings.HasPrefix(p, "//") || strings.ContainsFunc(p, func(r rune) bool { return r <= ' ' || r == '#' || r == 0x7f }) {
+		return fmt.Errorf("%w: health_path %q: want a path that starts with / , like /healthz", ErrInvalid, p)
+	}
+	return nil
+}
+
 // CheckService refuses settings Zyphron's own server cannot take: it releases
 // blue-green, one replica (the agent keeps the previous one warm to switch
 // back), and its migrations run at its own start, never as a release command.
 func CheckService(project string, s Service) error {
 	if err := s.HTTP.Validate(); err != nil { // also of a worker, whose route the plan check never sees
 		return fmt.Errorf("%w: http: %v", ErrInvalid, err)
+	}
+	if err := checkHealthPath(s.HealthPath); err != nil {
+		return err
 	}
 	if s.SLO != 0 && (s.SLO < 90 || s.SLO > 99.99) {
 		return fmt.Errorf("%w: the share of requests to answer (slo) is 90 to 99.99 percent, or 0 for none", ErrInvalid)

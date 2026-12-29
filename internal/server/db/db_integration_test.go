@@ -154,6 +154,27 @@ func TestDB(t *testing.T) {
 		if ok, _ := d.CheckToken(ctx, plain, KindAgent); ok {
 			t.Fatal("revoked token accepted")
 		}
+		watch, err := d.CreateToken(ctx, KindWatch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live, err := d.Tokens(ctx)
+		if err != nil || len(live) == 0 {
+			t.Fatal(live, err)
+		}
+		id := live[len(live)-1].ID
+		if ok, err := d.RevokeOwnerToken(ctx, id); err != nil || ok {
+			t.Fatalf("a watch token revoked as an owner's: %v %v", ok, err)
+		}
+		if kind, err := d.RevokeTokenID(ctx, id); err != nil || kind != KindWatch {
+			t.Fatalf("revoked %q %v", kind, err)
+		}
+		if ok, _ := d.CheckToken(ctx, watch, KindWatch); ok {
+			t.Fatal("revoked watch token accepted")
+		}
+		if kind, err := d.RevokeTokenID(ctx, id); err != nil || kind != "" {
+			t.Fatalf("revoked twice: %q %v", kind, err)
+		}
 		if _, err := d.CreateToken(ctx, "root"); err == nil {
 			t.Fatal("unknown token kind accepted")
 		}

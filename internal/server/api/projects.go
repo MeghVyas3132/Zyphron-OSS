@@ -118,20 +118,52 @@ func merge(owner, compiled plan.Plan) plan.Plan {
 	return out
 }
 
+// closePaths makes the path rules to a service that is not in the plan answer
+// 503, and lists them: such a service's first release failed, or its preview is
+// gone, and that must not keep every other project's plan from being stored.
+func closePaths(owner plan.Plan, compiled *plan.Plan) []string {
+	known := map[string]bool{}
+	for _, c := range owner.Containers {
+		known[c.Service] = true
+	}
+	for _, a := range compiled.Adopted {
+		known[a.Name] = true
+	}
+	for _, s := range compiled.Services {
+		known[s.ID()] = true
+	}
+	var closed []string
+	for i, r := range compiled.Routes {
+		if r.HTTP == nil {
+			continue
+		}
+		h := *r.HTTP // the model's own stays as it is
+		h.Paths = slices.Clone(h.Paths)
+		for j, x := range h.Paths {
+			if x.Service != "" && !known[x.Service] {
+				h.Paths[j] = plan.PathRule{Path: x.Path, Status: http.StatusServiceUnavailable}
+				closed = append(closed, fmt.Sprintf("path %s of %s goes to %q", x.Path, r.Upstreams[0].Service, x.Service))
+			}
+		}
+		compiled.Routes[i].HTTP = &h
+	}
+	return closed
+}
+
 // build returns the plan the model and owner part give, after edit changes
-// the snapshot (to check a change before it is stored). owner nil means the
-// owner part of the latest plan.
-func (pb *publisher) build(ctx context.Context, owner *plan.Plan, edit func(*compile.Snapshot)) (plan.Plan, error) {
+// the snapshot (to check a change before it is stored), and the path rules it
+// had to close. owner nil means the owner part of the latest plan.
+func (pb *publisher) build(ctx context.Context, owner *plan.Plan, edit func(*compile.Snapshot)) (plan.Plan, []string, error) {
 	if owner == nil {
 		var o plan.Plan
 		rev, err := pb.store.LatestRevision(ctx)
 		if err != nil {
-			return plan.Plan{}, err
+			return plan.Plan{}, nil, err
 		}
 		if rev > 0 {
 			latest, err := pb.model.LatestPlan(ctx)
 			if err != nil {
-				return plan.Plan{}, err
+				return plan.Plan{}, nil, err
 			}
 			o = ownerPart(latest)
 		}
@@ -139,19 +171,21 @@ func (pb *publisher) build(ctx context.Context, owner *plan.Plan, edit func(*com
 	}
 	snap, err := pb.model.Snapshot(ctx)
 	if err != nil {
-		return plan.Plan{}, err
+		return plan.Plan{}, nil, err
 	}
 	if edit != nil {
 		edit(&snap)
 	}
-	out := merge(*owner, compile.Compile(snap, pb.base))
+	compiled := compile.Compile(snap, pb.base)
+	closed := closePaths(*owner, &compiled)
+	out := merge(*owner, compiled)
 	if pb.dns != nil {
 		if out.DNS, err = pb.dns.Plan(ctx); err != nil {
-			return plan.Plan{}, err
+			return plan.Plan{}, nil, err
 		}
 	}
 	if out.Monitoring, err = pb.monitoringPlan(ctx); err != nil {
-		return plan.Plan{}, err
+		return plan.Plan{}, nil, err
 	}
 	if out.Monitoring != nil {
 		tellApps(out.Services)
@@ -160,14 +194,25 @@ func (pb *publisher) build(ctx context.Context, owner *plan.Plan, edit func(*com
 		// www needs a certificate too: only where one covers every name.
 		out.Dashboard = &plan.Dashboard{Host: h, WWW: h == pb.base.Domain && out.DNS != nil && out.DNS.Domain == h}
 	}
-	return out, nil
+	return out, closed, nil
 }
 
 // check validates the plan a change would produce, before it is stored.
 func (pb *publisher) check(ctx context.Context, edit func(*compile.Snapshot)) error {
-	p, err := pb.build(ctx, nil, edit)
+	p, closed, err := pb.build(ctx, nil, edit)
 	if err != nil {
 		return err
+	}
+	if len(closed) > 0 {
+		_, before, err := pb.build(ctx, nil, nil)
+		if err != nil {
+			return err
+		}
+		for _, c := range closed {
+			if !slices.Contains(before, c) {
+				return fmt.Errorf("%w: %s, which is no adopted container or service with a release", compile.ErrInvalid, c)
+			}
+		}
 	}
 	if err := pb.noNewClash(ctx, edit); err != nil {
 		return err
@@ -208,7 +253,7 @@ func (pb *publisher) noNewClash(ctx context.Context, edit func(*compile.Snapshot
 
 // publish stores the plan for the current model as the next revision.
 func (pb *publisher) publish(ctx context.Context, owner *plan.Plan) (int64, error) {
-	p, err := pb.build(ctx, owner, nil)
+	p, _, err := pb.build(ctx, owner, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -306,8 +351,21 @@ func (s *server) putService(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "unknown field "+strconv.Quote(k))
 			return
 		}
-		if k == "http" {
-			cfg.HTTP = nil // the rules are replaced as a whole
+		// Lists and rules are replaced as a whole: decoding into the old ones would
+		// keep what a new entry leaves out (read_only, timezone, timeout).
+		switch k {
+		case "http":
+			cfg.HTTP = nil
+		case "volumes":
+			cfg.Volumes = nil
+		case "cron":
+			cfg.Cron = nil
+		case "command":
+			cfg.Command = nil
+		case "release_command":
+			cfg.ReleaseCommand = nil
+		case "networks":
+			cfg.Networks = nil
 		}
 		if err := json.Unmarshal(v, dst); err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("%s: %v", k, err))
@@ -614,7 +672,7 @@ func (r Releaser) DomainAdded() <-chan struct{} { return r.s.domainAdded }
 func (r Releaser) Refresh(ctx context.Context) error {
 	r.s.pub.mu.Lock()
 	defer r.s.pub.mu.Unlock()
-	p, err := r.s.pub.build(ctx, nil, nil)
+	p, _, err := r.s.pub.build(ctx, nil, nil)
 	if err != nil {
 		return err
 	}
