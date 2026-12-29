@@ -179,6 +179,36 @@ func TestCandidateThatDiedDuringTheReleaseCommand(t *testing.T) {
 	}
 }
 
+// Time in which the agent was away is not time it watched.
+func TestTheWatchStartsAgainAfterTheAgentWasAway(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	pr := &fakeProber{}
+	h.m.Probe = pr
+	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
+	h.clock.Advance(time.Hour)
+	h.m = h.machine()
+	pr.status = map[string]int{"r2": 500}
+	h.m.Probe = pr
+	h.step(s)
+	if h.has(KindPromoted) {
+		t.Fatal("promoted a version nobody has watched")
+	}
+	eq(t, h.until(s, KindRolledBack), map[string]int{"r1": 100})
+
+	h, s = deployed(t, plan.StrategyBlueGreen, 1)
+	h.until(s, KindStep)
+	h.clock.Advance(time.Hour)
+	h.m = h.machine()
+	h.step(s)
+	h.clock.Advance(s.Release.Watch.D() - time.Second)
+	h.step(s)
+	if h.has(KindPromoted) {
+		t.Fatal("promoted after less than the watch")
+	}
+	h.clock.Advance(time.Second)
+	eq(t, h.until(s, KindPromoted), map[string]int{"r2": 100})
+}
+
 func (h *harness) id(release string, n int) string {
 	obs, _ := h.rt.List(context.Background())
 	for _, o := range obs {

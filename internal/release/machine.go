@@ -1182,7 +1182,7 @@ func (p *pass) watching() error {
 	if why := p.testRequests(cand); why != "" {
 		return p.rollback(PhaseRolledBack, "with all traffic: "+why, numbers(stable, cand, map[string]float64{"weight": 100}))
 	}
-	watched := p.now.Sub(st.PhaseSince)
+	watched := p.now.Sub(since) // not while the agent was away
 	if watched < p.pol.Watch.D() {
 		return p.keepWatching()
 	}
