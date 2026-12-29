@@ -111,7 +111,7 @@ func pathRoutes(h *plan.HTTPRules, upstreamAddr func(service string, port int) s
 			if len(ups) == 0 { // names a container as it is
 				ups = []plan.Upstream{{Service: p.Service, Port: p.Port, Weight: 1}}
 			}
-			handle = append(handle, logged(proxyHandler(ups, "", h, upstreamAddr))...)
+			handle = append(handle, logged(proxyHandler(ups, h, upstreamAddr))...)
 		}
 		out = append(out, map[string]any{"match": []any{map[string]any{"path": []string{p.Path}}}, "handle": handle, "terminal": p.Header == ""})
 	}

@@ -160,16 +160,11 @@ func TestClientOverUnixSocket(t *testing.T) {
 	}
 }
 
-// I10: without a health_path, an active check on "/" would mark apps whose root
-// redirects or 404s as down (503 for the whole host). Passive checks only.
-func TestNoActiveCheckWithoutHealthPath(t *testing.T) {
+func TestASingleUpstreamIsNeverMarkedDown(t *testing.T) {
 	routes := []plan.Route{{Hosts: []string{"a.example.com"}, Upstreams: []plan.Upstream{{Service: "web", Port: 80, Weight: 1}}}}
 	b, err := BuildConfig(routes, func(s string, p int) string { return fmt.Sprintf("%s:%d", s, p) }, Options{})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if strings.Contains(string(b), `"active"`) {
-		t.Fatalf("active health check without a health_path:\n%s", b)
 	}
 	// One upstream is never marked down: there is no other to go to.
 	if strings.Contains(string(b), `"passive"`) {
@@ -465,9 +460,12 @@ func TestHealthChecksBetweenUpstreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"passive"`, `"active"`, `"/healthz"`} {
-		if !strings.Contains(string(b), want) {
-			t.Errorf("%s missing:\n%s", want, b)
-		}
+	if !strings.Contains(string(b), `"passive"`) {
+		t.Errorf("a copy that refuses connections is not left out:\n%s", b)
+	}
+	// Caddy's own check wants a 2xx to a request for the container's name. An app
+	// that answers a redirect, or refuses the name, would lose all its copies.
+	if strings.Contains(string(b), `"active"`) {
+		t.Errorf("Caddy judges copies by rules of its own:\n%s", b)
 	}
 }
