@@ -1,5 +1,5 @@
 {{define "body"}}{{with .Data}}
-<div id="backups" class="follow"{{if or .Running .Queued}} hx-get="/app/backups" hx-select="#backups" hx-swap="outerHTML" hx-trigger="every 4s"{{end}}>
+<div id="backups" class="follow"{{if or .Running .Queued}} hx-get="/app/backups" hx-select="#backups" hx-swap="morph" hx-trigger="every 4s"{{end}}>
 <div class="page-head"><div><h1>Backups</h1>
 {{if .Silent}}<p class="form-error" role="status">The backups could not be read: {{.Silent}}.</p>
 {{else if not .Set}}<p>{{template "lamp" "stop"}} Not set up. If this server is lost, so is the data on it.</p>

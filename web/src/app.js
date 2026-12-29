@@ -18,6 +18,10 @@ htmx.defineExtension('morph', {
   isInlineSwap: (style) => style === 'morph',
   handleSwap: (style, target, fragment) => {
     if (style !== 'morph') return false
+    if ($('dialog[open]')) { // what the owner is about to confirm must not change under them
+      waiting = true
+      return [target]
+    }
     return Idiomorph.morph(target, fragment.firstElementChild ?? fragment, {
       morphStyle: 'outerHTML',
       callbacks: {
@@ -29,21 +33,53 @@ htmx.defineExtension('morph', {
 })
 document.body.setAttribute('hx-ext', 'morph')
 
-const refresh = () => htmx.ajax('GET', location.pathname + location.search, { target: '#page', select: '#page', swap: 'morph' })
+let waiting = false // a refresh for when the open dialog closes
+function refresh() {
+  waiting = !!$('dialog[open]')
+  if (!waiting) htmx.ajax('GET', location.pathname + location.search, { target: '#page', select: '#page', swap: 'morph' })
+}
+document.addEventListener('close', (e) => { if (waiting || e.target.id === 'new-token') setTimeout(refresh) }, true)
 
-const updates = new EventSource('/app/stream')
+// listen follows an event stream for as long as the page is open. A browser
+// gives up on a stream that was answered with an error, as during a restart of
+// Zyphron, so it is asked for again, from the last event that came.
+function listen(url, on) {
+  let source, last = '', wait = 1000, over = false
+  const open = () => {
+    if (over) return
+    source = new EventSource(last ? `${url}${url.includes('?') ? '&' : '?'}after=${encodeURIComponent(last)}` : url)
+    for (const [name, then] of Object.entries(on)) {
+      if (name !== 'error') source.addEventListener(name, (e) => { last = e.lastEventId || last; wait = 1000; then(e) })
+    }
+    source.addEventListener('error', () => {
+      if (over) return
+      on.error?.()
+      if (source.readyState !== EventSource.CLOSED) return // it tries again by itself
+      setTimeout(open, wait)
+      wait = Math.min(wait * 2, 30000)
+      fetch(location.href, { method: 'HEAD' }).then((r) => { if (r.redirected) location.reload() }, () => {}) // logged out
+    })
+  }
+  const close = () => { over = true; source.close() }
+  open()
+  addEventListener('pagehide', close)
+  return close
+}
+
 let lost = false
-updates.addEventListener('changed', refresh)
-updates.addEventListener('ready', () => {
-  $('#offline').hidden = true
-  if (lost) refresh()
-  lost = false
+listen('/app/stream', {
+  changed: refresh,
+  ready: () => {
+    $('#offline').hidden = true
+    if (lost) refresh()
+    lost = false
+  },
+  beat: () => {},
+  error: () => {
+    lost = true
+    setTimeout(() => { $('#offline').hidden = !lost }, 3000)
+  },
 })
-updates.addEventListener('error', () => {
-  lost = true
-  setTimeout(() => { $('#offline').hidden = !lost }, 3000)
-})
-addEventListener('pagehide', () => updates.close())
 addEventListener('pageshow', (e) => { if (e.persisted) location.reload() })
 
 const units = [[86400, 'day'], [3600, 'hour'], [60, 'minute']]
@@ -69,6 +105,8 @@ document.addEventListener('htmx:afterSettle', clocks)
 
 // ---- dialogs and forms ----
 
+let pressed // where the click began: text selected out of a dialog does not close it
+document.addEventListener('pointerdown', (e) => { pressed = e.target })
 document.addEventListener('click', (e) => {
   const open = e.target.closest('[data-open]')
   if (open) {
@@ -87,12 +125,12 @@ document.addEventListener('click', (e) => {
     ;[...form.elements].find((el) => el.matches('input, select, textarea') && !el.readOnly)?.focus()
   }
   if (e.target.closest('[data-close]')) e.target.closest('dialog').close()
-  if (e.target.matches('dialog.dialog')) e.target.close() // the backdrop
+  if (e.target.matches('dialog.dialog') && pressed === e.target) e.target.close() // the backdrop
   const copy = e.target.closest('[data-copy]')
   if (copy) navigator.clipboard?.writeText(copy.dataset.copy).then(() => say('success', 'Copied'))
 })
 
-document.addEventListener('input', (e) => { if (e.target.form && !e.target.closest('dialog, .switch-row')) e.target.form.dataset.dirty = '' })
+document.addEventListener('input', (e) => { if (e.target.form?.matches('[hx-post]') && !e.target.closest('dialog, .switch-row')) e.target.form.dataset.dirty = '' })
 addEventListener('beforeunload', (e) => { if ($('form[data-dirty]')) e.preventDefault() })
 
 // Anything that takes something away asks first, in the page's own dialog.
@@ -137,6 +175,11 @@ const button = (el) => (el.matches('form') ? $('[type=submit]', el) : el.matches
 document.addEventListener('htmx:beforeRequest', (e) => { const b = button(e.target); if (b) b.disabled = true })
 document.addEventListener('htmx:afterRequest', (e) => { const b = button(e.target); if (b) b.disabled = false })
 document.addEventListener('htmx:sendError', (e) => { if (e.target !== document.body) refused(e.target, 'Zyphron did not answer. Check your connection and try again.') })
+
+document.addEventListener('htmx:responseError', (e) => {
+  const { xhr } = e.detail
+  if (e.target !== document.body && !xhr.getResponseHeader('HX-Trigger') && !xhr.getResponseHeader('HX-Redirect')) refused(e.target, `Zyphron could not do that just now (${xhr.status}). Try again in a minute.`)
+})
 
 document.addEventListener('zy:done', (e) => {
   const form = e.target.closest('form')
@@ -208,9 +251,8 @@ document.addEventListener('click', async (e) => {
 
 const log = $('[data-logs]')
 if (log) {
-  const source = new EventSource(log.dataset.logs)
   let step = '', block, rest = ''
-  source.addEventListener('log', (e) => {
+  const close = listen(log.dataset.logs, { log: (e) => {
     const chunk = JSON.parse(e.data)
     $('.log-empty', log)?.remove()
     if (chunk.step !== step) {
@@ -228,13 +270,12 @@ if (log) {
     if (cut) text = text.slice(0, cut.index)
     block.append(text.replace(/\x1b\[[\d;?]*[A-Za-z]/g, '').replace(/\r\n/g, '\n'))
     if ($('#follow').checked) log.scrollTop = log.scrollHeight
-  })
-  source.addEventListener('end', () => {
-    source.close()
+  },
+  end: () => {
+    close()
     const empty = $('.log-empty', log)
     if (empty) empty.textContent = 'This build ended without any output.'
-  })
-  addEventListener('pagehide', () => source.close())
+  } })
 }
 
 // ---- charts ----
@@ -345,9 +386,9 @@ setInterval(() => { if ($('.chart, .day') && !$('[data-board][data-at]') && !doc
 
 const out = $('[data-app-logs]')
 if (out) {
-  const source = new EventSource(out.dataset.appLogs), note = $('#log-note'), clock = new Intl.DateTimeFormat('en-GB', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const note = $('#log-note'), clock = new Intl.DateTimeFormat('en-GB', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
   const most = 5000
-  source.addEventListener('lines', (e) => {
+  listen(out.dataset.appLogs, { lines: (e) => {
     const { lines, more, unread } = JSON.parse(e.data)
     const empty = $('.log-empty', out)
     if (empty) {
@@ -368,12 +409,12 @@ if (out) {
     }))
     while (out.childElementCount > most) out.firstElementChild.remove()
     if ($('#follow').checked) out.scrollTop = out.scrollHeight
-  })
-  source.addEventListener('trouble', (e) => {
+  },
+  beat: () => {},
+  trouble: (e) => {
     note.dataset.trouble = 'yes'
     note.textContent = `The logs could not be read: ${JSON.parse(e.data)}`
     const empty = $('.log-empty', out)
     if (empty) empty.textContent = 'Trying again…'
-  })
-  addEventListener('pagehide', () => source.close())
+  } })
 }

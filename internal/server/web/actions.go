@@ -403,8 +403,8 @@ func lines(r *http.Request, name string) []string {
 func (h *handler) saveContainer(w http.ResponseWriter, r *http.Request) {
 	body := map[string]any{"networks": lines(r, "networks")}
 	var err error
-	if body["command"], err = plan.SplitCommand(r.FormValue("command")); err == nil {
-		if body["release_command"], err = plan.SplitCommand(r.FormValue("release_command")); err == nil {
+	if body["command"], err = plan.SplitCommand(written(r, "command")); err == nil {
+		if body["release_command"], err = plan.SplitCommand(written(r, "release_command")); err == nil {
 			body["volumes"], err = plan.ParseMounts(lines(r, "volumes"))
 		}
 	}
@@ -486,9 +486,29 @@ func (h *handler) removeCron(w http.ResponseWriter, r *http.Request) {
 	h.act(w, r, http.MethodPut, servicePath(r), map[string]any{"cron": jobs}, "Cron job removed", "")
 }
 
+// written is a text of several lines as it was written: a browser sends each
+// line's end as two characters.
+func written(r *http.Request, name string) string {
+	return strings.ReplaceAll(r.FormValue(name), "\r\n", "\n")
+}
+
 func (h *handler) addDomain(w http.ResponseWriter, r *http.Request) {
-	h.act(w, r, http.MethodPost, projectPath(r)+"/domains", map[string]string{"host": field(r, "host"), "service": field(r, "service")},
-		"Domain added; create the DNS record shown", "")
+	code, b := h.call(r, http.MethodPost, projectPath(r)+"/domains", map[string]string{"host": field(r, "host"), "service": field(r, "service")})
+	var out struct {
+		Made bool   `json:"record_made"`
+		Note string `json:"note"`
+	}
+	if code/100 != 2 || json.Unmarshal(b, &out) != nil {
+		h.refuse(w, code, apiError(b))
+		return
+	}
+	said := "Domain added; create the DNS record shown"
+	if out.Made {
+		said = "Domain added, and its DNS record made in Cloudflare"
+	} else if out.Note != "" {
+		said += ". " + sentence(out.Note)
+	}
+	h.done(w, said, "")
 }
 
 func (h *handler) startRun(w http.ResponseWriter, r *http.Request) {

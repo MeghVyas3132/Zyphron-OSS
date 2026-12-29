@@ -50,7 +50,7 @@ func TestCount(t *testing.T) {
 			t.Errorf("%d: %s, want %s", n, got, want)
 		}
 	}
-	if got := share(0.000001); got != "under 0.01%" {
+	if got := share(0.000001); got != "<0.01%" {
 		t.Error(got)
 	}
 }

@@ -37,7 +37,7 @@ await build({
 const fonts = { 'atkinson-hyperlegible-next': 'atkinson', 'atkinson-hyperlegible-mono': 'atkinson-mono' }
 for (const [pkg, name] of Object.entries(fonts))
   copyFileSync(`node_modules/@fontsource-variable/${pkg}/files/${pkg}-latin-wght-normal.woff2`, `${out}/fonts/${name}.woff2`)
-copyFileSync('src/favicon.svg', `${out}/favicon.svg`)
+for (const f of ['favicon.svg', 'board.webp', 'board-dark.webp']) copyFileSync(`src/${f}`, `${out}/${f}`)
 
 // The icons the templates name, as one sprite.
 const names = new Set()

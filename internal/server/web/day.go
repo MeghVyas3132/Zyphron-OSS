@@ -92,7 +92,7 @@ func drawDay(fs []db.Flow, evs []compile.StoredEvent, from time.Time) *day {
 	var most, total, failed int64
 	for _, f := range fs {
 		i := int(f.At.Sub(from) / dayStep)
-		if f.At.Before(from) || i >= daySteps {
+		if f.At.Before(from) || i < 0 || i >= len(steps) || i >= len(points) {
 			continue
 		}
 		steps[i], points[i] = &f, &[3]int64{f.At.UnixMilli(), f.Requests, f.Errors}
@@ -184,7 +184,7 @@ func count(n int64) string {
 // share is a small share in percent, never rounded down to none.
 func share(v float64) string {
 	if v < 0.0001 {
-		return "under 0.01%"
+		return "<0.01%"
 	}
 	return strconv.FormatFloat(roundTo(v*100, 2), 'f', -1, 64) + "%"
 }

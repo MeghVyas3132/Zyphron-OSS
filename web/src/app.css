@@ -94,7 +94,7 @@
   .section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 1.5rem; }
   section > :is(h2, .section-head) { margin-bottom: 0.75rem; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-  .stack { display: grid; gap: 2.25rem; align-content: start; min-width: 0; }
+  .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.25rem; align-content: start; min-width: 0; }
   .columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 2.25rem 4rem; }
   .offline { position: fixed; inset: auto 0 0; z-index: 40; padding: 0.625rem 1.25rem; background: var(--wait-lamp); color: #1d1400; font-weight: 600; text-align: center; }
 
@@ -291,7 +291,7 @@
   .stations span { color: var(--ink-soft); }
 
   .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 2.25rem 3rem; }
-  .chart { min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0.5rem; }
+  .chart { min-width: 0; display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0.25rem; }
   .chart figcaption { display: grid; line-height: 1.4; }
   .chart figcaption b { font-weight: 600; }
   .chart-read { color: var(--ink-soft); font-variant-numeric: tabular-nums; }

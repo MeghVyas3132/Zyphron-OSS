@@ -1,7 +1,7 @@
 {{define "body"}}{{with .Data}}
 <div class="page-head">
   <div>
-    <h1>{{if not .AgentEver}}Waiting for the agent{{else if .AgentLate}}The agent has gone quiet{{else if or .Problems .Down}}Something needs you{{else if not .Projects}}Ready for your first app{{else}}Everything is running{{end}}</h1>
+    <h1>{{if not .AgentEver}}Waiting for the agent{{else if .AgentLate}}The agent has gone quiet{{else if or .Problems .Down .AgentErrors}}Something needs you{{else if not .Projects}}Ready for your first app{{else}}Everything is running{{end}}</h1>
     <p>{{if .AgentEver}}{{if .Projects}}{{.Apps}} app{{if ne .Apps 1}}s{{end}}, checked{{else}}The agent reported{{end}} {{template "when" .AgentSeen}}.{{else}}Start it with <code>systemctl enable --now zyphron-agent</code>. Until it reports, nothing can be deployed.{{end}}{{if .AgentLate}} Your apps keep running on its last instructions. On the server: <code>systemctl status zyphron-agent</code>{{end}}</p>
   </div>
   <div class="actions">{{if .GitHubReady}}<button class="btn" data-variant="outline" data-open="new-project">Empty project</button><button class="btn" data-open="new-app">{{icon "plus"}}New app</button>{{else}}<button class="btn" data-open="new-project">{{icon "plus"}}New project</button>{{end}}</div>

@@ -283,17 +283,29 @@ func (h *handler) oops(w http.ResponseWriter, what string, err error) {
 		Data: "Zyphron could not " + what + ": " + err.Error()})
 }
 
-// streamContext ends with the request or with the server.
+// streamCheck is how soon an open stream ends after its session did.
+var streamCheck = 5 * time.Second
+
+// streamContext ends with the request, with the session or with the server.
 func (h *handler) streamContext(r *http.Request) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(r.Context())
-	if h.Done != nil {
-		go func() {
+	session := h.cookie(r, sessionCookie)
+	go func() {
+		defer cancel()
+		check := time.NewTicker(streamCheck)
+		defer check.Stop()
+		for {
 			select {
-			case <-h.Done:
-				cancel()
+			case <-h.Done: // nil in tests: never
+				return
 			case <-ctx.Done():
+				return
+			case <-check.C:
+				if ok, err := h.DB.SessionValid(ctx, session); err == nil && !ok {
+					return
+				}
 			}
-		}()
-	}
+		}
+	}()
 	return ctx, cancel
 }

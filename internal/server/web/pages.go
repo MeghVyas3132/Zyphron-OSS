@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -336,8 +337,11 @@ func (l line) State() string {
 }
 
 type board struct {
-	Projects []boardProject
-	Problems []compile.StoredEvent
+	Projects  []boardProject
+	Problems  []compile.StoredEvent
+	WatchSeen time.Time // the monitor on another machine
+	Probes    []probe
+	Down      []probe
 }
 
 type boardProject struct {
@@ -413,7 +417,29 @@ func (h *handler) board(ctx context.Context, only string) (board, compile.Snapsh
 		}
 		b.Projects = append(b.Projects, bp)
 	}
-	return b, snap, nil
+	return b, snap, h.outside(ctx, &b)
+}
+
+// outside adds what the monitor on another machine last saw.
+func (h *handler) outside(ctx context.Context, b *board) error {
+	body, seen, err := h.DB.WatchHeartbeat(ctx)
+	if err != nil || body == nil {
+		return err
+	}
+	var hb struct {
+		Probes []probe `json:"probes"`
+	}
+	if err := json.Unmarshal(body, &hb); err != nil {
+		h.Log.Error("watch heartbeat", "err", err)
+	}
+	b.WatchSeen, b.Probes = seen, hb.Probes
+	for _, p := range hb.Probes {
+		if !p.OK {
+			b.Down = append(b.Down, p)
+		}
+	}
+	b.markDown(b.Down)
+	return nil
 }
 
 // progress fills in how far the release in progress is, from its events.
@@ -482,9 +508,6 @@ type overviewData struct {
 	AgentEver   bool
 	AgentLate   bool
 	AgentErrors map[string]string
-	WatchSeen   time.Time
-	Probes      []probe
-	Down        []probe
 	Recent      []compile.StoredEvent
 	GivenMB     int // memory limits handed out
 	OfMB        int
@@ -527,26 +550,6 @@ func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		h.oops(w, "read the agent's status", err)
 		return
-	}
-	body, seen, err := h.DB.WatchHeartbeat(ctx)
-	if err != nil {
-		h.oops(w, "read the outside monitor's report", err)
-		return
-	}
-	if body != nil {
-		var hb struct {
-			Probes []probe `json:"probes"`
-		}
-		if err := json.Unmarshal(body, &hb); err != nil {
-			h.Log.Error("watch heartbeat", "err", err)
-		}
-		d.WatchSeen, d.Probes = seen, hb.Probes
-		for _, p := range hb.Probes {
-			if !p.OK {
-				d.Down = append(d.Down, p)
-			}
-		}
-		b.markDown(d.Down)
 	}
 	if err := h.days(ctx, b); err != nil {
 		h.oops(w, "read the last day", err)
@@ -970,7 +973,7 @@ func (h *handler) stream(w http.ResponseWriter, r *http.Request) {
 // the run ends.
 func (h *handler) runLogs(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	after, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	after, _ := strconv.ParseInt(cmp.Or(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")), 10, 64)
 	ctx, cancel := h.streamContext(r)
 	defer cancel()
 	if _, err := h.DB.GetRun(ctx, id); err != nil {

@@ -47,7 +47,7 @@ Metrics and logs are kept for {{.KeepDays}} days, traces for 3.</p>
 <button class="btn" data-variant="ghost" hx-post="/app/server/monitoring" hx-vals='{"on":"false"}' hx-swap="none" hx-confirm="Zyphron’s own charts, logs and alerts go on. What Grafana kept stays on the disk." data-title="Turn full monitoring off?" data-yes="Turn off">Turn off</button></div><div id="grafana-password" role="status" data-keep></div>
 {{else}}<p>Off. Zyphron’s own charts, logs and alerts work without it.</p>
 <p class="muted">It needs {{.NeedsMB}} MB of memory to spare and 6 GB of disk. Apps come first: when they need the memory, it is paused.</p>
-<form class="form-grid" hx-post="/app/server/monitoring" hx-swap="none"><input type="hidden" name="on" value="true"><div class="field"><label for="keep-days">Days to keep metrics and logs</label><input class="input" id="keep-days" name="keep_days" type="number" min="1" max="90" value="14" required></div>{{template "error"}}<div class="form-end"><button type="submit" class="btn">Turn on</button></div></form>{{end}}</div></section>{{end}}
+<form class="form-grid" hx-post="/app/server/monitoring" hx-swap="none"><input type="hidden" name="on" value="true"><div class="field"><label for="keep-days">Days to keep metrics and logs</label><input class="input" id="keep-days" name="keep_days" type="number" min="1" max="90" value="{{or .KeepDays 14}}" required></div>{{template "error"}}<div class="form-end"><button type="submit" class="btn">Turn on</button></div></form>{{end}}</div></section>{{end}}
 {{if not (or .Update .Reboot .Disk .Monitor)}}<p class="muted">The agent does not answer right now, so there is nothing to set here.</p>{{end}}
 </div>{{end}}
 {{end}}{{end}}
