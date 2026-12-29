@@ -159,3 +159,75 @@ func TestLooksForVersionsFail(t *testing.T) {
 		t.Fatal("installed anyway")
 	}
 }
+
+// The owner went back on purpose: the version left is not brought back by
+// itself, the one after it is.
+func TestADowngradeIsNotUndone(t *testing.T) {
+	r := updatesFor(t)
+	r.ask(t, plan.UpdateAsk{Policy: &plan.UpdatePolicy{Channel: "stable", Mode: plan.UpdateAlways}})
+	r.Tick(t.Context())
+	r.journal(t, `{"build":{"version":"0.4.0"},"from":"0.3.0","step":"done","touched":true,"ended":"2027-01-02T12:01:00Z"}`)
+	agent := func(version string) {
+		r.now = r.now.Add(10 * time.Minute)
+		old := r.Updates
+		r.Updates = &Updates{Dir: old.Dir, Path: old.Path, Version: version, Latest: old.Latest, Launch: old.Launch, Busy: old.Busy, Now: old.Now}
+		r.Tick(t.Context())
+	}
+	agent("0.4.0")
+	agent("0.3.0")
+	if len(r.launched) != 1 {
+		t.Fatal("installed again", r.launched)
+	}
+	r.latest = "0.4.1"
+	r.ask(t, plan.UpdateAsk{Check: true})
+	r.Tick(t.Context())
+	if len(r.launched) != 2 || r.launched[1] != "0.4.1" {
+		t.Fatal(r.launched)
+	}
+}
+
+// A download that fails changed nothing: it is tried again, but not at once.
+func TestAFailedDownloadIsTriedAgainLater(t *testing.T) {
+	r := updatesFor(t)
+	r.ask(t, plan.UpdateAsk{Policy: &plan.UpdatePolicy{Channel: "stable", Mode: plan.UpdateAlways}})
+	pass := func(d time.Duration) (failures int) {
+		for end := r.now.Add(d); r.now.Before(end); r.now = r.now.Add(5 * time.Minute) {
+			r.ask(t, plan.UpdateAsk{Check: true}) // it looks beside the loop otherwise
+			n := len(r.launched)
+			for _, e := range r.Tick(t.Context()) {
+				if e.Kind == KindUpdateFailed {
+					failures++
+				}
+			}
+			if len(r.launched) > n {
+				r.journal(t, `{"build":{"version":"0.4.0"},"from":"0.3.0","step":"failed","why":"no network","ended":"`+r.now.Format(time.RFC3339)+`"}`)
+			}
+		}
+		return failures
+	}
+	if n := pass(30 * time.Minute); n != 1 || len(r.launched) != 1 {
+		t.Fatalf("%d failures within half an hour, %v", n, r.launched)
+	}
+	pass(time.Hour)
+	if len(r.launched) != 2 {
+		t.Fatalf("not tried again after an hour: %v", r.launched)
+	}
+	pass(72 * time.Hour)
+	if n := len(r.launched); n < 4 || n > 5 {
+		t.Fatalf("%d tries in three days", n)
+	}
+	// The next version does not wait for this one, and the owner for nothing.
+	n := len(r.launched)
+	r.ask(t, plan.UpdateAsk{Install: true})
+	r.Tick(t.Context())
+	if len(r.launched) != n+1 {
+		t.Fatal("the owner had to wait")
+	}
+	r.latest = "0.4.1"
+	r.now = r.now.Add(5 * time.Minute)
+	r.ask(t, plan.UpdateAsk{Check: true})
+	r.Tick(t.Context())
+	if len(r.launched) != n+2 || r.launched[n+1] != "0.4.1" {
+		t.Fatal(r.launched)
+	}
+}
