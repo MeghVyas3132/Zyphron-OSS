@@ -83,6 +83,9 @@ func (r *Recorder) Request(s metrics.Sample) {
 	if s.Status >= 500 {
 		t.p.Errors++
 	}
+	if s.Stream {
+		return // open for as long as the visitor stayed
+	}
 	b := plan.LatencyBucket(s.Duration)
 	for len(t.p.Latency) <= b {
 		t.p.Latency = append(t.p.Latency, 0)

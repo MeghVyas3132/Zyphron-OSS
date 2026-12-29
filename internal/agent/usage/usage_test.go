@@ -86,6 +86,7 @@ func TestRecorderAddsUpAMinute(t *testing.T) {
 		r.Request(metrics.Sample{Upstream: "shop-web-1:80", Status: 200, Duration: d})
 	}
 	r.Request(metrics.Sample{Upstream: "shop-web-2:80", Status: 502, Duration: time.Second})
+	r.Request(metrics.Sample{Upstream: "shop-web-2:80", Status: 101, Duration: time.Hour, Stream: true})
 	r.Request(metrics.Sample{Upstream: "stranger:80", Status: 500})
 	for i := 1; i <= 5; i++ {
 		f := float64(i)
@@ -102,7 +103,7 @@ func TestRecorderAddsUpAMinute(t *testing.T) {
 		web.MemMax != 4<<20 || web.MemLimit != 512<<20 || web.NetRx != 50 || web.NetTx != 100 || math.Abs(web.Throttled-1) > 0.001 || web.Restarts != 0 {
 		t.Fatalf("service %+v", web)
 	}
-	if web.Requests != 3 || web.Errors != 1 || plan.Percentile(web.Latency, 0.95) < 800*time.Millisecond {
+	if web.Requests != 4 || web.Errors != 1 || plan.Percentile(web.Latency, 0.95) < 800*time.Millisecond || plan.Percentile(web.Latency, 1) > 2*time.Second {
 		t.Fatalf("requests %+v", web)
 	}
 	if h := by(ps, "host"); h == nil || math.Abs(h.CPU-0.5) > 0.001 || h.Mem != 600*1024 || h.MemLimit != 1000*1024 || h.Pressure != 12.5 {

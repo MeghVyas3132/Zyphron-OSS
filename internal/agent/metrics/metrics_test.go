@@ -3,6 +3,7 @@ package metrics
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,6 +35,31 @@ func TestParseCaddyLine(t *testing.T) {
 	s, ok = Parse(l[1])
 	if !ok || s.Status != 502 || s.Duration < 5*time.Second {
 		t.Fatalf("502 line = %+v ok=%v", s, ok)
+	}
+}
+
+// Caddy logs a websocket when it is closed, with the time it was open: a request
+// like any other, but not a slow answer.
+func TestStreamsAreNoSlowAnswers(t *testing.T) {
+	w := NewWindow(time.Hour)
+	now := float64(time.Now().Unix())
+	for _, l := range []string{
+		`{"ts":%f,"status":200,"duration":0.02,"upstream":"web:80","resp_headers":{"Content-Type":["text/html"]}}`,
+		`{"ts":%f,"status":101,"duration":900,"upstream":"web:80","resp_headers":{"Upgrade":["websocket"]}}`,
+		`{"ts":%f,"status":200,"duration":60,"upstream":"web:80","resp_headers":{"Content-Type":["text/event-stream; charset=utf-8"]}}`,
+		`{"ts":%f,"status":101,"duration":900,"upstream":"ws:80"}`,
+	} {
+		s, ok := Parse(fmt.Appendf(nil, l, now))
+		if !ok {
+			t.Fatal(l)
+		}
+		w.Add(s)
+	}
+	if st := w.Stats([]string{"web:80"}, time.Time{}); st.Requests != 3 || st.P95 != 20*time.Millisecond {
+		t.Fatalf("%+v", st)
+	}
+	if st := w.Stats([]string{"ws:80"}, time.Time{}); st.Requests != 1 || st.P95 != 0 {
+		t.Fatalf("%+v", st)
 	}
 }
 
