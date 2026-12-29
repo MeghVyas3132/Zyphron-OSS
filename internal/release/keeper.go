@@ -11,11 +11,11 @@ import (
 // Before the switch, the new server's health path (a database ping) and
 // /v1/whoami with the agent's token must answer 200 on its own address; after
 // the switch, the agent's long-poll, which now goes through the new server,
-// must succeed. All of it within Timeout of the new server starting, or the
-// release ends on the previous server, whose containers stay warm until then;
-// the failed ones are stopped and kept for inspection.
+// must succeed. Each within Timeout, of the new container's creation and of the
+// switch, or the release ends on the previous server, whose containers stay
+// warm until then; the failed ones are stopped and kept for inspection.
 type Keeper struct {
-	Timeout time.Duration // default 60 s
+	Timeout time.Duration // default 60 s; several of the agent's polls must fit in it
 	// Whoami GETs /v1/whoami with the agent's token on upstream (host:port)
 	// and returns the status code.
 	Whoami func(ctx context.Context, upstream string) (int, error)
@@ -33,16 +33,18 @@ func (k *Keeper) timeout() time.Duration {
 
 func (p *pass) keeping() bool { return p.s.SelfDeploy && p.m.Keeper != nil }
 
-// keeperLate reports whether the keeper's one budget, counted from the new
-// server's start, is spent.
+// keeperLate reports whether the time to get ready, counted from the new
+// server's container, is spent. The agent's own absence does not count.
 func (p *pass) keeperLate() bool {
 	if p.st.KeeperSince.IsZero() {
 		p.st.KeeperSince = p.now
 	}
-	return p.now.Sub(p.st.KeeperSince) > p.m.Keeper.timeout()
+	return p.now.Sub(p.m.dataSince(p.st.KeeperSince)) > p.m.Keeper.timeout()
 }
 
-func (p *pass) upstream1() string { return fmt.Sprintf("%s-%s-1:%d", p.s.ID(), p.st.Release, p.s.Port) }
+func (p *pass) container1() string { return fmt.Sprintf("%s-%s-1", p.s.ID(), p.st.Release) }
+
+func (p *pass) upstream1() string { return fmt.Sprintf("%s:%d", p.container1(), p.s.Port) }
 
 // serverWhoami is what the new server's /v1/whoami answers the agent's token.
 func (p *pass) serverWhoami() string {
@@ -97,7 +99,10 @@ func (p *pass) serverHealth() string {
 // keeperStarting fails a new server that is not ready within the keeper's
 // timeout (shorter than a normal release's), naming what its health path said.
 func (p *pass) keeperStarting() (bool, error) {
-	if !p.keeping() || !p.keeperLate() {
+	if !p.keeping() {
+		return false, nil
+	}
+	if _, ok := p.have[p.container1()]; !ok || !p.keeperLate() { // without one its image is still pulled
 		return false, nil
 	}
 	return true, p.fail(fmt.Sprintf("keeper: the new server %s was not ready within %s; %s answered %s; the previous server keeps serving",
@@ -131,7 +136,7 @@ func (p *pass) keeperBeforeSwitch() (hold bool, err error) {
 }
 
 // keeperAfterSwitch switches back when the agent's long-poll has not got
-// through the new server within the timeout.
+// through the new server within the timeout of the switch.
 func (p *pass) keeperAfterSwitch() (hold bool, err error) {
 	st := p.st
 	if !p.keeping() || st.KeeperPolled {
@@ -141,7 +146,7 @@ func (p *pass) keeperAfterSwitch() (hold bool, err error) {
 		st.KeeperPolled = true
 		return false, nil
 	}
-	if p.keeperLate() {
+	if p.now.Sub(p.m.dataSince(st.PhaseSince)) > p.m.Keeper.timeout() {
 		return true, p.rollback(PhaseRolledBack, fmt.Sprintf("keeper: the agent's long-poll through the new server %s has not succeeded for %s; switched back to %s",
 			st.Release, p.m.Keeper.timeout(), st.Stable), nil)
 	}

@@ -108,7 +108,9 @@ shown, never applied.
 
 **Quiet sites.** While a release has too few visitors to judge, the agent asks the
 new version for the front page and the health path at every pass. Three failures in
-a row that the old version does not share roll it back.
+a row that the old version does not share roll it back. So do three passes in a row,
+on any site, in which no copy of the new version runs and is healthy; and it is only
+promoted while every copy is.
 
 **Too many visitors.** An app may have 1000 requests open in Caddy at once, over all
 of its copies, websockets included. More are refused with a 503, at once with
@@ -130,9 +132,9 @@ unrouted after 72 hours.
 **Self-deploy.** Zyphron's own repo goes through the same pipeline. The agent
 is the keeper of the blue-green switch of `zyphron server`: before the switch
 the new server's `/healthz` (a database ping) and `/v1/whoami` with the agent's
-token must answer 200, after it the agent's next long-poll must be answered by
-the new server, all within 60 s; otherwise it switches back and emails the
-owner itself. Migrations are expand-only (a test refuses the rest).
+token must answer 200 within 60 s of its container's start, after it the agent's
+next long-poll must be answered by the new server within another 60 s; otherwise
+it switches back and emails the owner itself. Migrations are expand-only (a test refuses the rest).
 
 **Outside-in.** `zyphron watch`, on a machine elsewhere, probes every routed
 URL each minute and sends heartbeats with a watch token (good for nothing

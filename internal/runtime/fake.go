@@ -28,6 +28,7 @@ type Fake struct {
 	detail      map[string]*Inspected // containers seeded with AddInspected
 	imageDefs   map[string]ImageDefaults
 	failConnect map[string]bool
+	memory      map[string]int // container id -> limit in MB, of those made with Create
 	onRestart   func(image string)
 	listErr     error
 	Calls       []string
@@ -39,6 +40,7 @@ func NewFake() *Fake {
 		containers: map[string]*Observed{}, networks: map[string]bool{},
 		failPull: map[string]bool{}, failStart: map[string]bool{}, unhealthy: map[string]bool{},
 		crashAfter: map[string]int{}, images: map[string]bool{}, blockPull: map[string]chan struct{}{},
+		memory: map[string]int{},
 	}
 }
 
@@ -207,6 +209,7 @@ func (f *Fake) Create(_ context.Context, c plan.Container, labels map[string]str
 	id := fmt.Sprintf("c%d", f.next)
 	f.containers[id] = &Observed{ID: id, Name: c.Name, Image: c.Image, Labels: maps.Clone(labels),
 		Networks: slices.Sorted(slices.Values(c.Networks))}
+	f.memory[id] = c.MemoryMB
 	f.Calls = append(f.Calls, "create "+c.Name)
 	return id, nil
 }
@@ -321,7 +324,7 @@ func (f *Fake) Inspect(_ context.Context, ref string) (Inspected, error) {
 		if id != ref && o.Name != ref {
 			continue
 		}
-		in := Inspected{ID: id, Name: o.Name, Image: o.Image, Labels: maps.Clone(o.Labels), Running: o.Running}
+		in := Inspected{ID: id, Name: o.Name, Image: o.Image, Labels: maps.Clone(o.Labels), Running: o.Running, MemoryMB: f.memory[id]}
 		if d, ok := f.detail[id]; ok {
 			in = *d
 			in.Labels = maps.Clone(d.Labels)
@@ -386,6 +389,13 @@ func (f *Fake) ManagedNetworks(context.Context) ([]string, error) {
 func (f *Fake) Update(_ context.Context, id string, memoryMB int, cpus float64, restart string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if _, ok := f.memory[id]; ok {
+		if memoryMB != 0 {
+			f.memory[id] = memoryMB
+		}
+		f.Calls = append(f.Calls, "update "+id)
+		return nil
+	}
 	d, ok := f.detail[id]
 	if !ok {
 		return fmt.Errorf("%s: %w", id, ErrNoContainer)

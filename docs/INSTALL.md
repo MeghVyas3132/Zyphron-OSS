@@ -224,12 +224,14 @@ Every app container has a memory and a CPU limit. A service that sets none gets
 its stack's, from what its build detected: Node and Python apps 512 MB and half
 a CPU, Go and static sites 256 MB and half a CPU; anything
 else the server's default memory and one CPU. `zyphron services set` overrides
-them (`--memory`, `--cpus`).
+them (`--memory`, `--cpus`). Its release command and cron jobs run under the same limits.
 
 A service OOM-killed three times within 30 minutes gets half again as much
 memory (once an hour at most, up to `--max-memory`, by default four times its limit
 and never past the server's memory budget), if the host and the server's memory budget have room;
-otherwise an incident is opened. Both are emailed.
+otherwise an incident is opened. Both are emailed. The copies that run get it at once,
+without a restart, as they do when you raise `--memory`; a lower limit applies with the
+next deploy.
 
 The agent also watches the host every 30 seconds. Under 10 % of memory
 available, under 10 % free where Docker keeps its data or on `/var/lib/zyphron` (`--watch-disk`), or
@@ -450,10 +452,10 @@ Zyphron's server can run as project `zyphron`, service `server`: every push to
 its repository is tested, built (`deploy/server/Dockerfile`) and released
 blue-green by Zyphron itself, with the agent as keeper. Before the switch the
 new server's `/healthz` (which pings Postgres) must answer 200 on its own
-address; after it, the agent's next long-poll, now through the new server,
-must succeed. If either fails within a minute the previous server keeps or
-takes back the traffic, the failed one is stopped and kept for inspection, and
-the owner is emailed. Migrations only add (a test refuses `drop`, `rename` or
+address, within a minute of its container's start; after it, the agent's next
+long-poll, now through the new server, must succeed within another minute. If
+either fails the previous server keeps or takes back the traffic, the failed one
+is stopped and kept for inspection, and the owner is emailed. Migrations only add (a test refuses `drop`, `rename` or
 a type change without a `-- contract: <release>` comment), so the previous
 server always works against the newer schema. The server answers at the base
 domain and `zyphron.<domain>`.
