@@ -112,6 +112,9 @@ func (s *Scheduler) Ask(ctx context.Context, q plan.BackupAsk) (plan.BackupStatu
 	}
 	run := func(j jobState) plan.JobRun { return plan.JobRun{Ran: j.Ran, OK: j.OK, Failing: j.Failing} }
 	out.Backup, out.Tested, out.At = run(s.view.Backup), run(s.view.Test), s.listed
+	if s.view.Others {
+		out.Problem = errOthers.Error()
+	}
 	if s.listErr != nil {
 		out.Problem = "the backups could not be listed: " + s.listErr.Error()
 	}

@@ -664,7 +664,9 @@ restore: give it a dump of its own.
 
 **Save the recovery file** the page offers and keep it somewhere else. On a new
 server, set backups up with the same place and keys and the password from that
-file, and the list of backups is back.
+file, and the list of backups is back. The new server makes no backup of its own
+until you press *Back up now*: its empty databases would be the latest backup, and
+push the real ones out. Restore first (see [Restoring](#restoring)).
 
 The page also backs up, tests a restore, and restores a copy next to the live
 database, each with a click. The same through the API: `GET` and `POST /v1/backups`.
@@ -764,4 +766,8 @@ place for you: copy what you need out of the directory.
 
 On a new server: install Zyphron, write `backup.yaml` with the same repository
 and password, run `backup restore-files` and put `master.key` back, then
-restore the databases. Rebuilding a whole server with one command is not built.
+restore the databases. While the storage holds only another server's backups the
+agent makes none, and says so by email and on the *Backups* page; `sudo zyphron
+backup run`, once everything is back, is what starts them. Do not run it before:
+the latest backup would then be the empty server's, and you would have to name the
+right one with `--snapshot`. Two servers that both run need a place each. Rebuilding a whole server with one command is not built.

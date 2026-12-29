@@ -35,7 +35,7 @@ func TestAsk(t *testing.T) {
 	lists := 0
 	s.list = func(context.Context, Config) ([]Snapshot, error) {
 		lists++
-		return []Snapshot{{Short: "aaaaaaaa", Time: "2026-12-25T03:00:00.123456789+01:00", Tags: []string{"zyphron-db"}},
+		return []Snapshot{{Host: backupHost, Short: "aaaaaaaa", Time: "2026-12-25T03:00:00.123456789+01:00", Tags: []string{"zyphron-db"}},
 			{Short: "bbbbbbbb", Time: "2026-12-25T03:01:00Z", Tags: []string{"zyphron-db-shop"}},
 			{Short: "cccccccc", Time: "2026-12-25T03:02:00Z", Tags: []string{"zyphron-files"}},
 			{Short: "dddddddd", Time: "2026-12-25T03:03:00Z", Tags: []string{"someone-else"}}}, nil
@@ -52,6 +52,7 @@ func TestAsk(t *testing.T) {
 		t.Fatalf("test before any backup: %q", err)
 	}
 	s.at(0)
+	lists = 0 // the first backup looked whose backups are there
 	st, _ := ask(plan.BackupAsk{})
 	if !st.Set || st.Where != "rest:https://backup.example/zy" || strings.Join(st.Databases, " ") != "zyphron shop" || strings.Join(st.Files, " ") != "uploads" || st.Backup.OK != s.now {
 		t.Fatalf("%+v", st)

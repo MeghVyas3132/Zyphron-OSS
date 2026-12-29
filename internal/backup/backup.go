@@ -3,9 +3,12 @@ package backup
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -106,8 +109,39 @@ func RunAll(ctx context.Context, d runtime.Execer, c Config) (string, error) {
 }
 
 // backupHost is the host name in every snapshot: each runs in a new container,
-// whose random name would hide the previous snapshot from restic.
-const backupHost = "zyphron"
+// whose random name would hide the previous snapshot from restic. It is the same
+// for one installed system, and another one on a new server.
+var backupHost = hostName("/etc/machine-id")
+
+func hostName(machineID string) string {
+	id, err := os.ReadFile(machineID) //nolint:gosec // a fixed path
+	if err != nil || len(bytes.TrimSpace(id)) == 0 {
+		return "zyphron"
+	}
+	sum := sha256.Sum256(append([]byte("zyphron backup "), bytes.TrimSpace(id)...)) // the id itself is not to be shown around
+	return "zyphron-" + hex.EncodeToString(sum[:4])
+}
+
+// errOthers keeps a new server from backing up before anybody restored the old
+// one's data: its empty databases would be the latest, and push the real ones out.
+var errOthers = errors.New(`nothing is backed up here yet, because the storage holds the backups of another server, and new ones would take their place. ` +
+	`If this server replaces it, restore what you need first, then press "Back up now" (or: sudo zyphron backup run). ` +
+	`If the other server still runs, give this one a place of its own`)
+
+// onlyOthers reports whether snaps has Zyphron's backups, and none of them made here.
+func onlyOthers(snaps []Snapshot) bool {
+	others := false
+	for _, s := range snaps {
+		if !slices.ContainsFunc(s.Tags, func(t string) bool { return strings.HasPrefix(t, TagDatabase) || strings.HasPrefix(t, TagFiles) }) {
+			continue
+		}
+		if s.Host == backupHost {
+			return false
+		}
+		others = true
+	}
+	return others
+}
 
 // Forget removes the snapshots of src that keep does not keep, and the data
 // only they used. It counts snapshots, not age, so a source whose backups fail

@@ -186,7 +186,9 @@ itself. A restore fills a new database next to the live one, never over it.
 
 **Disaster recovery.** Today by hand: install the agent and system components on
 a fresh supported host, restore files and databases from restic
-([INSTALL.md](INSTALL.md#restoring)), and the agent reconciles every project.
+([INSTALL.md](INSTALL.md#restoring)), and the agent reconciles every project. A new
+server makes no backup into a repository that holds only another one's until the
+owner says so; restic's host name tells them apart.
 Planned: one command for all of it.
 
 ## 4. Security model

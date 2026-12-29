@@ -82,6 +82,10 @@ type schedulerState struct {
 	Config jobState `json:"config"`
 	Backup jobState `json:"backup"`
 	Test   jobState `json:"test"`
+	// Unsure: whose backups the storage holds has not been found out yet, or
+	// (Others) they are another server's and nobody said to go on.
+	Unsure bool `json:"unsure,omitempty"`
+	Others bool `json:"others,omitempty"`
 }
 
 // Loop ticks every minute until ctx ends. A backup runs inside it, so there
@@ -139,12 +143,36 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		s.restore(ctx, c, ask)
 	}
 	if ask.Start == plan.BackupRun || due(st.Backup, c.Schedule, c.location(), s.Now()) {
-		s.run(ctx, st, &st.Backup, KindFailed, "the backup failed", func(ctx context.Context) error { return s.backup(ctx, c) })
+		s.run(ctx, st, &st.Backup, KindFailed, "the backup failed", func(ctx context.Context) error {
+			if err := s.mayBackUp(ctx, st, c, ask.Start == plan.BackupRun); err != nil {
+				return err
+			}
+			return s.backup(ctx, c)
+		})
 	}
 	// Nothing to test before the first backup, or while backups fail.
 	if ctx.Err() == nil && !st.Backup.OK.IsZero() && (ask.Start == plan.BackupTest || !st.Backup.Failing && due(st.Test, c.TestSchedule, c.location(), s.Now())) {
 		s.run(ctx, st, &st.Test, KindTestFailed, "the latest backup does not restore", func(ctx context.Context) error { return s.test(ctx, c) })
 	}
+}
+
+// mayBackUp looks into the storage before the first backup of all, unless the
+// owner asked for it.
+func (s *Scheduler) mayBackUp(ctx context.Context, st *schedulerState, c Config, asked bool) error {
+	if asked || !st.Unsure && !st.Backup.Ran.IsZero() {
+		st.Unsure, st.Others = false, false
+		return nil
+	}
+	st.Unsure, st.Others = true, false
+	snaps, err := s.list(ctx, c)
+	if err != nil {
+		return err
+	}
+	st.Others = onlyOthers(snaps)
+	if st.Unsure = st.Others; st.Others {
+		return errOthers
+	}
+	return nil
 }
 
 func (s *Scheduler) defaults() {
@@ -200,7 +228,9 @@ func (s *Scheduler) record(st *schedulerState, j *jobState, kind, what string, e
 		j.Ran, j.Failing = now, true
 		if !was.Failing || now.Sub(was.Reported) >= remindAfter {
 			msg := what + ": " + err.Error()
-			if j == &st.Backup || j == &st.Test {
+			if errors.Is(err, errOthers) {
+				msg = err.Error()
+			} else if j == &st.Backup || j == &st.Test {
 				last := "it has never passed"
 				if !j.OK.IsZero() {
 					last = "it last passed " + j.OK.Format("2006-01-02 15:04") + " UTC"

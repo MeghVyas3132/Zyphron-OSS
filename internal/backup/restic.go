@@ -54,6 +54,7 @@ type Snapshot struct {
 	Time  string   `json:"time"`
 	Tags  []string `json:"tags"`
 	Paths []string `json:"paths"`
+	Host  string   `json:"hostname"`
 }
 
 func (t Target) job(args ...string) runtime.Job {
