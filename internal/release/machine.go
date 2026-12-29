@@ -618,6 +618,9 @@ func (p *pass) steady() error {
 			// until stable is ready (below).
 			_ = p.stop(st.Release, 0)
 		}
+		if terminal(st.Phase) && st.Phase != PhasePromoted {
+			st.Failed = st.Release
+		}
 		if st.StableDown { // promoted by the owner, or dropped, while it was held
 			p.emit(KindStableRecovered, "the release that waited for stable is over", nil)
 		}
@@ -633,6 +636,9 @@ func (p *pass) steady() error {
 			st.Previous = st.Stable
 		}
 		st.Stable = stable
+	}
+	if st.Failed == stable {
+		st.Failed = ""
 	}
 	if p.recreates() {
 		if ok, err := p.alone(stable); !ok {
@@ -650,7 +656,7 @@ func (p *pass) steady() error {
 		// Traffic is on another version (the agent promoted a release the plan
 		// dropped): it serves until stable is ready.
 		if !p.healthy(stable, n) {
-			keep := append([]string{stable, st.Previous}, st.Leaving...)
+			keep := append([]string{stable, st.Previous, st.Failed}, st.Leaving...)
 			for rel := range st.Weights {
 				keep = append(keep, rel)
 			}
@@ -658,7 +664,11 @@ func (p *pass) steady() error {
 			return errors.Join(errs...)
 		}
 		for rel := range st.Weights {
-			if rel != stable {
+			switch rel {
+			case stable:
+			case st.Failed:
+				st.SwitchedBack = p.now
+			default:
 				st.Previous, st.WarmUntil = rel, p.now.Add(p.drain())
 			}
 		}
@@ -668,7 +678,12 @@ func (p *pass) steady() error {
 			errs = append(errs, err)
 		}
 	}
-	if err := p.prune(append([]string{stable, st.Previous}, st.Leaving...)...); err != nil {
+	if st.Failed != "" && !p.now.Before(st.SwitchedBack.Add(p.drain())) {
+		if err := p.stop(st.Failed, 0); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := p.prune(append([]string{stable, st.Previous, st.Failed}, st.Leaving...)...); err != nil {
 		errs = append(errs, err)
 	}
 	if err := p.trim(stable, n); err != nil {

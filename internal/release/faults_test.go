@@ -432,6 +432,61 @@ func TestReleaseCommandHasTheServicesLimits(t *testing.T) {
 	}
 }
 
+// What failed is stopped after its drain and kept until the next release: its
+// logs say why.
+func TestFailedVersionIsKeptToLookAt(t *testing.T) {
+	h, s := deployed(t, plan.StrategyCanary, 1)
+	h.met.set("r2", healthy(500))
+	h.until(s, KindStep)
+	h.met.set("r2", failing(500, 0.1))
+	h.until(s, KindRolledBack)
+	s.Candidate = nil // the server has heard
+	h.step(s)
+	if h.running("r2") != 1 {
+		t.Fatal("stopped before its requests had time to finish")
+	}
+	h.clock.Advance(6 * time.Second)
+	for range 3 {
+		h.step(s)
+		h.clock.Advance(time.Hour)
+	}
+	if h.exists("r2") != 1 || h.running("r2") != 0 {
+		t.Fatalf("r2: %d exist, %d run", h.exists("r2"), h.running("r2"))
+	}
+	h.m = h.machine()
+	h.step(s)
+	if h.exists("r2") != 1 {
+		t.Fatal("forgotten when the agent restarted")
+	}
+	s.Candidate = ver("r3", "web:3")
+	h.step(s)
+	if h.exists("r2") != 0 || h.exists("r1") != 1 {
+		t.Fatalf("r1 %d, r2 %d exist during the next release", h.exists("r1"), h.exists("r2"))
+	}
+}
+
+// The plan without the failed release can come before stable has taken over.
+func TestFailedVersionServesUntilStableIsReady(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	h.until(s, KindStep)
+	h.rt.Unhealthy("web:1")
+	h.met.set("r2", failing(500, 0.2))
+	eq(t, h.until(s, KindRolledBack), map[string]int{"r2": 100})
+	s.Candidate = nil
+	eq(t, h.step(s), map[string]int{"r2": 100})
+	h.rt.Recover("web:1")
+	eq(t, h.step(s), map[string]int{"r1": 100})
+	if h.running("r2") != 1 {
+		t.Fatal("stopped in the pass that moved its traffic")
+	}
+	h.clock.Advance(6 * time.Second)
+	h.step(s)
+	h.step(s)
+	if h.running("r2") != 0 || h.exists("r2") != 1 {
+		t.Fatalf("r2: %d exist, %d run", h.exists("r2"), h.running("r2"))
+	}
+}
+
 func (h *harness) id(release string, n int) string {
 	obs, _ := h.rt.List(context.Background())
 	for _, o := range obs {

@@ -44,6 +44,9 @@ type State struct {
 	Stable    string    `json:"stable,omitempty"`    // release id serving before this release
 	Previous  string    `json:"previous,omitempty"`  // the stable before the last promotion, kept for rollback
 	WarmUntil time.Time `json:"warm_until,omitzero"` // Previous keeps running until then (blue-green hold)
+	// Failed is the last release that did not make it: stopped once the drain
+	// after SwitchedBack has passed, and kept until the next release for its logs.
+	Failed string `json:"failed,omitempty"`
 	// SwitchedBack is when a rollback moved all traffic back to Stable; the
 	// candidate is stopped only once the drain after it has passed.
 	SwitchedBack time.Time      `json:"switched_back,omitzero"`
