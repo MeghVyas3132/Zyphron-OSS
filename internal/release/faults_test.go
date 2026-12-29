@@ -3,10 +3,22 @@ package release
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
 )
+
+// crash stops release's copies the way a crash does, not asked by the agent.
+func (h *harness) crash(release string) {
+	obs, _ := h.rt.List(context.Background())
+	for _, o := range obs {
+		if o.Labels[LabelRelease] == release {
+			_ = h.rt.Stop(context.Background(), o.ID, 0)
+		}
+	}
+}
 
 // The memory the plan allows after a raise reaches the copies that run, in place.
 func TestRaisedMemoryReachesRunningCopies(t *testing.T) {
@@ -50,4 +62,129 @@ func TestRaisedMemoryReachesRunningCopies(t *testing.T) {
 	if got := memory(); !slices.Equal(got, []int{576, 576, 576, 576}) {
 		t.Fatalf("memory %v after a raise during a release", got)
 	}
+}
+
+// A new version whose containers stop after it was ready is no success: the
+// quiet site it no longer serves counts no failed request.
+func TestDeadCandidateIsRolledBack(t *testing.T) {
+	for _, strategy := range []string{plan.StrategyBlueGreen, plan.StrategyCanary, plan.StrategyRolling} {
+		t.Run(strategy, func(t *testing.T) {
+			n := 1
+			if strategy == plan.StrategyRolling {
+				n = 3
+			}
+			h, s := deployed(t, strategy, n)
+			h.m.Probe = &fakeProber{}
+			h.until(s, KindStep)
+			h.rt.FailStart("web:2")
+			h.crash("r2")
+			for range 200 {
+				_, ev, _ := h.m.Step(context.Background(), s) // starting it again fails
+				h.all = append(h.all, ev...)
+				h.clock.Advance(30 * time.Second)
+			}
+			if h.has(KindPromoted) || !h.has(KindRolledBack) || h.running("r1") != n {
+				t.Fatalf("r1 running %d, events %v", h.running("r1"), h.kinds())
+			}
+			if e := h.event(KindRolledBack); !strings.Contains(e.Message, "stopped") {
+				t.Fatalf("reason %q", e.Message)
+			}
+			eq(t, h.step(s), map[string]int{"r1": 100})
+		})
+	}
+}
+
+// A copy that is back and healthy in time is no reason to roll back.
+func TestACopyThatIsBackInTimeIsNoRollback(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	h.until(s, KindStep)
+	h.crash("r2")
+	h.step(s)
+	h.step(s)
+	_ = h.rt.Start(context.Background(), h.id("r2", 1))
+	h.step(s)
+	h.clock.Advance(s.Release.Watch.D())
+	h.until(s, KindPromoted)
+	if h.has(KindRolledBack) {
+		t.Fatalf("events %v", h.kinds())
+	}
+}
+
+// When both versions are down the release did not break it: nothing is
+// decided, and both are started again.
+func TestBothVersionsDownDecidesNothing(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	h.until(s, KindStep)
+	h.rt.Unhealthy("web:1")
+	h.rt.Unhealthy("web:2")
+	h.crash("r1")
+	h.crash("r2")
+	for range 10 {
+		eq(t, h.step(s), map[string]int{"r2": 100})
+	}
+	if h.has(KindRolledBack) || h.running("r1") != 1 || h.running("r2") != 1 {
+		t.Fatalf("r1 %d r2 %d, events %v", h.running("r1"), h.running("r2"), h.kinds())
+	}
+}
+
+// One copy of several that never comes back: not promoted as it is, and not
+// watched for ever either.
+func TestNotPromotedWithACopyMissing(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 2)
+	pr := &downCopy{}
+	h.m.Probe = pr
+	h.until(s, KindStep)
+	pr.name = "demo-web-r2-2"
+	h.met.set("r2", healthy(500))
+	h.clock.Advance(s.Release.Watch.D())
+	for range 5 {
+		eq(t, h.step(s), map[string]int{"r2": 100})
+	}
+	if h.has(KindPromoted) {
+		t.Fatal("promoted with a copy that does not answer")
+	}
+	h.clock.Advance(s.Release.ReadyTimeout.D())
+	eq(t, h.until(s, KindRolledBack), map[string]int{"r1": 100})
+}
+
+// downCopy answers for every copy but name.
+type downCopy struct{ name string }
+
+func (d *downCopy) Probe(_ context.Context, upstream, _ string) (int, error) {
+	if d.name != "" && strings.HasPrefix(upstream, d.name+":") {
+		return 503, nil
+	}
+	return 200, nil
+}
+
+// The release command can take minutes: the version is looked at again before
+// it gets visitors.
+func TestCandidateThatDiedDuringTheReleaseCommand(t *testing.T) {
+	h, s := deployed(t, plan.StrategyBlueGreen, 1)
+	s.Candidate.ReleaseCommand = []string{"migrate"}
+	h.jobs.wait = make(chan struct{})
+	for range 5 {
+		eq(t, h.step(s), map[string]int{"r1": 100})
+	}
+	h.rt.Unhealthy("web:2")
+	close(h.jobs.wait)
+	for range 20 {
+		eq(t, h.step(s), map[string]int{"r1": 100})
+		time.Sleep(time.Millisecond)
+	}
+	h.rt.Recover("web:2")
+	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
+	if len(h.jobs.jobs) != 1 {
+		t.Fatalf("the release command ran %d times", len(h.jobs.jobs))
+	}
+}
+
+func (h *harness) id(release string, n int) string {
+	obs, _ := h.rt.List(context.Background())
+	for _, o := range obs {
+		if o.Labels[LabelRelease] == release && strings.HasSuffix(o.Name, "-"+string(rune('0'+n))) {
+			return o.ID
+		}
+	}
+	return ""
 }

@@ -54,13 +54,17 @@ type fakeJobs struct {
 	jobs      []runtime.Job
 	block     bool // run until cancelled
 	cancelled int
+	wait      chan struct{} // nil: do not wait for it
 }
 
 func (j *fakeJobs) RunJob(ctx context.Context, job runtime.Job, _ io.Reader, _, _ io.Writer) (int, error) {
 	j.mu.Lock()
 	j.jobs = append(j.jobs, job)
-	block := j.block
+	block, wait := j.block, j.wait
 	j.mu.Unlock()
+	if wait != nil {
+		<-wait
+	}
 	if block {
 		<-ctx.Done()
 		j.mu.Lock()

@@ -108,7 +108,9 @@ shown, never applied.
 
 **Quiet sites.** While a release has too few visitors to judge, the agent asks the
 new version for the front page and the health path at every pass. Three failures in
-a row that the old version does not share roll it back.
+a row that the old version does not share roll it back. So do three passes in a row,
+on any site, in which no copy of the new version runs and is healthy; and it is only
+promoted while every copy is.
 
 **Too many visitors.** An app may have 1000 requests open in Caddy at once, over all
 of its copies, websockets included. More are refused with a 503, at once with

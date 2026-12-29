@@ -457,6 +457,24 @@ func (p *pass) testRequests(cand metrics.Stats) string {
 	return ""
 }
 
+// candidateDown looks whether any copy of the candidate that should have visitors
+// runs and is healthy. With none, no request reaches it, so none is counted as
+// failed. why is set once that was so for several passes in a row.
+func (p *pass) candidateDown() (down bool, why string) {
+	n := p.s.ReplicaCount()
+	if p.s.EffectiveStrategy() == plan.StrategyRolling && p.st.Phase == PhaseReleasing {
+		n = p.st.Rolled
+	}
+	if p.anyHealthy(p.st.Release, 1, n) {
+		p.st.DownPasses = 0
+		return false, ""
+	}
+	if p.st.DownPasses++; p.st.DownPasses < testFailures {
+		return true, ""
+	}
+	return true, fmt.Sprintf("the new version stopped working: %d checks in a row found no copy of it running and healthy", testFailures)
+}
+
 // anyHealthy reports whether at least one of replicas from..to of release serves.
 func (p *pass) anyHealthy(release string, from, to int) bool {
 	for i := from; i <= to; i++ {
@@ -889,6 +907,12 @@ func (p *pass) ready() error {
 		}
 		return nil
 	}
+	if !p.healthy(st.Release, p.candidateReplicas()) {
+		// It was when this phase began; the release command can take minutes.
+		st.ReadyPasses = 0
+		p.setPhase(PhaseStarting)
+		return nil
+	}
 	return p.shift()
 }
 
@@ -1036,6 +1060,11 @@ func (p *pass) releasing() error {
 	if v.Decision == Breach {
 		return p.rollback(PhaseRolledBack, v.Reason, numbers(stable, cand, map[string]float64{"weight": float64(st.Weights[st.Release])}))
 	}
+	if down, why := p.candidateDown(); why != "" {
+		return p.rollback(PhaseRolledBack, why, numbers(stable, cand, nil))
+	} else if down {
+		return nil
+	}
 	if why := p.testRequests(cand); why != "" {
 		return p.rollback(PhaseRolledBack, why, numbers(stable, cand, nil))
 	}
@@ -1141,11 +1170,28 @@ func (p *pass) watching() error {
 	if v := Judge(p.pol, stable, cand, p.now.Sub(since)); v.Decision == Breach {
 		return p.rollback(PhaseRolledBack, "with all traffic: "+v.Reason, numbers(stable, cand, map[string]float64{"weight": 100}))
 	}
+	// Rolling has stopped stable by now. Where it is kept warm and down too, the
+	// release did not break it.
+	if p.s.EffectiveStrategy() == plan.StrategyRolling || p.anyHealthy(st.Stable, 1, p.s.ReplicaCount()) {
+		if down, why := p.candidateDown(); why != "" {
+			return p.rollback(PhaseRolledBack, "with all traffic: "+why, numbers(stable, cand, map[string]float64{"weight": 100}))
+		} else if down {
+			return nil // Docker restarts it; starting it here would hide that it keeps crashing
+		}
+	}
 	if why := p.testRequests(cand); why != "" {
 		return p.rollback(PhaseRolledBack, "with all traffic: "+why, numbers(stable, cand, map[string]float64{"weight": 100}))
 	}
-	if p.now.Sub(st.PhaseSince) < p.pol.Watch.D() {
+	watched := p.now.Sub(st.PhaseSince)
+	if watched < p.pol.Watch.D() {
 		return p.keepWatching()
+	}
+	if !p.healthy(st.Release, p.s.ReplicaCount()) {
+		if watched < p.pol.Watch.D()+p.pol.ReadyTimeout.D() {
+			return p.keepWatching()
+		}
+		return p.rollback(PhaseRolledBack, fmt.Sprintf("with all traffic: not every copy of the new version was healthy within %s of the watch's end",
+			p.pol.ReadyTimeout.D()), numbers(stable, cand, map[string]float64{"weight": 100}))
 	}
 	if cand.Requests < p.pol.MinRequests {
 		p.emit(KindLowTraffic, fmt.Sprintf("watched %s with all traffic and %d requests, fewer than the %d wanted; going on because its health checks pass",
