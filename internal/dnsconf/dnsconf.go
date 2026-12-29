@@ -218,17 +218,16 @@ func (k *Keeper) follow(ctx context.Context, want plan.DNS, fetch func(context.C
 	return k.Save(got.Settings, got.Secret)
 }
 
-// filesStamp changes whenever either file is written.
+// filesStamp changes whenever what either file holds does. Their times are not
+// enough: two writes can fall in one tick of the disk's clock.
 func (k *Keeper) filesStamp() string {
-	var b strings.Builder
+	h := sha256.New()
 	for _, f := range []string{k.Settings, k.Secret} {
-		if fi, err := os.Stat(f); err == nil {
-			fmt.Fprintf(&b, "%d/%d;", fi.ModTime().UnixNano(), fi.Size())
-		} else {
-			b.WriteString("-;")
-		}
+		b, err := os.ReadFile(f)
+		_, _ = fmt.Fprintf(h, "%v/%d;", err == nil, len(b))
+		_, _ = h.Write(b)
 	}
-	return b.String()
+	return string(h.Sum(nil))
 }
 
 // WriteFile writes b to path with mode perm through a rename, so no reader
