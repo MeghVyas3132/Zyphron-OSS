@@ -135,18 +135,12 @@ func unapplied(svc ServiceConfig, tests []TestConfig) []string {
 	return out
 }
 
-var exposeRe = regexp.MustCompile(`(?mi)^\s*EXPOSE\s+(\d+)`)
-
 func dockerfileSpec(dir, name string) (Spec, error) {
 	b, err := readIn(dir, name)
 	if err != nil {
 		return Spec{}, fmt.Errorf("dockerfile %s: %w", name, err)
 	}
-	s := Spec{Kind: KindDockerfile, Dockerfile: b, Context: "."}
-	if m := exposeRe.FindSubmatch(b); m != nil {
-		s.Port, _ = strconv.Atoi(string(m[1]))
-	}
-	return s, nil
+	return Spec{Kind: KindDockerfile, Dockerfile: b, Context: ".", Port: exposedPort(b)}, nil
 }
 
 type stack struct{ spec Spec }
