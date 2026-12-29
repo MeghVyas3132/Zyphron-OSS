@@ -731,6 +731,9 @@ func Run(ctx context.Context, cfg Config) error {
 				continue
 			}
 			log.Warn("OOM kill", "service", k.Service)
+			if cfg.Usage != nil {
+				cfg.Usage.Killed(k.ID)
+			}
 			if have {
 				if err := queue.Put(oom.Kill(ctx, current, k.Service, k.At)); err != nil {
 					log.Error("queue events", "err", err)

@@ -29,9 +29,13 @@ const (
 	updateCheck     = 6 * time.Hour
 	updateCheckMain = 5 * time.Minute
 	updateWindow    = 2 * time.Hour
-	updateTries     = 3
+	updateTries     = 3 // never again by itself
 	updateRevive    = 2 * time.Minute
 )
+
+// updateAgain is how long to wait after the first try that changed nothing, such
+// as a download that failed, and after every later one.
+var updateAgain = [...]time.Duration{time.Hour, 24 * time.Hour}
 
 // Updates follows a channel of Zyphron's own versions. It only decides when;
 // the update itself runs in a process of its own (internal/upgrade).
@@ -64,6 +68,8 @@ type updateState struct {
 	Now      bool           `json:"now,omitempty"`     // the owner said: install it
 	Told     string         `json:"told,omitempty"`    // version announced
 	Tries    map[string]int `json:"tries,omitempty"`   // of versions that failed
+	Again    time.Time      `json:"again,omitzero"`    // and not before this
+	Ran      string         `json:"ran,omitempty"`     // the version of this agent, last time
 	Reported time.Time      `json:"reported"`          // end of the last update told about
 	Edge     time.Time      `json:"edge"`              // end of the last change of Caddy told about
 }
@@ -87,6 +93,13 @@ func (u *Updates) load() {
 	u.st.Mode = cmp.Or(u.st.Mode, plan.UpdateTell)
 	if u.st.Tries == nil {
 		u.st.Tries = map[string]int{}
+	}
+	if u.st.Ran != u.Version {
+		if upgrade.Older(u.Version, u.st.Ran) {
+			u.st.Tries[u.st.Ran] = updateTries // taken back by its owner, or by the updater
+		}
+		u.st.Ran = u.Version
+		u.save()
 	}
 }
 
@@ -282,14 +295,18 @@ func (u *Updates) Tick(ctx context.Context) []release.Event {
 		u.save()
 		out = append(out, u.event(KindUpdateAvailable, b.Version, now, fmt.Sprintf("Zyphron %s is out; this server runs %s. Install it on the page of the server, or with: zyphron update install", b.Version, u.Version)))
 	}
-	if !u.st.Now && (!u.due(now) || u.st.Tries[b.Version] >= updateTries) {
+	tries := u.st.Tries[b.Version]
+	if !u.st.Now && (!u.due(now) || tries >= updateTries || tries > 0 && now.Before(u.st.Again)) {
 		return out
 	}
 	if u.Busy != nil && u.Busy() != "" {
 		return out
 	}
 	u.st.Now = false
-	u.st.Tries[b.Version]++ // forgotten once it runs
+	if tries < len(updateAgain) {
+		u.st.Tries[b.Version]++ // forgotten once it runs
+	}
+	u.st.Again = now.Add(updateAgain[min(tries, len(updateAgain)-1)])
 	u.save()
 	u.launched = now
 	u.Log.Warn("updating Zyphron", "from", u.Version, "to", b.Version)

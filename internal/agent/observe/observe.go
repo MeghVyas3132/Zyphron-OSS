@@ -82,6 +82,7 @@ type Monitor struct {
 	st     *saved
 	lowAt  time.Time // memory has been short since
 	roomAt time.Time // and there has been room since
+	disk   bool      // the disk is filling up
 	want   *plan.Monitoring
 
 	running atomic.Bool // for the shippers, which run beside the loop
@@ -130,7 +131,7 @@ func (m *Monitor) save(st saved) {
 // version is downloaded.
 func (m *Monitor) Sync(ctx context.Context, want *plan.Monitoring, diskFilling bool) (run []plan.Container, keep []string, evs []release.Event) {
 	m.load()
-	m.want = want
+	m.want, m.disk = want, diskFilling
 	if want == nil {
 		m.save(saved{})
 		m.mu.Lock()
@@ -229,6 +230,8 @@ func (m *Monitor) Status() *plan.MonitoringStatus {
 		return &plan.MonitoringStatus{State: "on"}
 	case m.err != nil:
 		return &plan.MonitoringStatus{State: "failed", Why: m.err.Error()}
+	case m.disk:
+		return &plan.MonitoringStatus{State: "paused", Why: "less than 20 % of the disk is free: apps need the rest"}
 	case !m.st.Paused.IsZero():
 		return &plan.MonitoringStatus{State: "paused", Why: "apps need the memory or the disk"}
 	case m.roomAt.IsZero():

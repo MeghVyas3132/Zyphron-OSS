@@ -35,7 +35,9 @@ func (c Client) http() *http.Client {
 	if hc, ok := clients.Load(c.Admin); ok {
 		return hc.(*http.Client)
 	}
-	hc := &http.Client{Timeout: 10 * time.Second}
+	hc := &http.Client{Timeout: 10 * time.Second,
+		// A probed app that redirects, to https say, has answered.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if sock, ok := strings.CutPrefix(c.Admin, "unix://"); ok {
 		hc.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)

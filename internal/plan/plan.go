@@ -162,8 +162,7 @@ type HealthCheck struct {
 type Route struct {
 	Hosts     []string   `json:"hosts"`
 	Upstreams []Upstream `json:"upstreams"`
-	// HealthPath enables active health checks on that path (2xx = healthy);
-	// without it only failed requests mark an upstream down.
+	// HealthPath is the page the outside monitor asks for; "" means "/".
 	HealthPath string `json:"health_path,omitempty"`
 	// Preview marks a pull request's preview route (not watched from outside).
 	Preview bool `json:"preview,omitempty"`

@@ -12,6 +12,7 @@ import (
 
 // OOMKill is a container of a Zyphron service killed for running out of memory.
 type OOMKill struct {
+	ID      string // of the container
 	Service string // the zyphron.service label
 	At      time.Time
 }
@@ -21,17 +22,25 @@ type OOMKill struct {
 func (d *Docker) OOMKills(ctx context.Context) <-chan OOMKill {
 	det := &oomDetector{}
 	return follow(ctx, d, make(client.Filters).Add("event", "oom").Add("event", "die").Add("event", "kill").
-		Add("label", LabelManaged+"=true"), func(m events.Message) (OOMKill, bool) {
-		svc := m.Actor.Attributes[LabelService]
-		if svc == "" {
-			return OOMKill{}, false
+		Add("label", LabelManaged+"=true"), func(m events.Message) (OOMKill, bool) { return d.oomKill(det, m) })
+}
+
+func (d *Docker) oomKill(det *oomDetector, m events.Message) (OOMKill, bool) {
+	svc := m.Actor.Attributes[LabelService]
+	if svc == "" {
+		return OOMKill{}, false
+	}
+	at := time.Unix(0, m.TimeNano)
+	if m.TimeNano == 0 {
+		at = time.Unix(m.Time, 0)
+	}
+	if m.Action == events.ActionDie {
+		// Signal's own kill, which Docker did not see and has no event for.
+		if sent, ok := d.ended.LoadAndDelete(m.Actor.ID); ok && time.Since(sent.(time.Time)) < oomExplains {
+			det.event(m.Actor.ID, "kill", "", svc, at)
 		}
-		at := time.Unix(0, m.TimeNano)
-		if m.TimeNano == 0 {
-			at = time.Unix(m.Time, 0)
-		}
-		return det.event(m.Actor.ID, string(m.Action), m.Actor.Attributes["exitCode"], svc, at)
-	})
+	}
+	return det.event(m.Actor.ID, string(m.Action), m.Actor.Attributes["exitCode"], svc, at)
 }
 
 // Started is a container somebody else started.
@@ -124,7 +133,7 @@ func (d *oomDetector) event(id, action, exitCode, service string, at time.Time) 
 		return OOMKill{}, false
 	}
 	d.last[id] = at
-	return OOMKill{Service: service, At: at}, true
+	return OOMKill{ID: id, Service: service, At: at}, true
 }
 
 func (d *oomDetector) isKill(id, action, exitCode string, at time.Time) bool {

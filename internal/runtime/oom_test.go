@@ -1,8 +1,14 @@
 package runtime
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/moby/moby/api/types/events"
 )
 
 // Docker on cgroup v2 sometimes reports an OOM kill only as a die with exit
@@ -48,5 +54,40 @@ func TestOOMDetector(t *testing.T) {
 	}
 	if _, ok := d.event("g", "oom", "", "svc", at.Add(6*time.Second)); !ok {
 		t.Fatal("the next kill was not seen")
+	}
+}
+
+// A drill ends the process itself, which Docker reports as a death with 137 and
+// no kill event: that is no OOM kill, and hides no later one.
+func TestADrillIsNoOOMKill(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/json") {
+			_, _ = io.WriteString(w, `{"Id":"abc","State":{"Pid":0}}`)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	t.Setenv("DOCKER_HOST", strings.Replace(srv.URL, "http", "tcp", 1))
+	d, err := NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Signal(t.Context(), "shop-web-r1-1", "KILL"); err != nil {
+		t.Fatal(err)
+	}
+	det := &oomDetector{}
+	die := func(at time.Time) bool {
+		_, oom := d.oomKill(det, events.Message{Action: events.ActionDie, TimeNano: at.UnixNano(),
+			Actor: events.Actor{ID: "abc", Attributes: map[string]string{LabelService: "shop-web", "exitCode": "137"}}})
+		return oom
+	}
+	now := time.Now()
+	if die(now) {
+		t.Fatal("the drill counts as an OOM kill")
+	}
+	if !die(now.Add(5 * time.Second)) {
+		t.Fatal("the next death is one")
 	}
 }

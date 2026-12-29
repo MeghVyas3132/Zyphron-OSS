@@ -75,7 +75,7 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 		if len(r.Upstreams) == 0 {
 			return nil, fmt.Errorf("route %d (%s) has no upstreams", i, r.Hosts[0])
 		}
-		proxy := proxyHandler(r.Upstreams, r.HealthPath, r.HTTP, upstreamAddr)
+		proxy := proxyHandler(r.Upstreams, r.HTTP, upstreamAddr)
 		handlers := httpHandlers(r.HTTP)
 		logged := func(proxy map[string]any) []any {
 			if !o.AccessLog {
@@ -175,7 +175,7 @@ func BuildConfig(routes []plan.Route, upstreamAddr func(service string, port int
 const maxInFlight = 1000
 
 // proxyHandler passes requests to one of ups.
-func proxyHandler(upstreams []plan.Upstream, healthPath string, rules *plan.HTTPRules, upstreamAddr func(service string, port int) string) map[string]any {
+func proxyHandler(upstreams []plan.Upstream, rules *plan.HTTPRules, upstreamAddr func(service string, port int) string) map[string]any {
 	ups := make([]any, 0, len(upstreams))
 	weights := make([]int, 0, len(upstreams))
 	for _, u := range upstreams {
@@ -196,18 +196,19 @@ func proxyHandler(upstreams []plan.Upstream, healthPath string, rules *plan.HTTP
 		// Caddy lets go first.
 		"transport": map[string]any{"protocol": "http",
 			"keep_alive": map[string]any{"idle_timeout": "4s", "max_idle_conns_per_host": 512}},
+		// Every change of any app loads a new configuration. Without this Caddy
+		// then closes the websockets of all of them.
+		"stream_close_delay": "24h",
 	}
 	// Health checks choose between upstreams. With only one there is no choice:
 	// marking it down after one broken connection would fail every visitor for
 	// ten seconds, where trying it again serves them.
 	if len(ups) > 1 {
-		// Active checks only on a path the app declares healthy: probing "/" marks
-		// apps whose root redirects or 404s as down.
-		health := map[string]any{"passive": map[string]any{"fail_duration": "10s"}}
-		if healthPath != "" {
-			health["active"] = map[string]any{"uri": healthPath, "interval": "5s", "timeout": "3s"}
-		}
-		proxy["health_checks"] = health
+		// No active checks: the agent asks every copy for its health path and
+		// leaves out those that fail, never all of them. Caddy would want a 2xx to a
+		// request for the container's own name, and an app that redirects it, or
+		// refuses that name, would lose every copy at once.
+		proxy["health_checks"] = map[string]any{"passive": map[string]any{"fail_duration": "10s"}}
 	}
 	if rules != nil {
 		if h := headerOps(rules.RequestHeaders); h != nil {

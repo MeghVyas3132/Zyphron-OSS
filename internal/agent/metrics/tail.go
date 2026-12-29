@@ -11,7 +11,9 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -21,6 +23,9 @@ type Sample struct {
 	Status   int
 	Duration time.Duration
 	At       time.Time
+	// Stream marks a websocket or an event stream: Duration is how long it was
+	// open, not how long the visitor waited.
+	Stream bool
 }
 
 type accessLine struct {
@@ -28,6 +33,9 @@ type accessLine struct {
 	Status   int      `json:"status"`
 	Duration *float64 `json:"duration"`
 	Upstream string   `json:"upstream"`
+	Headers  struct {
+		ContentType []string `json:"Content-Type"`
+	} `json:"resp_headers"`
 }
 
 // Parse reads one access log line. It returns false for lines that cannot be
@@ -47,6 +55,8 @@ func Parse(line []byte) (Sample, bool) {
 		Status:   l.Status,
 		Duration: time.Duration(*l.Duration * float64(time.Second)),
 		At:       time.Unix(int64(sec), int64(frac*1e9)),
+		Stream: l.Status == http.StatusSwitchingProtocols ||
+			len(l.Headers.ContentType) > 0 && strings.HasPrefix(l.Headers.ContentType[0], "text/event-stream"),
 	}, true
 }
 

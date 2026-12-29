@@ -406,7 +406,9 @@ What an update does, whoever started it:
    Both must run for 20 seconds without a restart, in touch with each other, and
    the agent may have no trouble the old one did not have.
 5. If they do not, the old version returns by itself, and you get an email that
-   says why. Zyphron does not try that version again unless you ask.
+   says why. Zyphron does not try that version again unless you ask. An update
+   that failed before anything changed, such as a download, is tried again after
+   an hour, then once a day.
 6. If the version comes with another Caddy, that is replaced last. A copy of the
    running one takes over new connections while the old one finishes its answers,
    and the new one must serve every site that answers now before it gets the
@@ -421,6 +423,7 @@ the machine is up again.
 
 To go back on purpose, use `zyphron agent upgrade --version v… --allow-downgrade`
 and restart `zyphron-server`; a version works with the database of the next one.
+The version you left is not installed by itself again, the one after it is.
 A private mirror (`--release-url`) offers versions in `channels.json`, such as
 `{"stable": "0.3.0"}`. One that serves builds nobody signed needs
 `ZYPHRON_UNSIGNED_UPDATES=1` in `/etc/zyphron/zyphron.env`.
@@ -625,7 +628,8 @@ zyphron services set shop/web --compress \
 
 A path rule is one of `PATH NAME:PORT [strip]` (another service or adopted
 container answers; `strip` removes the path's prefix first), `PATH STATUS` (an
-empty answer) or `PATH header NAME: VALUE`. The name is the one
+empty answer) or `PATH header NAME: VALUE`, which wins over a `--response-header`
+of the same name. The name of the container is the one
 `zyphron adopted list` or the plan shows. Requests get 503 while nothing runs
 behind it.
 

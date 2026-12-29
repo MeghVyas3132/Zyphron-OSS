@@ -38,6 +38,8 @@ type Docker struct {
 
 	callTimeout time.Duration // how long Docker may take to answer (default 30 s)
 
+	ended sync.Map // container id -> when Signal killed it
+
 	logMu     sync.Mutex
 	logDriver string // the daemon's default log driver, once known
 }
@@ -269,6 +271,9 @@ func (d *Docker) Signal(ctx context.Context, id, signal string) error {
 	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return fmt.Errorf("inspect %s: %w", id, err)
+	}
+	if signal == "KILL" {
+		d.ended.Store(res.Container.ID, time.Now()) // before it dies, or its death is taken for an OOM kill
 	}
 	if st := res.Container.State; st != nil && signalProcess(st.Pid, res.Container.ID, signal) {
 		return nil

@@ -75,9 +75,15 @@ func (r *OOMRule) Decide(service string, now time.Time, curMB, maxMB, headroomMB
 		return Decision{Incident: true, Seen: seen, Why: fmt.Sprintf("%s; raising to %d MB needs %d MB, the host has %d MB of headroom",
 			seen, next, next-curMB, headroomMB)}
 	}
+	return Decision{Raise: next, Seen: seen, Why: seen}
+}
+
+// Raised records that service got the raise decided on: the cooldown begins.
+func (r *OOMRule) Raised(service string, at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.raised == nil {
 		r.raised = map[string]time.Time{}
 	}
-	r.raised[service] = now
-	return Decision{Raise: next, Seen: seen, Why: seen}
+	r.raised[service] = at
 }

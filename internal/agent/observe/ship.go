@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -115,6 +116,7 @@ type Shipper struct {
 
 	mu   sync.Mutex
 	sent map[string]time.Time // by container id
+	read map[string]time.Time // the same, but perhaps not sent yet
 }
 
 type entry struct {
@@ -154,8 +156,12 @@ func (s *Shipper) session(ctx context.Context) {
 	defer cancel()
 	lines := make(chan entry, 256)
 	wg.Go(func() { s.send(ctx, lines) })
+	s.mu.Lock()
+	s.read = map[string]time.Time{}
+	s.mu.Unlock()
 	var mu sync.Mutex
 	following := map[string]bool{}
+	ended := map[string]bool{} // stopped containers that were read to their end
 	t := time.NewTicker(s.Tick)
 	defer t.Stop()
 	for s.On() {
@@ -165,9 +171,10 @@ func (s *Shipper) session(ctx context.Context) {
 		}
 		for _, o := range obs {
 			mu.Lock()
-			skip := !o.Running || following[o.ID] || slices.Contains(Services(), o.Labels[runtime.LabelService])
+			// One that crashes at once is between two starts at every look.
+			skip := following[o.ID] || o.State == "created" || ended[o.ID] && !o.Running && o.State != "restarting" || slices.Contains(Services(), o.Labels[runtime.LabelService])
 			if !skip {
-				following[o.ID] = true
+				following[o.ID], ended[o.ID] = true, !o.Running
 			}
 			mu.Unlock()
 			if skip {
@@ -193,6 +200,9 @@ func (s *Shipper) session(ctx context.Context) {
 func (s *Shipper) follow(ctx context.Context, o runtime.Observed, lines chan<- entry) error {
 	s.mu.Lock()
 	since, known := s.sent[o.ID]
+	if at, ok := s.read[o.ID]; ok && at.After(since) {
+		since, known = at, true
+	}
 	s.mu.Unlock()
 	if !known {
 		since = time.Now().Add(-time.Hour)
@@ -216,6 +226,11 @@ func (s *Shipper) follow(ctx context.Context, o runtime.Observed, lines chan<- e
 		}
 		select {
 		case lines <- entry{o.ID, at, b}:
+			s.mu.Lock()
+			if at.After(s.read[o.ID]) {
+				s.read[o.ID] = at
+			}
+			s.mu.Unlock()
 		case <-ctx.Done():
 		}
 	})
@@ -298,11 +313,11 @@ func (s *Shipper) forget(obs []runtime.Observed) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := len(s.sent)
-	for id := range s.sent {
-		if !slices.ContainsFunc(obs, func(o runtime.Observed) bool { return o.ID == id }) {
-			delete(s.sent, id)
-		}
+	gone := func(id string, _ time.Time) bool {
+		return !slices.ContainsFunc(obs, func(o runtime.Observed) bool { return o.ID == id })
 	}
+	maps.DeleteFunc(s.sent, gone)
+	maps.DeleteFunc(s.read, gone)
 	if len(s.sent) != n {
 		s.store()
 	}

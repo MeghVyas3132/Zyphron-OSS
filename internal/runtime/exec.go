@@ -118,7 +118,13 @@ func (d *Docker) Exec(ctx context.Context, containerName string, cmd []string, s
 		return -1, fmt.Errorf("exec attach: %w", err)
 	}
 	defer att.Close()
+	// The connection is not tied to ctx: a command that hangs without a word would
+	// be waited for for ever.
+	defer context.AfterFunc(ctx, att.Close)()
 	if err := pump(att.HijackedResponse, stdin, stdout, stderr); err != nil {
+		if ctx.Err() != nil {
+			return -1, ctx.Err()
+		}
 		return -1, err
 	}
 	for {
@@ -209,6 +215,7 @@ func (d *Docker) RunJob(ctx context.Context, j Job, stdin io.Reader, stdout, std
 		return -1, fmt.Errorf("attach job: %w", err)
 	}
 	defer att.Close()
+	defer context.AfterFunc(ctx, att.Close)() // also when Docker does not remove the container
 	wait := d.cli.ContainerWait(ctx, created.ID, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
 	if err := d.Start(ctx, created.ID); err != nil {
 		return -1, err

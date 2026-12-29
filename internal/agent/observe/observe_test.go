@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -74,6 +75,9 @@ func TestAppsComeFirst(t *testing.T) {
 		t.Fatal(n, r.Status())
 	}
 	r.avail = 3 * gb
+	if n, _ := sync(true); n != 0 || !strings.Contains(r.Status().Why, "disk") {
+		t.Fatal("blames something else than the disk", n, r.Status())
+	}
 	if kinds := r.until(want, all); !slices.Equal(kinds, []string{KindOn}) || r.Status().State != "on" || !r.Running() {
 		t.Fatal(kinds, r.Status())
 	}
@@ -215,7 +219,7 @@ func TestShipperLosesAndRepeatsNothing(t *testing.T) {
 		s := &Shipper{RT: f, URL: srv.URL, Path: path, Log: slog.New(slog.DiscardHandler), Tick: 10 * time.Millisecond, On: func() bool { return true },
 			List: func(context.Context) ([]runtime.Observed, error) {
 				return []runtime.Observed{{ID: "a", Name: "shop-web-r1-1", Running: true, Labels: map[string]string{runtime.LabelService: "shop-web"}},
-					{ID: "own", Name: "x", Running: true, Labels: map[string]string{runtime.LabelService: Logs}}, {ID: "off"}}, nil
+					{ID: "own", Name: "x", Running: true, Labels: map[string]string{runtime.LabelService: Logs}}, {ID: "off", State: "created"}}, nil
 			}}
 		done := make(chan struct{})
 		go func() { s.Run(ctx); close(done) }()
@@ -241,5 +245,72 @@ func TestShipperLosesAndRepeatsNothing(t *testing.T) {
 	time.Sleep(1200 * time.Millisecond)
 	if len(got) != 3 || !f.since[1].Equal(f.base.Add(2*time.Second)) {
 		t.Fatal("sent again", got, f.since)
+	}
+}
+
+// crasher ends at once each time it is started; every reading finds what the
+// runs until then wrote.
+type crasher struct {
+	mu    sync.Mutex
+	base  time.Time
+	runs  int
+	reads map[string]int
+}
+
+func (c *crasher) Follow(ctx context.Context, id string, since time.Time, line func(time.Time, bool, []byte)) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	c.mu.Lock()
+	c.reads[id]++
+	if id == "loop" {
+		c.runs++
+	}
+	n := c.runs
+	c.mu.Unlock()
+	if id == "loop" {
+		for i := range n {
+			if at := c.base.Add(time.Duration(i) * time.Second); !at.Before(since) {
+				line(at, true, fmt.Appendf(nil, "panic %d", i))
+			}
+		}
+	}
+	return nil
+}
+
+// What a container says before it crashes is what its owner looks for, and at
+// each look it may have ended already.
+func TestShipperReadsWhatCrashes(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		dec := json.NewDecoder(r.Body)
+		for m := map[string]string{}; dec.Decode(&m) == nil; {
+			got = append(got, m["_msg"])
+		}
+	}))
+	defer srv.Close()
+	c := &crasher{base: time.Now().Add(-time.Minute), reads: map[string]int{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	s := &Shipper{RT: c, URL: srv.URL, Path: filepath.Join(t.TempDir(), "sent.json"), Log: slog.New(slog.DiscardHandler), Tick: 20 * time.Millisecond,
+		On: func() bool { return true }, List: func(context.Context) ([]runtime.Observed, error) {
+			return []runtime.Observed{{ID: "loop", Name: "shop-web-r1-1", State: "restarting"}, {ID: "old", Name: "shop-web-r0-1", State: "exited"}}, nil
+		}}
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	time.Sleep(1500 * time.Millisecond)
+	cancel()
+	<-done
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(got) < 5 || c.reads["old"] != 1 {
+		t.Fatalf("got %q, read the stopped one %d times", got, c.reads["old"])
+	}
+	for i, m := range got {
+		if m != fmt.Sprintf("panic %d", i) {
+			t.Fatalf("lost or repeated: %q", got)
+		}
 	}
 }
