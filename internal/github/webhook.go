@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -294,7 +295,7 @@ func (a *App) Head(ctx context.Context, repo, branch string) (sha string, instal
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	if err := a.do(ctx, http.MethodGet, "/repos/"+repo+"/git/ref/heads/"+branch, "token "+tok, nil, &out); err != nil {
+	if err := a.do(ctx, http.MethodGet, "/repos/"+repo+"/git/ref/heads/"+(&url.URL{Path: branch}).EscapedPath(), "token "+tok, nil, &out); err != nil {
 		return "", 0, fmt.Errorf("branch %s of %s: %w", branch, repo, err)
 	}
 	return out.Object.SHA, inst, nil

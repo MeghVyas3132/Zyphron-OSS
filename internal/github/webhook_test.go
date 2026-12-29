@@ -276,6 +276,8 @@ func TestCatchUpDeploysMissedPushes(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":7}`))
 		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
 			_, _ = w.Write([]byte(`{"token":"tok","expires_at":"2099-01-01T00:00:00Z"}`))
+		case r.URL.Path == "/repos/acme/shop/git/ref/heads/fix/a#1": // as GitHub reads it
+			_, _ = w.Write([]byte(`{"object":{"sha":"3333"}}`))
 		case r.URL.Path == "/repos/acme/shop/git/ref/heads/main":
 			asked++
 			_, _ = w.Write([]byte(`{"object":{"sha":"` + head + `"}}`))
@@ -300,6 +302,9 @@ func TestCatchUpDeploysMissedPushes(t *testing.T) {
 	}
 	if len(st.reqs) != 1 || st.reqs[0].Service != "web" || st.reqs[0].Ref != head || st.reqs[0].Before != "1111" || st.reqs[0].Installation != 7 || asked != 2 {
 		t.Fatalf("asked %d times, started %+v", asked, st.reqs)
+	}
+	if sha, _, err := app.Head(t.Context(), "acme/shop", "fix/a#1"); err != nil || sha != "3333" {
+		t.Fatalf("a branch with a # in its name: %q, %v", sha, err)
 	}
 	// Its webhook came while Zyphron waited.
 	n := 0
