@@ -314,3 +314,17 @@ func TestShipperReadsWhatCrashes(t *testing.T) {
 		}
 	}
 }
+
+// A restore streams a whole database through a job's output: that is no log.
+func TestJobsOfZyphronAreNotShipped(t *testing.T) {
+	for want, labels := range map[bool][]map[string]string{
+		true:  {{runtime.LabelJob: "true"}},
+		false: {{runtime.LabelJob: "true", runtime.LabelCron: "a/b"}, {runtime.LabelJob: "true", runtime.LabelCommand: "a/r1"}, {runtime.LabelService: "shop-web"}, nil},
+	} {
+		for _, l := range labels {
+			if private(runtime.Observed{Labels: l}) != want {
+				t.Errorf("%v: want private %v", l, want)
+			}
+		}
+	}
+}

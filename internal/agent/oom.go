@@ -28,7 +28,12 @@ type oomHandler struct {
 	Headroom func() int // host memory free for raises, in MB
 	Raise    func(ctx context.Context, service string, mb int, why string) error
 	Now      func() time.Time
+
+	told map[string]time.Time // when a service's incident was last reported
 }
+
+// oomRemind: an app that keeps being killed is not news every few minutes.
+const oomRemind = 24 * time.Hour
 
 // Kill records an OOM kill of a container of service (a plan service ID) and
 // returns the events it leads to.
@@ -62,12 +67,20 @@ func (h *oomHandler) Kill(ctx context.Context, current plan.Plan, service string
 		err := h.Raise(ctx, service, d.Raise, d.Why)
 		if err == nil {
 			h.Rule.Raised(service, now)
+			delete(h.told, service)
 			return nil // the server records resource.raised
 		}
 		why = fmt.Sprintf("%s; the server refused the raise: %v", d.Seen, err)
 	case !d.Incident:
 		return nil
 	}
+	if at, ok := h.told[service]; ok && now.Sub(at) < oomRemind {
+		return nil
+	}
+	if h.told == nil {
+		h.told = map[string]time.Time{}
+	}
+	h.told[service] = now
 	return []release.Event{{ID: fmt.Sprintf("%s-oom-%d", service, now.UnixNano()), Service: service,
 		Kind: KindIncidentOOM, Message: why, At: now.UTC()}}
 }

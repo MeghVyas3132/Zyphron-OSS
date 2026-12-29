@@ -272,7 +272,8 @@ func due(j jobState, spec string, loc *time.Location, now time.Time) bool {
 	if spec == ScheduleOff {
 		return false
 	}
-	if j.Ran.IsZero() || now.Sub(j.Ran) > 32*24*time.Hour {
+	// In the future: it ran while the clock was wrong.
+	if j.Ran.IsZero() || now.Sub(j.Ran) > 32*24*time.Hour || j.Ran.Sub(now) > 10*time.Minute {
 		return true
 	}
 	if j.Failing {
@@ -283,7 +284,7 @@ func due(j jobState, spec string, loc *time.Location, now time.Time) bool {
 		return false // LoadConfig checked it
 	}
 	for m := j.Ran.Truncate(time.Minute).Add(time.Minute); !m.After(now); m = m.Add(time.Minute) {
-		if sched.Match(m.In(loc)) {
+		if sched.Due(m, loc) {
 			return true
 		}
 	}

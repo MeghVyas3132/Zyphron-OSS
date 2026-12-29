@@ -122,6 +122,36 @@ func value(s string, names map[string]int) (int, error) {
 	return v, nil
 }
 
+// Due reports whether the schedule runs in the minute m where loc is. As in
+// cron, a job at given hours runs once on the days the clocks change: one in
+// the hour that is left out runs when that hour would have begun, and one in
+// the hour that comes twice runs the first time.
+func (s Schedule) Due(m time.Time, loc *time.Location) bool {
+	t := m.In(loc)
+	if s.hour == everyHour {
+		return s.Match(t)
+	}
+	_, off := t.Zone()
+	_, was := m.Add(-time.Minute).In(loc).Zone()
+	for gone := was; gone < off; gone += 60 { // the clock goes forward now
+		if s.Match(m.Add(time.Duration(gone) * time.Second).UTC()) {
+			return true
+		}
+	}
+	if !s.Match(t) {
+		return false
+	}
+	// The clock went back within the last hours, and showed this time before.
+	_, before := m.Add(-3 * time.Hour).In(loc).Zone()
+	if before <= off {
+		return true
+	}
+	_, then := m.Add(-time.Duration(before-off) * time.Second).In(loc).Zone()
+	return then != before
+}
+
+const everyHour = 1<<24 - 1
+
 // Match reports whether the schedule runs in t's minute (in t's location).
 func (s Schedule) Match(t time.Time) bool {
 	if s.minute&(1<<uint(t.Minute())) == 0 || s.hour&(1<<uint(t.Hour())) == 0 || s.month&(1<<uint(t.Month())) == 0 {

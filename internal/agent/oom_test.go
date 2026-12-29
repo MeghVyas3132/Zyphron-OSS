@@ -99,3 +99,16 @@ func TestOOMFailedRaiseIsNoRaise(t *testing.T) {
 		t.Fatalf("asked %d times", asked)
 	}
 }
+
+// An app that is killed all day is one email, not one for every three kills.
+func TestOOMIncidentIsNotRepeated(t *testing.T) {
+	h := &oomHandler{Rule: resources.NewOOMRule(), Headroom: func() int { return 0 }}
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	n := 0
+	for i := range 25 * 60 {
+		n += len(h.Kill(t.Context(), oomPlan(), "shop-web", at.Add(time.Duration(i)*time.Minute)))
+	}
+	if n != 2 {
+		t.Fatalf("%d incidents in 25 hours", n)
+	}
+}

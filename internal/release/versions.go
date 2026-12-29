@@ -12,7 +12,7 @@ import (
 const LabelRelease = runtime.LabelRelease
 
 // LabelCommand marks a release command's container: <service id>/<release id>.
-const LabelCommand = "zyphron.release-command"
+const LabelCommand = runtime.LabelCommand
 
 // VersionContainers returns the replicas of one version, named
 // <project>-<service>-<release>-<n>. Each is reachable only by its own name, so

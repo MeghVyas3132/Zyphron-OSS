@@ -172,7 +172,7 @@ func (s *Shipper) session(ctx context.Context) {
 		for _, o := range obs {
 			mu.Lock()
 			// One that crashes at once is between two starts at every look.
-			skip := following[o.ID] || o.State == "created" || ended[o.ID] && !o.Running && o.State != "restarting" || slices.Contains(Services(), o.Labels[runtime.LabelService])
+			skip := following[o.ID] || o.State == "created" || ended[o.ID] && !o.Running && o.State != "restarting" || slices.Contains(Services(), o.Labels[runtime.LabelService]) || private(o)
 			if !skip {
 				following[o.ID], ended[o.ID] = true, !o.Running
 			}
@@ -195,6 +195,12 @@ func (s *Shipper) session(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// private: a job of Zyphron's own, a restore for one, whose output is a whole
+// database. What an app's cron jobs and release commands write is its log.
+func private(o runtime.Observed) bool {
+	return o.Labels[runtime.LabelJob] != "" && o.Labels[runtime.LabelCron] == "" && o.Labels[runtime.LabelCommand] == ""
 }
 
 func (s *Shipper) follow(ctx context.Context, o runtime.Observed, lines chan<- entry) error {

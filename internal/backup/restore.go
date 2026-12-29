@@ -191,7 +191,9 @@ func load(ctx context.Context, d runtime.Execer, t Target, src dbSource, snapsho
 		if err == nil {
 			var code int
 			var end tail
-			code, err = d.RunJob(ctx, t.job("dump", snapshot, "/"+src.file), nil, io.MultiWriter(pw, &end), &errb)
+			dump := t.job("dump", snapshot, "/"+src.file)
+			dump.NoLog = true
+			code, err = d.RunJob(ctx, dump, nil, io.MultiWriter(pw, &end), &errb)
 			if err == nil && code != 0 {
 				err = fmt.Errorf("restic dump: exit %d: %s", code, lastLine(errb.String()))
 			}

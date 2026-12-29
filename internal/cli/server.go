@@ -177,7 +177,15 @@ func newServerCmd() *cobra.Command {
 				return err
 			}
 			notifier := &notify.Notifier{Dest: emails.Dest, Kinds: kinds, Feed: d, Timeline: d.ReleaseTimeline, Log: log}
-			go notifier.Run(ctx)
+			mailed := make(chan struct{})
+			go func() { defer close(mailed); notifier.Run(ctx) }()
+			defer func() { // before the database closes: what was not sent is put down
+				stop()
+				select {
+				case <-mailed:
+				case <-time.After(5 * time.Second):
+				}
+			}()
 			base, err := baseFrom(domain, cmd.Flags().Changed("domain") || os.Getenv("ZYPHRON_DOMAIN") != "", publicIP)
 			if err != nil {
 				return err
@@ -248,7 +256,7 @@ func newServerCmd() *cobra.Command {
 				log.Error("publish the plan at start", "err", err)
 			}
 			go domainPoller(base, d, listeners, releaser, log).Run(ctx)
-			go (&watchdog.Watchdog{Store: d, Feed: recordAndNotify(d, listeners, log), Log: log, Open: openKinds(d)}).Run(ctx)
+			go (&watchdog.Watchdog{Store: d, Feed: recordOrFail(d, listeners), Log: log, Open: openKinds(d)}).Run(ctx)
 			go api.RunBurn(ctx, d, recordAndNotify(d, listeners, log), log)
 			go releaser.RunScaler(ctx)
 			go releaser.RunLearner(ctx)
@@ -1009,13 +1017,22 @@ func domainPoller(base compile.Base, d *db.DB, n api.Notifier, rel api.Releaser,
 // recordAndNotify puts events the server raises itself in the feed, then
 // hands them to the notifiers.
 func recordAndNotify(d *db.DB, n api.Notifier, log *slog.Logger) func(context.Context, []release.Event) {
+	record := recordOrFail(d, n)
 	return func(ctx context.Context, evs []release.Event) {
-		recorded, err := d.RecordEvents(ctx, evs)
-		if err != nil {
+		if err := record(ctx, evs); err != nil {
 			log.Error("record events", "err", err)
-			return
 		}
-		n.Notify(recorded)
+	}
+}
+
+// recordOrFail is for who tries again.
+func recordOrFail(d *db.DB, n api.Notifier) func(context.Context, []release.Event) error {
+	return func(ctx context.Context, evs []release.Event) error {
+		recorded, err := d.RecordEvents(ctx, evs)
+		if err == nil {
+			n.Notify(recorded)
+		}
+		return err
 	}
 }
 

@@ -19,6 +19,12 @@ import (
 // LabelJob marks short-lived job containers. The reconciler ignores them.
 const LabelJob = "zyphron.job"
 
+// The jobs that are an app's own.
+const (
+	LabelCron    = "zyphron.cron"            // <service id>/<job name>
+	LabelCommand = "zyphron.release-command" // <service id>/<release>
+)
+
 // Job is a container run once to completion, such as a backup.
 type Job struct {
 	Image   string
@@ -40,6 +46,7 @@ type Job struct {
 	Labels    map[string]string // added to the job label
 	// SecurityOpt are Docker security options, e.g. no-new-privileges:true.
 	SecurityOpt []string
+	NoLog       bool // Docker keeps no copy of its output (a database dump)
 }
 
 func (j Job) hostConfig() *container.HostConfig {
@@ -65,6 +72,9 @@ func (j Job) hostConfig() *container.HostConfig {
 func (d *Docker) jobHost(ctx context.Context, j Job) *container.HostConfig {
 	hc := j.hostConfig()
 	hc.LogConfig = d.logConfig(ctx)
+	if j.NoLog {
+		hc.LogConfig = container.LogConfig{Type: "none"}
+	}
 	return hc
 }
 
