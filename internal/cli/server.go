@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -16,8 +17,10 @@ import (
 	"os/signal"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -502,9 +505,80 @@ func newTokenCmd(open func(context.Context) (*db.DB, error)) *cobra.Command {
 	}
 	create.Flags().StringVar(&kind, "kind", "", "owner, agent or watch (required)")
 	create.Flags().StringVar(&file, "file", "", "write the token to this new file (mode 0600) instead of printing it")
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List the tokens that work, the agent's and the outside monitor's too",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			d, err := open(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			return listTokens(cmd.Context(), cmd.OutOrStdout(), d)
+		},
+	}
+	revoke := &cobra.Command{
+		Use:   "revoke <id>",
+		Short: "Make a token of any kind useless at once (the ids: zyphron server token list)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil {
+				return fmt.Errorf("token id %q: want a number (see: zyphron server token list)", args[0])
+			}
+			d, err := open(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			return revokeToken(cmd.Context(), cmd.OutOrStdout(), d, id)
+		},
+	}
 	cmd := &cobra.Command{Use: "token", Short: "Manage API tokens"}
-	cmd.AddCommand(create)
+	cmd.AddCommand(create, list, revoke)
 	return cmd
+}
+
+type tokenStore interface {
+	Tokens(ctx context.Context) ([]db.Token, error)
+	RevokeTokenID(ctx context.Context, id int64) (string, error)
+	Audit(ctx context.Context, actor, action string, detail any) error
+}
+
+func listTokens(ctx context.Context, w io.Writer, d tokenStore) error {
+	toks, err := d.Tokens(ctx)
+	if err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "ID\tKIND\tNAME\tCREATED\tLAST USED")
+	for _, t := range toks {
+		used := "never"
+		if t.LastUsedAt != nil {
+			used = t.LastUsedAt.Local().Format("2006-01-02 15:04")
+		}
+		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", t.ID, t.Kind, t.Name, t.CreatedAt.Local().Format("2006-01-02 15:04"), used)
+	}
+	return tw.Flush()
+}
+
+func revokeToken(ctx context.Context, w io.Writer, d tokenStore, id int64) error {
+	kind, err := d.RevokeTokenID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if kind == "" {
+		return fmt.Errorf("no token %d works (see: zyphron server token list)", id)
+	}
+	if err := d.Audit(ctx, "owner", "token.revoke", map[string]any{"id": id, "kind": kind}); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s token %d works no more\n", kind, id)
+	if err == nil && kind != db.KindOwner {
+		_, err = fmt.Fprintf(w, "If it was the one in use: zyphron server token create --kind %s, and put the new one in its place.\n", kind)
+	}
+	return err
 }
 
 // retention deletes images beyond each service's keep_releases (default 5) promoted releases.

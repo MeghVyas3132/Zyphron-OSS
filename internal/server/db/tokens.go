@@ -92,6 +92,18 @@ func (d *DB) RevokeOwnerToken(ctx context.Context, id int64) (bool, error) {
 	return tag.RowsAffected() > 0, err
 }
 
+// RevokeTokenID disables a token of any kind and returns its kind; "" when
+// there is none with this id. For the owner on the server itself: whoever used
+// it is refused from now on, the agent included.
+func (d *DB) RevokeTokenID(ctx context.Context, id int64) (string, error) {
+	var kind string
+	err := d.pool.QueryRow(ctx, "update tokens set revoked_at = now() where id = $1 and revoked_at is null returning kind", id).Scan(&kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return kind, err
+}
+
 // RevokeToken disables a token.
 func (d *DB) RevokeToken(ctx context.Context, plain string) error {
 	sum := sha256.Sum256([]byte(plain))

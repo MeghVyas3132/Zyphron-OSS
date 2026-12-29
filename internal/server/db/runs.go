@@ -95,7 +95,35 @@ func (d *DB) SetStepStatus(ctx context.Context, id, step, status string) error {
 
 // AppendRunLog stores output of a run's step.
 func (d *DB) AppendRunLog(ctx context.Context, id, step string, chunk []byte) error {
-	_, err := d.pool.Exec(ctx, `insert into run_logs (run_id, step, chunk) values ($1, $2, $3)`, id, step, chunk)
+	var seq int64
+	if err := d.pool.QueryRow(ctx, `insert into run_logs (run_id, step, chunk) values ($1, $2, $3) returning seq`, id, step, chunk).Scan(&seq); err != nil {
+		return err
+	}
+	return d.trimLog(ctx, "run_logs", "run_id", "chunk", id, seq, len(chunk))
+}
+
+// How much of the output of a run, or of a job, is kept: its beginning and its
+// end. A test that writes without end must not fill the disk.
+const (
+	keepLogHead = 2 << 20
+	keepLogTail = 8 << 20
+)
+
+// trimLog drops what is too much of id's output in table and says so in its
+// place. It looks after every big chunk, and now and then after a small one.
+func (d *DB) trimLog(ctx context.Context, table, key, data, id string, seq int64, size int) error {
+	if size < 64<<10 && seq%64 != 0 {
+		return nil
+	}
+	_, err := d.pool.Exec(ctx, `with sized as (
+			select seq, sum(length(`+data+`)) over (order by seq) as head, sum(length(`+data+`)) over (order by seq desc) as tail
+			from `+table+` where `+key+` = $1
+		), gone as (
+			select seq from sized where head > $2 and tail > $3
+		), note as (
+			update `+table+` set `+data+` = $4 where seq = (select min(seq) from gone)
+		) delete from `+table+` where seq in (select seq from gone) and seq > (select min(seq) from gone)`,
+		id, keepLogHead, keepLogTail, []byte("\n=> too much output: the middle of it is not kept\n"))
 	return err
 }
 

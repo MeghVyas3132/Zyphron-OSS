@@ -3,6 +3,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -218,5 +219,67 @@ func TestReplacedRun(t *testing.T) {
 		if got, err := d.Replaced(ctx, c.r); err != nil || got != c.want {
 			t.Fatalf("%+v: %v, %v", c.r, got, err)
 		}
+	}
+}
+
+// Of an output without end the beginning and the end are kept, of the run and
+// of its job, and other runs keep theirs.
+func TestEndlessOutputIsCut(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	id, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "web", Trigger: "push", Ref: "main"}, pipelineSteps)
+	other, _ := d.CreateRun(ctx, Run{Project: "shop", Service: "api", Trigger: "push", Ref: "main"}, pipelineSteps)
+	if err := d.AppendRunLog(ctx, other, "test", []byte("mine")); err != nil {
+		t.Fatal(err)
+	}
+	job, err := d.CreateJob(ctx, testJob())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := d.ClaimJob(ctx); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	const chunks = 40
+	for i := range chunks {
+		b := bytes.Repeat([]byte{byte('A' + i)}, 512<<10)
+		if err := d.AppendRunLog(ctx, id, "test", b); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.AppendJobLog(ctx, job, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(what string, got [][]byte) {
+		t.Helper()
+		size, notes := 0, 0
+		for _, b := range got {
+			size += len(b)
+			if bytes.Contains(b, []byte("not kept")) {
+				notes++
+			}
+		}
+		if size > keepLogHead+keepLogTail+100 || size < keepLogTail || notes != 1 || got[0][0] != 'A' || got[len(got)-1][0] != 'A'+chunks-1 {
+			t.Fatalf("%s: %d bytes in %d chunks, %d notes", what, size, len(got), notes)
+		}
+	}
+	runLogs, err := d.RunLogs(ctx, id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobLogs, err := d.JobLogs(ctx, job, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a, b [][]byte
+	for _, l := range runLogs {
+		a = append(a, l.Data)
+	}
+	for _, l := range jobLogs {
+		b = append(b, l.Data)
+	}
+	check("run", a)
+	check("job", b)
+	if l, err := d.RunLogs(ctx, other, 0); err != nil || len(l) != 1 || string(l[0].Data) != "mine" {
+		t.Fatalf("another run's output: %+v %v", l, err)
 	}
 }

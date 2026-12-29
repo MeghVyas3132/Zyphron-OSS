@@ -596,6 +596,14 @@ sudo install -m 0644 deploy/systemd/zyphron-watch.service /etc/systemd/system/
 sudo systemctl enable --now zyphron-watch
 ```
 
+If the watcher's token or the agent's may have leaked, make a new one, put it in
+place of the old one and revoke that on the Zyphron server:
+
+```sh
+sudo zyphron server token list                   # every kind, and when each was last used
+sudo zyphron server token revoke 7
+```
+
 ## Header rules, redirects, paths and compression
 
 Each service can have header rules and redirects, which Caddy applies to all of
