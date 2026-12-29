@@ -130,25 +130,27 @@ func printMetrics(w io.Writer, of string, from, to time.Time, step time.Duration
 		time.Duration(max(1, (n+59)/60))*step)
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "\t\tAVERAGE\tHIGHEST")
-	line := func(name string, val, top func(metricValue) float64, unit func(float64) string) {
+	one := func(metricValue) int { return 1 }
+	// weigh is how much a step counts in the average.
+	line := func(name string, val, top func(metricValue) float64, weigh func(metricValue) int, unit func(float64) string) {
 		vals := make([]float64, n)
 		for i := range vals {
 			vals[i] = -1 // nothing measured
 		}
-		sum, high := 0.0, 0.0
+		sum, high, weight := 0.0, 0.0, 0
 		for _, p := range ps {
 			v := val(p)
 			if i := int(p.At.Sub(from) / step); i >= 0 && i < n {
 				vals[i] = max(vals[i], v)
 			}
-			sum, high = sum+v, max(high, top(p))
+			sum, high, weight = sum+v*float64(weigh(p)), max(high, top(p)), weight+weigh(p)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", name, spark(vals, 60), unit(sum/float64(len(ps))), unit(high))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", name, spark(vals, 60), unit(sum/float64(weight)), unit(high))
 	}
 	perMin := func(v int) float64 { return float64(v) / step.Minutes() }
-	line("CPU", func(p metricValue) float64 { return p.CPU }, func(p metricValue) float64 { return p.CPUMax },
+	line("CPU", func(p metricValue) float64 { return p.CPU }, func(p metricValue) float64 { return p.CPUMax }, one,
 		func(v float64) string { return fmt.Sprintf("%.2f cores", v) })
-	line("Memory", func(p metricValue) float64 { return float64(p.Mem) }, func(p metricValue) float64 { return float64(p.MemMax) }, size)
+	line("Memory", func(p metricValue) float64 { return float64(p.Mem) }, func(p metricValue) float64 { return float64(p.MemMax) }, one, size)
 	reqs, restarts, oom := 0, 0, 0
 	for _, p := range ps {
 		reqs, restarts, oom = reqs+p.Requests, restarts+p.Restarts, oom+p.OOM
@@ -158,9 +160,10 @@ func printMetrics(w io.Writer, of string, from, to time.Time, step time.Duration
 		r := func(p metricValue) float64 { return perMin(p.Requests) }
 		e := func(p metricValue) float64 { return perMin(p.Errors) }
 		l := func(p metricValue) float64 { return p.P95 }
-		line("Requests", r, r, count)
-		line("Errors", e, e, count)
-		line("P95", l, l, func(v float64) string { return fmt.Sprintf("%.0f ms", v) })
+		line("Requests", r, r, one, count)
+		line("Errors", e, e, one, count)
+		// By requests: a step without any was not fast.
+		line("P95", l, l, func(p metricValue) int { return p.Requests }, func(v float64) string { return fmt.Sprintf("%.0f ms", v) })
 	}
 	_ = tw.Flush()
 	if restarts > 0 || oom > 0 {
