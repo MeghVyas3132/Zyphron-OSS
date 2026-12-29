@@ -112,7 +112,11 @@ func TestIdleWaitsForTheAgent(t *testing.T) {
 		t.Fatalf("%v after %s", err, time.Since(begun))
 	}
 	busy.Store(true) // it never ends
-	time.Sleep(20 * time.Millisecond)
+	for end := time.Now().Add(10 * time.Second); h.agentBusy(time.Time{}) != "a backup is running"; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the agent never said so")
+		}
+	}
 	h.Patience = 20 * time.Millisecond
 	if err := h.Idle(t.Context()); err == nil || !strings.Contains(err.Error(), "a backup is running") {
 		t.Fatal(err)

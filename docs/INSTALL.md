@@ -44,6 +44,19 @@ server elsewhere: no units and no containers.
    sudo install -m 0600 deploy/system.yaml /etc/zyphron/system.yaml
    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | sudo tee /etc/zyphron/secrets/postgres-password >/dev/null
    sudo chmod 0600 /etc/zyphron/secrets/postgres-password
+   # the folders the server and the containers share, now and after a reboot
+   sudo install -m 0644 deploy/tmpfiles.d/zyphron.conf /etc/tmpfiles.d/zyphron.conf
+   sudo systemd-tmpfiles --create /etc/tmpfiles.d/zyphron.conf
+   # the image registry's settings
+   sudo install -d -m 0755 /etc/zyphron/zot
+   sudo install -m 0644 deploy/zot-config.json /etc/zyphron/zot/config.json
+   ```
+   On Ubuntu 24.04 and other hosts that have `/etc/apparmor.d/abi/4.0`, BuildKit needs
+   its AppArmor profile:
+   ```sh
+   sudo install -m 0644 deploy/apparmor/zyphron-buildkit /etc/apparmor.d/zyphron-buildkit
+   sudo apparmor_parser -r /etc/apparmor.d/zyphron-buildkit
+   sudo sed -i 's/apparmor=unconfined/apparmor=zyphron-buildkit/' /etc/zyphron/system.yaml
    ```
    `system.yaml` lists the bootstrap components the agent runs (Postgres and
    Caddy). If something else already serves ports 80/443, change Caddy's host ports
@@ -444,8 +457,7 @@ return. A build that a restart cuts off anyway starts over. A crash or a power
 cut in the middle is no special case: the update is finished or taken back when
 the machine is up again.
 
-To go back on purpose, use `zyphron agent upgrade --version v… --allow-downgrade`
-and restart `zyphron-server`; a version works with the database of the next one.
+To go back on purpose, use `zyphron agent upgrade --version v… --allow-downgrade`; a version works with the database of the next one.
 The version you left is not installed by itself again, the one after it is.
 A private mirror (`--release-url`) offers versions in `channels.json`, such as
 `{"stable": "0.3.0"}`. One that serves builds nobody signed needs
@@ -467,7 +479,7 @@ given to `install.sh --release-url`, kept in `/etc/zyphron/zyphron.env`),
 checks the archive against `checksums.txt` and, when `cosign` is installed,
 that file's signature, made by the release workflow for a `v*` tag; nothing on
 disk changes unless every check passes. The running binary is kept as
-`/usr/local/bin/zyphron.prev`, then the agent restarts; containers and Caddy
+`/usr/local/bin/zyphron.prev`, then the agent and the server restart; containers and Caddy
 keep running. An install made with `install.sh --require-signature` refuses an
 unsigned or unverifiable release on every upgrade, and no flag waives it. An
 older release is refused unless you pass `--allow-downgrade`.
@@ -490,7 +502,10 @@ The previous server stays warm for 15 minutes and finishes the builds it was
 working on. One that it does not finish in that time is started over by the new
 server, unless its branch has a newer commit by then.
 
-Switching an install from the host server to the container (once):
+Switching an install from the host server to the container (once). **The last command
+takes every site down for some seconds**, because Caddy gets another port and two
+cannot share 80 and 443: choose a quiet moment, or move the traffic to a copy
+meanwhile with [the edge handover](../deploy/edge-handover/README.md).
 
 ```sh
 zyphron projects create zyphron
@@ -730,7 +745,8 @@ target:
   repo: s3:https://<endpoint>/<bucket>/zyphron
   password_file: /etc/zyphron/secrets/restic-password
   env: {AWS_ACCESS_KEY_ID: "...", AWS_SECRET_ACCESS_KEY: "..."}
-# All optional; these are the defaults. "off" turns a schedule off.
+# All optional; these are the defaults, but for volumes and databases, which
+# default to none. "off" turns a schedule off.
 schedule: "0 3 * * *"        # five-field cron
 test_schedule: "30 4 * * 0"  # restores the latest backup into throwaway containers
 timezone: UTC
@@ -739,6 +755,8 @@ sources:
   postgres_container: zyphron-postgres
   db_name: zyphron
   db_user: zyphron
+  # With the master key: without it a restored database cannot be read. A list
+  # of your own replaces this one, so keep these two in it.
   paths: [/etc/zyphron, /var/lib/zyphron/agent]
   # Named Docker volumes, copied as they are at that moment. Certificates live
   # in Caddy's. Databases belong below, not here.

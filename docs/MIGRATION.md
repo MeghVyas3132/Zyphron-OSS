@@ -158,8 +158,9 @@ under Zyphron's own base domain is not a custom domain but a project's address, 
 moves the same way: `zyphron projects address <project> <label> --take`, and back with
 the project's name as the label. A `nip.io` or `sslip.io` name moves when it spells
 this server's IP. Header
-rules in `plan.json` do not follow; give them to the service **before** adding
-the domain:
+rules, path rules and redirects in `plan.json` do not follow: the service answers the
+whole hostname from then on. Give them to the service **before** adding the domain
+(paths to an adopted container with `--path '/auth/v1/* shop-auth-1:9999'`):
 
 ```sh
 zyphron services set <project>/<service> --request-header '-Cf-Connecting-Ip' --request-header 'X-Real-IP: {client_ip}'

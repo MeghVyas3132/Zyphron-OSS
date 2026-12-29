@@ -46,9 +46,11 @@ Without --version it installs the version the server runs.`,
 			u := &upgrade.Upgrader{BaseURL: set.releaseURL, Binary: binary, RequireSignature: set.requireSig,
 				Current: version.Version, AllowDowngrade: allowDowngrade,
 				Restart: func(ctx context.Context) error {
-					out, err := exec.CommandContext(ctx, "systemctl", "restart", "zyphron-agent").CombinedOutput()
-					if err != nil {
-						return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+					// try-restart: the server only where it runs as a unit.
+					for _, args := range [][]string{{"restart", "zyphron-agent"}, {"try-restart", "zyphron-server"}} {
+						if out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput(); err != nil { //nolint:gosec // the two above
+							return fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+						}
 					}
 					return nil
 				}}
@@ -58,7 +60,7 @@ Without --version it installs the version the server runs.`,
 			if err := u.Run(cmd.Context(), ver); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "zyphron %s installed at %s (previous: %s.prev); the agent restarted\n", ver, binary, binary)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "zyphron %s installed at %s (previous: %s.prev) and restarted\n", ver, binary, binary)
 			return err
 		},
 	}

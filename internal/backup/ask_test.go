@@ -21,7 +21,7 @@ import (
 
 //nolint:gosec // made-up credentials: the answer must hide them
 const withShop = `target: {repo: "rest:https://me:hunter2@backup.example/zy", password_file: /x}
-sources: {postgres_container: pg, db_name: d, db_user: u, volumes: [uploads], databases: [{name: shop, container: c, db: shop, user: u}]}
+sources: {postgres_container: pg, db_name: d, db_user: u, paths: [], volumes: [uploads], databases: [{name: shop, container: c, db: shop, user: u}]}
 `
 
 func TestAsk(t *testing.T) {
