@@ -61,6 +61,7 @@ func (h *oomHandler) Kill(ctx context.Context, current plan.Plan, service string
 	case d.Raise > 0:
 		err := h.Raise(ctx, service, d.Raise, d.Why)
 		if err == nil {
+			h.Rule.Raised(service, now)
 			return nil // the server records resource.raised
 		}
 		why = fmt.Sprintf("%s; the server refused the raise: %v", d.Seen, err)

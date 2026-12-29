@@ -71,6 +71,7 @@ func TestOneRaisePerHour(t *testing.T) {
 	if d := r.Decide("s", at, 256, 2048, 4096); d.Raise != 384 {
 		t.Fatalf("first %+v", d)
 	}
+	r.Raised("s", at)
 	at = at.Add(10 * time.Minute)
 	for i := 0; i < 3; i++ {
 		r.Observe("s", at)
