@@ -353,7 +353,10 @@ func (u *Updates) Passed(errs []string, synced bool) {
 	} else {
 		u.alive.At, u.alive.Errors = now, errs
 	}
-	u.alive.Version = u.Version
+	u.alive.Version, u.alive.Busy = u.Version, ""
+	if u.Busy != nil {
+		u.alive.Busy = u.Busy()
+	}
 	if err := saveJSON(filepath.Join(u.Dir, "alive.json"), u.alive); err != nil && u.Log != nil {
 		u.Log.Error("say that the agent works", "err", err)
 	}

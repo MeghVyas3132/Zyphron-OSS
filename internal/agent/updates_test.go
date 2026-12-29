@@ -159,3 +159,14 @@ func TestLooksForVersionsFail(t *testing.T) {
 		t.Fatal("installed anyway")
 	}
 }
+
+// The updater waits for what the agent says it is doing.
+func TestTheAgentSaysWhatItIsDoing(t *testing.T) {
+	u := &Updates{Dir: t.TempDir(), Version: "0.3.0", Busy: func() string { return "a backup is running" }}
+	u.Passed([]string{"shop/web"}, false)
+	u.Passed(nil, true)
+	var a upgrade.Alive
+	if err := loadJSON(filepath.Join(u.Dir, "alive.json"), &a); err != nil || a.Busy != "a backup is running" || len(a.Errors) != 1 || a.Synced.IsZero() {
+		t.Fatalf("%+v %v", a, err)
+	}
+}
