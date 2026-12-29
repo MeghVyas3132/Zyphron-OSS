@@ -513,6 +513,31 @@ func (p *pass) stop(release string, n int) error {
 	return errors.Join(errs...)
 }
 
+// recreates reports whether the service must never run twice (a worker, two of
+// which would do the same work).
+func (p *pass) recreates() bool { return p.s.EffectiveStrategy() == plan.StrategyRecreate }
+
+// alone stops every version but release and reports whether they all have
+// stopped, which can take longer than this pass.
+func (p *pass) alone(release string) (bool, error) {
+	var errs []error
+	alone := true
+	for name, o := range p.have {
+		if o.Labels[LabelRelease] == release || !o.Running {
+			continue
+		}
+		done, err := p.stopContainer(o.ID)
+		if !done || err != nil {
+			alone = false
+			errs = append(errs, err)
+			continue
+		}
+		o.Running = false
+		p.have[name] = o
+	}
+	return alone, errors.Join(errs...)
+}
+
 // stopContainer stops a container, in the background if it takes long.
 func (p *pass) stopContainer(id string) (done bool, err error) {
 	timeout := p.stopTimeout()
@@ -580,6 +605,11 @@ func (p *pass) steady() error {
 			st.Previous = st.Stable
 		}
 		st.Stable = stable
+	}
+	if p.recreates() {
+		if ok, err := p.alone(stable); !ok {
+			return err
+		}
 	}
 	var errs []error
 	n := p.s.ReplicaCount()
@@ -732,7 +762,7 @@ func (p *pass) begin() {
 	} else {
 		st.Weights = map[string]int{}
 	}
-	if stable != "" && p.s.EffectiveStrategy() != plan.StrategyRecreate { // recreate: never two at once
+	if stable != "" && !p.recreates() { // those stop before the next one starts
 		for _, o := range p.have {
 			if rel := o.Labels[LabelRelease]; o.Running && !containsStr([]string{stable, st.Release, st.Previous}, rel) && !containsStr(st.Leaving, rel) {
 				st.Leaving = append(st.Leaving, rel)
@@ -822,11 +852,11 @@ func (p *pass) candidateReplicas() int {
 
 func (p *pass) starting() error {
 	st := p.st
-	if p.s.EffectiveStrategy() == plan.StrategyRecreate && st.Stable != "" && !st.Recreated {
-		if err := p.stop(st.Stable, 0); err != nil {
+	if p.recreates() && !st.Recreated {
+		if ok, err := p.alone(st.Release); !ok {
 			return err
 		}
-		st.Recreated = true
+		st.Recreated, st.PhaseSince = true, p.now // the time to get ready begins now
 		st.Weights = map[string]int{}
 	}
 	n := p.candidateReplicas()
@@ -920,7 +950,7 @@ func (p *pass) ready() error {
 func (p *pass) shift() error {
 	st, cand := p.st, p.st.Release
 	switch {
-	case st.Stable == "" || p.s.EffectiveStrategy() == plan.StrategyRecreate:
+	case st.Stable == "" || p.recreates():
 		st.Weights = map[string]int{cand: 100}
 		p.setPhase(PhasePromoted)
 		st.Previous, st.WarmUntil = st.Stable, p.now
@@ -988,6 +1018,9 @@ func (p *pass) keepBoth() error {
 	if p.st.Stable != "" && p.s.Stable != nil && p.st.Weights[p.st.Stable] > 0 {
 		from, to := p.stableRange()
 		errs = append(errs, p.ensureRange(*p.s.Stable, from, to))
+	}
+	if p.recreates() && !p.st.Recreated {
+		return errors.Join(errs...) // the old version still has its turn
 	}
 	errs = append(errs, p.ensure(*p.s.Candidate, p.candidateReplicas()))
 	return errors.Join(errs...)
@@ -1244,6 +1277,11 @@ func (p *pass) switchBack() error {
 	if st.Stable == "" || p.s.Stable == nil {
 		st.Weights = map[string]int{}
 		return p.stop(st.Release, 0)
+	}
+	if p.recreates() {
+		if ok, err := p.alone(st.Stable); !ok {
+			return err
+		}
 	}
 	n := p.s.ReplicaCount()
 	err := p.ensure(*p.s.Stable, n)

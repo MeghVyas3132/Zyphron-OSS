@@ -8,7 +8,34 @@ import (
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/plan"
+	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
+
+// slowStop is a runtime whose containers of image take until free is closed
+// to stop (a worker that finishes its job first).
+type slowStop struct {
+	*runtime.Fake
+	image string
+	free  chan struct{}
+}
+
+func (r *slowStop) Stop(ctx context.Context, id string, d time.Duration) error {
+	if o, ok := r.Get(id); ok && o.Image == r.image {
+		select {
+		case <-r.free:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return r.Fake.Stop(ctx, id, d)
+}
+
+// slow makes the containers of image slow to stop until the returned func is called.
+func (h *harness) slow(image string) (free func()) {
+	ch := make(chan struct{})
+	h.m.RT, h.m.InlineWait = &slowStop{Fake: h.rt, image: image, free: ch}, 10*time.Millisecond
+	return func() { close(ch) }
+}
 
 // crash stops release's copies the way a crash does, not asked by the agent.
 func (h *harness) crash(release string) {
@@ -207,6 +234,93 @@ func TestTheWatchStartsAgainAfterTheAgentWasAway(t *testing.T) {
 	}
 	h.clock.Advance(time.Second)
 	eq(t, h.until(s, KindPromoted), map[string]int{"r2": 100})
+}
+
+// A service that is recreated never runs twice, however long a version takes
+// to stop.
+func TestRecreateNeverRunsTwo(t *testing.T) {
+	alone := func(t *testing.T, h *harness, s plan.Service, steps int) {
+		t.Helper()
+		for range steps {
+			h.step(s)
+			if a, b, c := h.running("r1"), h.running("r2"), h.running("r3"); a+b+c > 1 {
+				t.Fatalf("r1 %d, r2 %d, r3 %d run at the same time", a, b, c)
+			}
+		}
+	}
+	worker := func(t *testing.T) (*harness, plan.Service) {
+		h, s := deployed(t, plan.StrategyRecreate, 1)
+		s.Port = 0
+		return h, s
+	}
+	t.Run("the old version stops slowly", func(t *testing.T) {
+		h, s := worker(t)
+		free := h.slow("web:1")
+		alone(t, h, s, 3)
+		h.clock.Advance(s.Release.ReadyTimeout.D() - time.Second)
+		free()
+		h.clock.Advance(2 * time.Second) // the new version has its own time to get ready
+		time.Sleep(20 * time.Millisecond)
+		alone(t, h, s, 10)
+		if !h.has(KindPromoted) || h.running("r2") != 1 {
+			t.Fatalf("events %v", h.kinds())
+		}
+	})
+	t.Run("a replaced release stops slowly", func(t *testing.T) {
+		h, s := worker(t)
+		h.rt.Unhealthy("web:2")
+		h.step(s)
+		free := h.slow("web:2")
+		s.Candidate = ver("r3", "web:3")
+		alone(t, h, s, 3)
+		free()
+		time.Sleep(20 * time.Millisecond)
+		alone(t, h, s, 10)
+		if h.running("r3") != 1 {
+			t.Fatalf("events %v", h.kinds())
+		}
+	})
+	t.Run("the new version never gets ready", func(t *testing.T) {
+		h, s := worker(t)
+		h.rt.Unhealthy("web:2")
+		h.step(s)
+		free := h.slow("web:2")
+		h.clock.Advance(s.Release.ReadyTimeout.D() + time.Second)
+		alone(t, h, s, 3)
+		free()
+		time.Sleep(20 * time.Millisecond)
+		alone(t, h, s, 3)
+		if !h.has(KindFailed) || h.running("r1") != 1 {
+			t.Fatalf("r1 running %d, events %v", h.running("r1"), h.kinds())
+		}
+	})
+	t.Run("paused while the old version stops", func(t *testing.T) {
+		h, s := worker(t)
+		free := h.slow("web:1")
+		alone(t, h, s, 1)
+		s.Action, s.ActionRevision = plan.ActionPause, 1
+		alone(t, h, s, 3)
+		free()
+		time.Sleep(20 * time.Millisecond)
+		alone(t, h, s, 3)
+		if h.running("r1") != 1 {
+			t.Fatal("nothing runs while the release is paused")
+		}
+	})
+	t.Run("the server drops the release", func(t *testing.T) {
+		h, s := worker(t)
+		h.rt.Unhealthy("web:2")
+		h.step(s)
+		free := h.slow("web:2")
+		s.Candidate = nil
+		alone(t, h, s, 3)
+		free()
+		time.Sleep(20 * time.Millisecond)
+		alone(t, h, s, 3)
+		if h.running("r1") != 1 {
+			t.Fatal("the old version does not run again")
+		}
+	})
 }
 
 func (h *harness) id(release string, n int) string {
