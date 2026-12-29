@@ -69,3 +69,15 @@ func TestPathToAServiceThatIsGone(t *testing.T) {
 	// A new rule to a service that does not run is still refused.
 	e.call("PUT", "/v1/projects/other/services/app", `{"http":{"paths":[{"path":"/x","service":"shop-nope","port":80}]}}`, http.StatusBadRequest)
 }
+
+// Adopting a container under a name something else has is refused before it is
+// stored: with it no plan could be published any more.
+func TestAdoptRefusesATakenName(t *testing.T) {
+	e := newMemEnv(t, compile.Project{Name: "shop", Services: []compile.Service{running("web", 8080)}})
+	e.call("POST", "/v1/projects/shop/adopted", `{"name":"shop-web"}`, http.StatusBadRequest)
+	if got := e.project("shop").Adopted; len(got) != 0 {
+		t.Fatalf("refused, yet stored: %+v", got)
+	}
+	e.call("PUT", "/v1/projects/shop/services/web", `{"replicas":2}`, http.StatusOK)
+	e.call("POST", "/v1/projects/shop/adopted", `{"name":"old-web-1"}`, http.StatusCreated)
+}
