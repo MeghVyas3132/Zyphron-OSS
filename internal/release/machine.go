@@ -104,6 +104,7 @@ type Machine struct {
 	// started is this machine's first pass: metrics before it were never seen.
 	started time.Time
 	bg      map[string]chan error // pulls and stops still running
+	memory  map[string]int        // container id -> the limit in MB it is known to have, at least
 }
 
 type jobResult struct {
@@ -166,7 +167,7 @@ func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []E
 	}
 	if m.states == nil {
 		m.states, m.jobs, m.bg = map[string]*State{}, map[string]*releaseJob{}, map[string]chan error{}
-		m.unsent = map[string][]Event{}
+		m.unsent, m.memory = map[string][]Event{}, map[string]int{}
 	}
 	st, ok := m.states[s.ID()]
 	if !ok {
@@ -201,11 +202,11 @@ func (m *Machine) Step(ctx context.Context, s plan.Service) (map[string]int, []E
 	if err := p.observe(); err != nil {
 		return nil, nil, err
 	}
-	var err error
+	err := p.raiseMemory(s.Stable, s.Candidate) // the plan's, not those pinned for a release
 	if s.Candidate == nil {
-		err = p.steady()
+		err = errors.Join(err, p.steady())
 	} else {
-		err = p.release()
+		err = errors.Join(err, p.release())
 	}
 	waiting := m.unsent[s.ID()]
 	if evs := append(slices.Clone(waiting), p.events...); m.Outbox != nil && len(evs) > 0 {
@@ -243,6 +244,35 @@ func (p *pass) observe() error {
 		}
 	}
 	return nil
+}
+
+// raiseMemory gives the copies there are the memory the plan has come to allow
+// them (the OOM rule raised it), without restarting them. A lower limit waits
+// for the next release: the kernel would kill a copy that uses more.
+func (p *pass) raiseMemory(versions ...*plan.Version) error {
+	ad, ok := p.m.RT.(runtime.Adopter)
+	if !ok {
+		return nil
+	}
+	var errs []error
+	for _, v := range versions {
+		for _, o := range p.have {
+			if v == nil || o.Labels[LabelRelease] != v.ReleaseID || v.Container.MemoryMB <= p.m.memory[o.ID] {
+				continue
+			}
+			mb := v.Container.MemoryMB
+			in, err := ad.Inspect(p.ctx, o.ID)
+			if err == nil && in.MemoryMB != 0 && in.MemoryMB < mb { // 0: it has no limit
+				err = ad.Update(p.ctx, o.ID, mb, 0, "")
+			}
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			p.m.memory[o.ID] = mb
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (p *pass) emit(kind, msg string, numbers map[string]float64) {

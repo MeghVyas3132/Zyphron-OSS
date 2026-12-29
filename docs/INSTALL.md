@@ -229,7 +229,9 @@ them (`--memory`, `--cpus`).
 A service OOM-killed three times within 30 minutes gets half again as much
 memory (once an hour at most, up to `--max-memory`, by default four times its limit
 and never past the server's memory budget), if the host and the server's memory budget have room;
-otherwise an incident is opened. Both are emailed.
+otherwise an incident is opened. Both are emailed. The copies that run get it at once,
+without a restart, as they do when you raise `--memory`; a lower limit applies with the
+next deploy.
 
 The agent also watches the host every 30 seconds. Under 10 % of memory
 available, under 10 % free where Docker keeps its data or on `/var/lib/zyphron` (`--watch-disk`), or
