@@ -196,6 +196,9 @@ func proxyHandler(upstreams []plan.Upstream, rules *plan.HTTPRules, upstreamAddr
 		// Caddy lets go first.
 		"transport": map[string]any{"protocol": "http",
 			"keep_alive": map[string]any{"idle_timeout": "4s", "max_idle_conns_per_host": 512}},
+		// Every change of any app loads a new configuration. Without this Caddy
+		// then closes the websockets of all of them.
+		"stream_close_delay": "24h",
 	}
 	// Health checks choose between upstreams. With only one there is no choice:
 	// marking it down after one broken connection would fail every visitor for

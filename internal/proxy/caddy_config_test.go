@@ -453,6 +453,20 @@ func TestInternalListenerFollowsTheServerRoute(t *testing.T) {
 	}
 }
 
+// A new configuration must not close the websockets of the one before it, on
+// any route.
+func TestEveryProxyKeepsWebsocketsOverAReload(t *testing.T) {
+	routes := []plan.Route{{Hosts: []string{"a.example.com"}, Upstreams: []plan.Upstream{{Service: "a", Port: 80, Weight: 1}},
+		HTTP: &plan.HTTPRules{Paths: []plan.PathRule{{Path: "/ws/*", Service: "ws", Port: 80}}}}}
+	b, err := BuildConfig(routes, dockerDNS, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, want := strings.Count(string(b), `"stream_close_delay":"24h"`), strings.Count(string(b), `"handler":"reverse_proxy"`); n != want || want != 2 {
+		t.Fatalf("%d of %d proxies keep them:\n%s", n, want, b)
+	}
+}
+
 func TestHealthChecksBetweenUpstreams(t *testing.T) {
 	routes := []plan.Route{{Hosts: []string{"a.example.com"}, HealthPath: "/healthz",
 		Upstreams: []plan.Upstream{{Service: "a", Port: 80, Weight: 1}, {Service: "b", Port: 80, Weight: 1}}}}
