@@ -149,15 +149,75 @@ func TestKeeperNeedsWhoamiBeforeSwitch(t *testing.T) {
 	}
 }
 
-// All three checks share one 60 s budget: a server slow to get healthy has
-// less time left for the long-poll.
-func TestKeeperBudgetCoversAllChecks(t *testing.T) {
+// The switch has its own minute: a server that took most of the first one to
+// get ready is not taken for one the agent cannot poll through.
+func TestKeeperGivesTheSwitchItsOwnMinute(t *testing.T) {
 	pr := &fakeProber{status: map[string]int{"r2": 503}}
-	h, s := selfDeployed(t, pr, &polls{})
+	pl := &polls{}
+	h, s := selfDeployed(t, pr, pl)
 	eq(t, h.step(s), map[string]int{"r1": 100})
 	h.clock.Advance(50 * time.Second)
 	pr.status["r2"] = 200
 	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
-	h.clock.Advance(15 * time.Second) // 65 s since the keeper started
+	h.clock.Advance(59 * time.Second)
+	eq(t, h.step(s), map[string]int{"r2": 100})
+	h.clock.Advance(2 * time.Second)
 	eq(t, h.until(s, KindRolledBack), map[string]int{"r1": 100})
+}
+
+// The minute to get ready begins with the new server's container, not while
+// its image is still being pulled.
+func TestKeeperDoesNotCountThePull(t *testing.T) {
+	h, s := selfDeployed(t, &fakeProber{}, &polls{ok: true})
+	h.m.InlineWait = 10 * time.Millisecond
+	pulled := h.rt.BlockPull("zyphron:2")
+	eq(t, h.step(s), map[string]int{"r1": 100})
+	h.clock.Advance(2 * time.Minute)
+	eq(t, h.step(s), map[string]int{"r1": 100})
+	pulled()
+	eq(t, h.until(s, KindStep), map[string]int{"r2": 100})
+	if h.has(KindFailed) {
+		t.Fatalf("events %v", h.kinds())
+	}
+}
+
+// Neither a pause nor time in which the agent was away uses the minute up.
+func TestKeeperCountsOnlyTimeItWasAtWork(t *testing.T) {
+	for _, phase := range []string{PhaseStarting, PhaseWatching} {
+		for _, paused := range []bool{true, false} {
+			pr, pl := &fakeProber{status: map[string]int{}}, &polls{}
+			h, s := selfDeployed(t, pr, pl)
+			want := map[string]int{"r2": 100}
+			if phase == PhaseStarting {
+				pr.status["r2"] = 503
+				want = map[string]int{"r1": 100}
+				h.step(s)
+			} else {
+				h.until(s, KindStep)
+			}
+			if paused {
+				s.Action, s.ActionRevision = plan.ActionPause, 1
+				h.step(s)
+			}
+			h.clock.Advance(time.Hour)
+			if paused {
+				s.Action, s.ActionRevision = plan.ActionResume, 2
+			} else {
+				keeper := h.m.Keeper
+				h.m = h.machine()
+				h.m.Probe, h.m.Keeper = pr, keeper
+			}
+			eq(t, h.step(s), want)
+			h.clock.Advance(30 * time.Second)
+			eq(t, h.step(s), want)
+			if h.has(KindFailed) || h.has(KindRolledBack) {
+				t.Fatalf("%s, paused %v: events %v", phase, paused, h.kinds())
+			}
+			h.clock.Advance(31 * time.Second)
+			h.step(s)
+			if !h.has(KindFailed) && !h.has(KindRolledBack) {
+				t.Fatalf("%s, paused %v: it waits for ever", phase, paused)
+			}
+		}
+	}
 }

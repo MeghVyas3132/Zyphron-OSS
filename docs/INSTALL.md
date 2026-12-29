@@ -452,10 +452,10 @@ Zyphron's server can run as project `zyphron`, service `server`: every push to
 its repository is tested, built (`deploy/server/Dockerfile`) and released
 blue-green by Zyphron itself, with the agent as keeper. Before the switch the
 new server's `/healthz` (which pings Postgres) must answer 200 on its own
-address; after it, the agent's next long-poll, now through the new server,
-must succeed. If either fails within a minute the previous server keeps or
-takes back the traffic, the failed one is stopped and kept for inspection, and
-the owner is emailed. Migrations only add (a test refuses `drop`, `rename` or
+address, within a minute of its container's start; after it, the agent's next
+long-poll, now through the new server, must succeed within another minute. If
+either fails the previous server keeps or takes back the traffic, the failed one
+is stopped and kept for inspection, and the owner is emailed. Migrations only add (a test refuses `drop`, `rename` or
 a type change without a `-- contract: <release>` comment), so the previous
 server always works against the newer schema. The server answers at the base
 domain and `zyphron.<domain>`.

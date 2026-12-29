@@ -61,7 +61,7 @@ type State struct {
 	TrimAt       time.Time      `json:"trim_at,omitzero"` // extra replicas are removed from here on
 	// KeeperPolled: the agent's long-poll got through the new server (self-deploy).
 	KeeperPolled bool      `json:"keeper_polled,omitempty"`
-	KeeperSince  time.Time `json:"keeper_since,omitzero"` // the keeper's budget starts here
+	KeeperSince  time.Time `json:"keeper_since,omitzero"` // the new server's time to get ready starts here
 	Started      time.Time `json:"started,omitzero"`
 	PhaseSince   time.Time `json:"phase_since,omitzero"`
 	StepSince    time.Time `json:"step_since,omitzero"`

@@ -186,12 +186,13 @@ func Run(ctx context.Context, cfg Config) error {
 		log.Error("stored plan unusable; waiting for the server", "err", err)
 	}
 	var lastRev atomic.Int64
+	polled := &pollRecord{}
 	if have {
+		polled.often.Store(releasesSelf(current))
 		lastRev.Store(current.Revision)
 	}
 
 	incoming := make(chan plan.Plan, 1)
-	polled := &pollRecord{}
 	if cfg.Email != nil {
 		go followEmail(ctx, cfg.Email, client, emailEvery, log)
 	}
@@ -636,6 +637,7 @@ func Run(ctx context.Context, cfg Config) error {
 			svcs := p.Services
 			cronServices.Store(&svcs)
 			running.Store(&p)
+			polled.often.Store(releasesSelf(p)) // before lastRev, which the next poll reads first
 			lastRev.Store(p.Revision)
 			log.Info("applying plan", "revision", p.Revision)
 			apply()
@@ -800,6 +802,17 @@ type pollRecord struct {
 	mu       sync.Mutex
 	began    time.Time
 	servedBy string
+	often    atomic.Bool // the keeper waits for one: polls are short
+}
+
+// keeperPoll is how long a poll waits while the self-deploy keeper needs one
+// that began after its switch: the one under way then ends soon, and so does
+// the next.
+const keeperPoll = 5 * time.Second
+
+// releasesSelf reports whether p has a release of Zyphron's own server going on.
+func releasesSelf(p plan.Plan) bool {
+	return slices.ContainsFunc(p.Services, func(s plan.Service) bool { return s.SelfDeploy && s.Candidate != nil })
 }
 
 func (r *pollRecord) set(began time.Time, servedBy string) {
@@ -832,8 +845,12 @@ func fetchLoop(ctx context.Context, cfg Config, client func() (Client, bool), la
 			continue
 		}
 		after := lastRev.Load()
+		wait := cfg.LongPoll
+		if polled.often.Load() {
+			wait = min(wait, keeperPoll)
+		}
 		began := time.Now()
-		p, ok, servedBy, err := c.FetchPlanServed(ctx, after, cfg.LongPoll)
+		p, ok, servedBy, err := c.FetchPlanServed(ctx, after, wait)
 		if err == nil {
 			polled.set(began, servedBy)
 		}

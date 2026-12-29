@@ -129,7 +129,8 @@ func (m *Machine) stopJobs(service, keep string) {
 }
 
 // dataSince is the start of the traffic window for a period that began at
-// from: not before this machine began collecting metrics.
+// from: not before this machine began collecting metrics. Deadlines count from
+// it too: nothing was started or looked at while the agent was away.
 func (m *Machine) dataSince(from time.Time) time.Time {
 	if from.Before(m.started) {
 		return m.started
@@ -873,7 +874,7 @@ func (p *pass) starting() error {
 	if done, kerr := p.keeperStarting(); done {
 		return errors.Join(err, kerr)
 	}
-	if p.now.Sub(st.PhaseSince) > p.pol.ReadyTimeout.D() {
+	if p.now.Sub(p.m.dataSince(st.PhaseSince)) > p.pol.ReadyTimeout.D() {
 		return errors.Join(err, p.fail(fmt.Sprintf("candidate %s never became ready within %s", st.Release, p.pol.ReadyTimeout.D())))
 	}
 	return err
@@ -931,7 +932,7 @@ func (p *pass) ready() error {
 	}
 	if p.leaving() && p.s.EffectiveStrategy() != plan.StrategyBlueGreen {
 		// It shares the traffic with stable, which is not ready to take any.
-		if !st.StableDown && p.now.Sub(st.PhaseSince) > p.pol.ReadyTimeout.D() {
+		if !st.StableDown && p.now.Sub(p.m.dataSince(st.PhaseSince)) > p.pol.ReadyTimeout.D() {
 			st.StableDown = true
 			p.emit(KindStableUnhealthy, fmt.Sprintf("stable %s has no healthy replica; the release is held and traffic stays on what serves", st.Stable), nil)
 		}
@@ -1166,7 +1167,7 @@ func (p *pass) rolling() error {
 	err := p.ensure(*p.s.Candidate, next)
 	if !p.healthy(st.Release, next) {
 		st.ReadyPasses = 0
-		if p.now.Sub(st.StepSince) > p.pol.ReadyTimeout.D() {
+		if p.now.Sub(p.m.dataSince(st.StepSince)) > p.pol.ReadyTimeout.D() {
 			return errors.Join(err, p.rollback(PhaseFailed, fmt.Sprintf("replica %d of %s never became ready within %s", next, st.Release, p.pol.ReadyTimeout.D()), nil))
 		}
 		return err
@@ -1336,13 +1337,13 @@ func (p *pass) action(a string) error {
 		if st.Phase == PhasePaused {
 			p.setPhase(st.PausedOf)
 			st.PausedOf = ""
-			st.StepSince = p.now // the hold starts again
+			st.StepSince, st.KeeperSince = p.now, time.Time{} // the hold and the keeper's time start again
 			p.emit(KindResumed, "resumed by the owner", nil)
 		}
 	case plan.ActionPromote:
 		if st.Phase == PhasePaused {
 			p.setPhase(st.PausedOf)
-			st.PausedOf = ""
+			st.PausedOf, st.KeeperSince = "", time.Time{}
 		}
 		st.PromoteWanted = true
 		if st.Phase == PhaseReleasing || st.Phase == PhaseWatching {

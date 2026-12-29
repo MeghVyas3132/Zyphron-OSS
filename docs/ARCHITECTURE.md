@@ -132,9 +132,9 @@ unrouted after 72 hours.
 **Self-deploy.** Zyphron's own repo goes through the same pipeline. The agent
 is the keeper of the blue-green switch of `zyphron server`: before the switch
 the new server's `/healthz` (a database ping) and `/v1/whoami` with the agent's
-token must answer 200, after it the agent's next long-poll must be answered by
-the new server, all within 60 s; otherwise it switches back and emails the
-owner itself. Migrations are expand-only (a test refuses the rest).
+token must answer 200 within 60 s of its container's start, after it the agent's
+next long-poll must be answered by the new server within another 60 s; otherwise
+it switches back and emails the owner itself. Migrations are expand-only (a test refuses the rest).
 
 **Outside-in.** `zyphron watch`, on a machine elsewhere, probes every routed
 URL each minute and sends heartbeats with a watch token (good for nothing
