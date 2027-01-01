@@ -36,7 +36,8 @@ func (d *Docker) Outages(ctx context.Context) <-chan time.Time {
 				select {
 				case <-ctx.Done():
 					return
-				case <-res.Err:
+				case err := <-res.Err:
+					_ = err // whatever it was, the connection is gone
 					open = false
 				case <-res.Messages:
 				}
