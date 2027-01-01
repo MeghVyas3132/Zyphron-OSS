@@ -38,6 +38,7 @@ type wildcarder interface{ SetWildcard(w *proxy.Wildcard) }
 
 // Config configures the agent loop. Zero durations take the defaults.
 type Config struct {
+	Headroom  func() int // host memory free for raises, in MB (nil: as the host says)
 	ServerURL string
 	Token     string // agent token; if empty it is read from TokenFile on every request
 	TokenFile string // may not exist yet: until it does, only system components are enforced
@@ -491,12 +492,6 @@ func Run(ctx context.Context, cfg Config) error {
 	defer hostTick.Stop()
 	certCheck := time.NewTimer(time.Minute)
 	defer certCheck.Stop()
-	var kills <-chan runtime.OOMKill // nil (never ready) without a source
-	if src, ok := cfg.Runtime.(interface {
-		OOMKills(context.Context) <-chan runtime.OOMKill
-	}); ok {
-		kills = src.OOMKills(ctx)
-	}
 	// `docker compose up` replaces an adopted container by one that is not on
 	// Caddy's network: its visitors must not wait for the next pass.
 	var starts <-chan runtime.Started
@@ -505,7 +500,10 @@ func Run(ctx context.Context, cfg Config) error {
 	}); ok {
 		starts = src.Starts(ctx)
 	}
-	oom := &oomHandler{Rule: resources.NewOOMRule(), Headroom: hostHeadroomMB,
+	if cfg.Headroom == nil {
+		cfg.Headroom = hostHeadroomMB
+	}
+	oom := &oomHandler{Rule: resources.NewOOMRule(), Headroom: cfg.Headroom,
 		Raise: func(ctx context.Context, service string, mb int, why string) error {
 			c, ok := client()
 			if !ok {
@@ -562,6 +560,26 @@ func Run(ctx context.Context, cfg Config) error {
 	if have {
 		p := current
 		running.Store(&p)
+	}
+	// Off this loop: the server is asked for more memory, and while it hangs
+	// nothing else would be started again.
+	if src, ok := cfg.Runtime.(interface {
+		OOMKills(context.Context) <-chan runtime.OOMKill
+	}); ok {
+		killsDone := make(chan struct{})
+		defer func() { <-killsDone }()
+		go func() {
+			defer close(killsDone)
+			for k := range src.OOMKills(ctx) {
+				log.Warn("OOM kill", "service", k.Service)
+				if cfg.Usage != nil {
+					cfg.Usage.Killed(k.ID)
+				}
+				if p := running.Load(); p != nil {
+					_ = out.put(oom.Kill(ctx, *p, k.Service, k.At))
+				}
+			}
+		}()
 	}
 	if dr := cfg.Drills; dr != nil {
 		dr.RT, dr.Probe, dr.Stats, dr.Log, dr.Plan, dr.Busy = cfg.Runtime, cfg.Probe, stats, log, running.Load, busyWith
@@ -720,18 +738,6 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 			if slices.ContainsFunc(current.Adopted, func(a plan.Adopted) bool { return isAdopted(a, st) }) {
 				followAdopted()
-			}
-		case k, ok := <-kills:
-			if !ok {
-				kills = nil
-				continue
-			}
-			log.Warn("OOM kill", "service", k.Service)
-			if cfg.Usage != nil {
-				cfg.Usage.Killed(k.ID)
-			}
-			if have {
-				_ = out.put(oom.Kill(ctx, current, k.Service, k.At))
 			}
 		}
 	}

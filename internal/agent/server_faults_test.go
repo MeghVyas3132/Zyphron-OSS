@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -106,4 +107,80 @@ func TestProxyRetriedUntilApplied(t *testing.T) {
 	px := &failingProxy{n: 3}
 	runAgent(t, cfg(t, srv.URL, runtime.NewFake(), px))
 	waitUntil(t, "routes applied after failures", px.applied)
+}
+
+// killed reports OOM kills of a service as Docker would.
+type killed struct {
+	*runtime.Fake
+	kills chan runtime.OOMKill
+}
+
+func (k killed) OOMKills(ctx context.Context) <-chan runtime.OOMKill {
+	out := make(chan runtime.OOMKill)
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case o := <-k.kills:
+				select {
+				case out <- o:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return out
+}
+
+// The server is asked for more memory for an app that keeps being killed. While
+// it hangs, what ends meanwhile is started again all the same.
+func TestAHangingServerDoesNotHoldUpRepairs(t *testing.T) {
+	asked := make(chan struct{}, 1)
+	p := validPlan(5)
+	p.Services = []plan.Service{{Project: "shop", Name: "api", Port: 8080, Stable: &plan.Version{ReleaseID: "r1",
+		Container: plan.Container{Image: "api:1", MemoryMB: 64}}}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/agent/plan":
+			_ = json.NewEncoder(w).Encode(p)
+			time.Sleep(10 * time.Millisecond)
+		case "/v1/agent/resources":
+			_, _ = io.Copy(io.Discard, r.Body)
+			select {
+			case asked <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	rt := killed{runtime.NewFake(), make(chan runtime.OOMKill)}
+	c := cfg(t, srv.URL, rt, &recordingProxy{})
+	c.Headroom = func() int { return 4096 }
+	runAgent(t, c)
+	waitUntil(t, "the plan applied", func() bool { return imageOf(t, rt.Fake, "web") != "" })
+	for range 3 {
+		rt.kills <- runtime.OOMKill{Service: "shop-api", At: time.Now()}
+	}
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server was not asked for memory")
+	}
+	obs, _ := rt.List(context.Background())
+	for _, o := range obs {
+		if o.Labels[LabelService] == "web" {
+			_ = rt.Remove(context.Background(), o.ID)
+		}
+	}
+	began := time.Now() // the request gives up after ten seconds
+	waitUntil(t, "web started again", func() bool { return imageOf(t, rt.Fake, "web") != "" })
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatalf("web was started again only after %s", took)
+	}
 }
