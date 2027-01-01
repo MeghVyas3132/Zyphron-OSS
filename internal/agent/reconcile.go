@@ -279,6 +279,9 @@ func (r *Reconciler) reconcileOne(ctx context.Context, c plan.Container, hash st
 		}
 	}
 	if match != nil {
+		if err := runtime.Rejoin(ctx, r.rt, *match, c); err != nil {
+			return "", nil, err
+		}
 		if len(others) == 0 {
 			return "", nil, nil
 		}
