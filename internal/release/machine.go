@@ -387,6 +387,9 @@ func (p *pass) ensureRange(v plan.Version, from, to int) error {
 				o.Running = true
 				p.have[c.Name] = o
 			}
+			if err := runtime.Rejoin(p.ctx, p.m.RT, o, c); err != nil {
+				errs = append(errs, err)
+			}
 			continue
 		}
 		if have, err := p.m.RT.HasImage(p.ctx, c.Image); err != nil || !have {

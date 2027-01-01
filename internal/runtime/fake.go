@@ -352,7 +352,7 @@ func (f *Fake) Inspect(_ context.Context, ref string) (Inspected, error) {
 }
 
 // Connect implements Adopter and Networker.
-func (f *Fake) Connect(_ context.Context, network, id string) error {
+func (f *Fake) Connect(_ context.Context, network, id string, _ ...string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	o, ok := f.containers[id]

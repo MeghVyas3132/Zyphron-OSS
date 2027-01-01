@@ -69,7 +69,7 @@ type ImageDefaults struct {
 // never restart: look at them, connect them, change their limits live.
 type Adopter interface {
 	Inspect(ctx context.Context, ref string) (Inspected, error)
-	Connect(ctx context.Context, network, id string) error
+	Connect(ctx context.Context, network, id string, aliases ...string) error
 	Update(ctx context.Context, id string, memoryMB int, cpus float64, restart string) error
 }
 
@@ -239,7 +239,7 @@ func (d *Docker) MemoryMB(ctx context.Context, id string) (int, error) {
 // Connect attaches container id to network; already attached is not an error.
 // The container's default route and published ports stay where they are: were
 // they to move to the new network, its open connections would break.
-func (d *Docker) Connect(ctx context.Context, name, id string) error {
+func (d *Docker) Connect(ctx context.Context, name, id string, aliases ...string) error {
 	ctx, cancel := d.within(ctx, 0)
 	defer cancel()
 	in, err := d.Inspect(ctx, id)
@@ -249,9 +249,8 @@ func (d *Docker) Connect(ctx context.Context, name, id string) error {
 	if slices.Contains(in.Networks, name) {
 		return nil
 	}
-	var aliases []string // as when it is created on the network
-	if in.Labels[LabelManaged] == "true" && in.Labels[LabelRelease] == "" && in.Labels[LabelService] != "" {
-		aliases = []string{in.Labels[LabelService]}
+	if len(aliases) == 0 && in.Labels[LabelManaged] == "true" && in.Labels[LabelRelease] == "" && in.Labels[LabelService] != "" {
+		aliases = []string{in.Labels[LabelService]} // as when it is created on the network
 	}
 	if _, err := d.cli.NetworkConnect(ctx, name, client.NetworkConnectOptions{Container: id,
 		EndpointConfig: &network.EndpointSettings{GwPriority: secondaryNetwork, Aliases: aliases}}); err != nil {

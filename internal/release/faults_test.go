@@ -543,3 +543,20 @@ func TestACopyThatCannotStartIsMadeAnew(t *testing.T) {
 		t.Fatalf("touched the paused copy: %+v", o)
 	}
 }
+
+// A copy that lost its network answers nobody, and a restart does not help.
+func TestACopyOffItsNetworkIsPutBack(t *testing.T) {
+	h := newHarness(t)
+	s := svc(plan.StrategyBlueGreen, 2)
+	h.step(s)
+	obs, _ := h.rt.List(context.Background())
+	for _, o := range obs {
+		_ = h.rt.Disconnect(context.Background(), "zyphron", o.ID)
+	}
+	h.step(s)
+	for _, was := range obs {
+		if o, ok := h.rt.Get(was.ID); !ok || !slices.Contains(o.Networks, "zyphron") {
+			t.Errorf("%s: networks %v", was.Name, o.Networks)
+		}
+	}
+}

@@ -43,8 +43,9 @@ type Runtime interface {
 // Zyphron made (for Caddy, which joins every project's network).
 type Networker interface {
 	// Connect attaches container id to network without moving its default
-	// route or published ports; already attached is not an error.
-	Connect(ctx context.Context, network, id string) error
+	// route or published ports; already attached is not an error. Others on the
+	// network find it by aliases too (none: as its labels say).
+	Connect(ctx context.Context, network, id string, aliases ...string) error
 	Disconnect(ctx context.Context, network, id string) error
 	// ManagedNetworks are the networks EnsureNetwork created.
 	ManagedNetworks(ctx context.Context) ([]string, error)
