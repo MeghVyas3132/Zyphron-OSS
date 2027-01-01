@@ -255,6 +255,7 @@ func newServerCmd() *cobra.Command {
 			if err := releaser.Refresh(ctx); err != nil {
 				log.Error("publish the plan at start", "err", err)
 			}
+			go releaser.KeepPublished(ctx, 5*time.Second)
 			go domainPoller(base, d, listeners, releaser, log).Run(ctx)
 			go (&watchdog.Watchdog{Store: d, Feed: recordOrFail(d, listeners), Log: log, Open: openKinds(d)}).Run(ctx)
 			go api.RunBurn(ctx, d, recordAndNotify(d, listeners, log), log)
