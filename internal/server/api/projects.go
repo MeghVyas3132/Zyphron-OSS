@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/explain"
@@ -86,6 +87,8 @@ type publisher struct {
 	base       compile.Base
 	dns        *dnsconn.Conn
 	monitoring *MonitoringStore
+	// behind: the database has changes the agent's plan does not.
+	behind atomic.Bool
 }
 
 // ownerPart is what the owner wrote by hand: everything but the compiled
@@ -252,7 +255,10 @@ func (pb *publisher) noNewClash(ctx context.Context, edit func(*compile.Snapshot
 }
 
 // publish stores the plan for the current model as the next revision.
-func (pb *publisher) publish(ctx context.Context, owner *plan.Plan) (int64, error) {
+// When it cannot (the database restarts, its disk is full, the caller went
+// away), what was saved before it still has to reach the agent: see KeepPublished.
+func (pb *publisher) publish(ctx context.Context, owner *plan.Plan) (rev int64, err error) {
+	defer func() { pb.settle(err) }()
 	p, _, err := pb.build(ctx, owner, nil)
 	if err != nil {
 		return 0, err
@@ -261,6 +267,12 @@ func (pb *publisher) publish(ctx context.Context, owner *plan.Plan) (int64, erro
 		return 0, fmt.Errorf("%w: %v", compile.ErrInvalid, err)
 	}
 	return pb.store.PutPlan(ctx, p)
+}
+
+// settle notes whether the agent's plan is behind the database. A model that
+// makes no valid plan does not get better by trying again.
+func (pb *publisher) settle(err error) {
+	pb.behind.Store(err != nil && !errors.Is(err, compile.ErrInvalid))
 }
 
 // findService returns the service and whether it exists.
@@ -667,11 +679,34 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 // DomainAdded says when a custom domain waits for its first check.
 func (r Releaser) DomainAdded() <-chan struct{} { return r.s.domainAdded }
 
+// KeepPublished publishes again, until ctx ends, what could not be published
+// when it was saved: a release would otherwise wait for the next change.
+func (r Releaser) KeepPublished(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if !r.s.pub.behind.Load() {
+			continue
+		}
+		if err := r.Refresh(ctx); err != nil {
+			r.s.log.Error("publish the plan again", "err", err)
+			continue
+		}
+		r.s.log.Info("published the plan that could not be published before")
+	}
+}
+
 // Refresh publishes the plan again if this server compiles another one than the
 // latest: after an update, or a change of the install's settings.
-func (r Releaser) Refresh(ctx context.Context) error {
+func (r Releaser) Refresh(ctx context.Context) (err error) {
 	r.s.pub.mu.Lock()
 	defer r.s.pub.mu.Unlock()
+	defer func() { r.s.pub.settle(err) }()
 	p, _, err := r.s.pub.build(ctx, nil, nil)
 	if err != nil {
 		return err

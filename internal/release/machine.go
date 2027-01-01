@@ -107,6 +107,7 @@ type Machine struct {
 	blind   time.Time             // since when Docker does not answer; zero while it does
 	bg      map[string]chan error // pulls and stops still running
 	memory  map[string]int        // container id -> the limit in MB it is known to have, at least
+	starts  runtime.StartFailures
 }
 
 // away is how long Docker has to be silent for a release's time to start over.
@@ -374,9 +375,12 @@ func (p *pass) ensureRange(v plan.Version, from, to int) error {
 			continue
 		}
 		if o, ok := p.have[c.Name]; ok {
+			if o.State == "paused" {
+				continue // somebody's doing, or a drill's: only they wake it
+			}
 			if !o.Running {
 				delete(p.m.bg, "stop "+o.ID) // of the last time it ran
-				if err := p.m.RT.Start(p.ctx, o.ID); err != nil {
+				if _, err := p.m.starts.Start(p.ctx, p.m.RT, o); err != nil {
 					errs = append(errs, err)
 					continue
 				}
@@ -458,7 +462,9 @@ func (p *pass) testRequests(cand metrics.Stats) string {
 		p.st.TestFails = 0
 		return ""
 	}
+	asked := false // whether the last version asked had a copy to ask
 	ask := func(release, path string) (bool, string) {
+		asked = false
 		ctx, cancel := context.WithTimeout(p.ctx, 3*time.Second)
 		defer cancel()
 		// Any copy: with a rolling release each version may lack some.
@@ -466,6 +472,7 @@ func (p *pass) testRequests(cand metrics.Stats) string {
 			if o, ok := p.have[fmt.Sprintf("%s-%s-%d", p.s.ID(), release, i)]; !ok || !o.Running {
 				continue
 			}
+			asked = true
 			code, err := p.m.Probe.Probe(ctx, fmt.Sprintf("%s-%s-%d:%d", p.s.ID(), release, i, p.s.Port), path)
 			if err != nil {
 				return false, "no answer"
@@ -489,7 +496,11 @@ func (p *pass) testRequests(cand metrics.Stats) string {
 		if p.st.TestFails++; p.st.TestFails < testFailures {
 			return ""
 		}
-		return fmt.Sprintf("%d test requests in a row to %s failed (%s), and the old version answers them", testFailures, path, got)
+		old := "the old version answers them"
+		if !asked {
+			old = "the old version is stopped, so it could not be asked"
+		}
+		return fmt.Sprintf("%d test requests in a row to %s failed (%s), and %s", testFailures, path, got, old)
 	}
 	p.st.TestFails = 0
 	return ""

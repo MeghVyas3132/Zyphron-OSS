@@ -30,6 +30,7 @@ type Fake struct {
 	failConnect map[string]bool
 	memory      map[string]int // container id -> limit in MB, of those made with Create
 	onRestart   func(image string)
+	broken      map[string]bool // containers that never start again
 	listErr     error
 	Calls       []string
 }
@@ -40,7 +41,7 @@ func NewFake() *Fake {
 		containers: map[string]*Observed{}, networks: map[string]bool{},
 		failPull: map[string]bool{}, failStart: map[string]bool{}, unhealthy: map[string]bool{},
 		crashAfter: map[string]int{}, images: map[string]bool{}, blockPull: map[string]chan struct{}{},
-		memory: map[string]int{},
+		memory: map[string]int{}, broken: map[string]bool{},
 	}
 }
 
@@ -49,6 +50,21 @@ func (f *Fake) FailPull(image string) { f.mu.Lock(); f.failPull[image] = true; f
 
 // FailStart makes starting any container created from image fail.
 func (f *Fake) FailStart(image string) { f.mu.Lock(); f.failStart[image] = true; f.mu.Unlock() }
+
+// RecoverStart undoes FailStart.
+func (f *Fake) RecoverStart(image string) { f.mu.Lock(); delete(f.failStart, image); f.mu.Unlock() }
+
+// BreakContainer makes every later start of this one container fail.
+func (f *Fake) BreakContainer(id string) { f.mu.Lock(); f.broken[id] = true; f.mu.Unlock() }
+
+// Pause is docker pause: the container cannot be started, only unpaused.
+func (f *Fake) Pause(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if o, ok := f.containers[id]; ok {
+		o.Running, o.State, f.broken[id] = false, "paused", true
+	}
+}
 
 // Unhealthy makes containers created from image never report healthy.
 func (f *Fake) Unhealthy(image string) { f.mu.Lock(); f.unhealthy[image] = true; f.mu.Unlock() }
@@ -222,7 +238,7 @@ func (f *Fake) Start(_ context.Context, id string) error {
 		return fmt.Errorf("start %s: no such container", id)
 	}
 	f.Calls = append(f.Calls, "start "+id)
-	if f.failStart[o.Image] {
+	if f.failStart[o.Image] || f.broken[id] {
 		return fmt.Errorf("start %s: fake failure", id)
 	}
 	o.Running = true

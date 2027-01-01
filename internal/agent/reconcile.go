@@ -79,6 +79,7 @@ type Reconciler struct {
 	o        Options
 	now      func() time.Time
 	failures map[string]failure
+	starts   runtime.StartFailures
 }
 
 // NewReconciler returns a Reconciler; zero Options fields take DefaultOptions.
@@ -158,7 +159,7 @@ func (r *Reconciler) Pass(ctx context.Context, p plan.Plan, po PassOptions) Resu
 		}
 		action, old, err := r.reconcileOne(ctx, c, hash, byService[c.Service], po.Join[c.Service])
 		if err != nil {
-			r.recordFailure(c.Service, hash, err)
+			r.recordFailure(c, hash, err)
 			fail(c.Service, err)
 			continue
 		}
@@ -214,7 +215,8 @@ func (r *Reconciler) Pass(ctx context.Context, p plan.Plan, po PassOptions) Resu
 	return res
 }
 
-func (r *Reconciler) recordFailure(service, hash string, err error) {
+func (r *Reconciler) recordFailure(c plan.Container, hash string, err error) {
+	service := c.Service
 	f := r.failures[service]
 	if f.hash != hash {
 		f = failure{hash: hash}
@@ -222,6 +224,9 @@ func (r *Reconciler) recordFailure(service, hash string, err error) {
 	d := r.o.BackoffMin << min(f.n, 10)
 	if d > r.o.BackoffMax || d <= 0 {
 		d = r.o.BackoffMax
+	}
+	if c.System {
+		d = min(d, r.o.BackoffMin/4) // without Caddy every site is down: no long wait once the cause is gone
 	}
 	f.n++
 	f.until = r.now().Add(d)
@@ -264,12 +269,16 @@ func (r *Reconciler) reconcileOne(ctx context.Context, c plan.Container, hash st
 		return out
 	}
 
-	if match != nil {
-		if !match.Running {
-			if err := r.rt.Start(ctx, match.ID); err != nil {
-				return "", nil, err
-			}
+	if match != nil && !match.Running {
+		removed, err := r.starts.Start(ctx, r.rt, *match)
+		if err != nil && !removed {
+			return "", nil, err
 		}
+		if removed {
+			match = nil // made anew below
+		}
+	}
+	if match != nil {
 		if len(others) == 0 {
 			return "", nil, nil
 		}

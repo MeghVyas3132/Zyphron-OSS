@@ -515,3 +515,31 @@ func TestDockerAwayIsNotTheReleasesFault(t *testing.T) {
 	h.clock.Advance(s.Release.Watch.D())
 	eq(t, h.until(s, KindPromoted), map[string]int{"r2": 100})
 }
+
+// A start that failed on a full disk can leave a copy Docker never starts
+// again: it is made anew. One that somebody paused is left alone.
+func TestACopyThatCannotStartIsMadeAnew(t *testing.T) {
+	h := newHarness(t)
+	s := svc(plan.StrategyBlueGreen, 2)
+	h.step(s)
+	obs, _ := h.rt.List(context.Background())
+	broken, paused := obs[0].ID, obs[1].ID
+	h.rt.AddImage(obs[0].Image)
+	_ = h.rt.Stop(context.Background(), broken, 0)
+	h.rt.BreakContainer(broken)
+	h.rt.Pause(paused)
+	again := func() { _, _, _ = h.m.Step(context.Background(), s) }
+	again()
+	again()
+	if _, ok := h.rt.Get(broken); !ok {
+		t.Fatal("removed after a start that may have failed for a moment")
+	}
+	again() // the third failure: it goes
+	again()
+	if _, ok := h.rt.Get(broken); ok || h.running("r1") != 1 {
+		t.Fatalf("not made anew: %d run", h.running("r1"))
+	}
+	if o, ok := h.rt.Get(paused); !ok || o.Running || o.State != "paused" {
+		t.Fatalf("touched the paused copy: %+v", o)
+	}
+}

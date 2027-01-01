@@ -97,6 +97,17 @@ func (d *Docker) List(ctx context.Context) ([]Observed, error) {
 			ID: s.ID, Name: name, Image: s.Image, Labels: s.Labels,
 			Running: s.State == container.StateRunning, State: string(s.State), Status: s.Status,
 		}
+		if o.Running {
+			// When Docker cannot write a container's state (a full disk), it goes
+			// on listing it as running after it ended, until its next start.
+			in, err := d.cli.ContainerInspect(ctx, s.ID, client.ContainerInspectOptions{})
+			if cerrdefs.IsNotFound(err) {
+				continue // went away meanwhile
+			}
+			if st := in.Container.State; err == nil && st != nil && !st.Running {
+				o.Running, o.State, o.Status = false, string(st.Status), fmt.Sprintf("Exited (%d)", st.ExitCode)
+			}
+		}
 		if s.NetworkSettings != nil {
 			o.Networks = slices.Sorted(maps.Keys(s.NetworkSettings.Networks))
 		}
