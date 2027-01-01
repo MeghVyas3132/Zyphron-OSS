@@ -32,6 +32,9 @@ containers:
     image: caddy:2.11-alpine
     networks: [zyphron]
     # --resume reloads the last config the agent loaded, so a restart keeps every route.
+    # Caddy writes that file in place: a power cut or a full disk can leave half of it,
+    # which Caddy would not start from, or an empty one, which starts it without the
+    # agent's socket. Such a file is put aside, and the agent loads every route again.
     # The admin API is a Unix socket in a host directory, unreachable from app containers.
     command:
       - sh
@@ -39,6 +42,9 @@ containers:
       - >-
         mkdir -p /run/zyphron/caddy /var/log/zyphron/caddy &&
         printf '%s' '{"admin":{"listen":"unix//run/zyphron/caddy/admin.sock"}}' > /tmp/boot.json &&
+        saved=/config/caddy/autosave.json &&
+        if [ -e $saved ] && ! { grep -q /run/zyphron/caddy/admin.sock $saved && caddy validate --config $saved >/dev/null 2>&1; };
+        then echo "the saved configuration is damaged; starting without it" >&2; mv $saved $saved.bad; fi;
         exec caddy run --resume --config /tmp/boot.json
     volumes:
       - {source: /run/zyphron/caddy, target: /run/zyphron/caddy}
