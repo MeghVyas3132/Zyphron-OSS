@@ -96,6 +96,9 @@ was considered and why. Newest last. Each one can be revisited with a new entry.
   Zyphron. Rejected by the maintainer: no downtime for the paying app.
 - **Why it's a feature:** "import a running server without restarting anything"
   is something Coolify and Dokploy don't offer.
+- **A crash of Docker (2027-01-02):** Docker ends the containers that outlived it and leaves those
+  with the policy `unless-stopped` down. Zyphron starts those again, adopted ones too. What somebody
+  stopped before the crash stays stopped. A container that runs is still never restarted.
 
 ## D14. Phase 1 staging behind the existing edge (2026-12-04)
 - **Decided:** with no second server available, Zyphron's own hostnames are

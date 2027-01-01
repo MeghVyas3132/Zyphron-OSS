@@ -33,6 +33,7 @@ type Inspected struct {
 	Running  bool
 	Health   string // healthy, unhealthy, starting, or "" without a check
 	Started  time.Time
+	Finished time.Time // when it last ended; zero: never
 	// Command and Entrypoint are the container's own; Exposed its exposed
 	// ports ("8080/tcp", sorted). For a Compose import.
 	Command    []string
@@ -156,6 +157,7 @@ func (d *Docker) Inspect(ctx context.Context, ref string) (Inspected, error) {
 			in.Health = string(st.Health.Status)
 		}
 		in.Started, _ = time.Parse(time.RFC3339Nano, st.StartedAt)
+		in.Finished, _ = time.Parse(time.RFC3339Nano, st.FinishedAt)
 	}
 	return in, nil
 }
