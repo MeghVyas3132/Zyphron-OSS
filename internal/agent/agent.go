@@ -530,6 +530,14 @@ func Run(ctx context.Context, cfg Config) error {
 		return ""
 	}
 	out := &outbox{queue: queue.Put, log: log}
+	if src, ok := cfg.Runtime.(outageSource); ok {
+		go func() {
+			rv := &reviver{rt: src, log: log}
+			for since := range src.Outages(ctx) {
+				_ = out.put(emailNow(ctx, rv.revive(ctx, since), cfg.Mail, urgent))
+			}
+		}()
+	}
 	var crons *cronRunner
 	if cfg.Jobs != nil {
 		crons = newCronRunner(cfg.Jobs, out.put, time.Now())

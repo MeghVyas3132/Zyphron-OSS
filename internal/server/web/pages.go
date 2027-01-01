@@ -175,7 +175,7 @@ var kindNames = map[string]string{
 	"incident.service_down": "Not answering", "incident.copy_down": "A copy is broken", "incident.errors_high": "Too many server errors",
 	"incident.docker_down": "Docker unreachable", "incident.edge_down": "No app reachable", "incident.server_off": "Server was off", "incident.component_down": "Part of Zyphron down",
 	"care.restarted": "Copy restarted", "care.gave_up": "Restarts did not help", "care.cleaned": "Old images removed",
-	"host.disk_filling": "Disk filling up", "host.inodes_low": "Room for files low", "host.reboot_needed": "Restart needed",
+	"host.docker_crashed": "Docker crashed", "host.disk_filling": "Disk filling up", "host.inodes_low": "Room for files low", "host.reboot_needed": "Restart needed",
 	"host.unit_failed": "System unit failed", "host.clock_unsynced": "Clock not synchronised", "host.security_updates": "Security updates waiting",
 	"service.deleted": "Service deleted", ops.KindReport: "Weekly report",
 	ops.KindScaleUp: "More copies", ops.KindScaleDown: "Fewer copies", ops.KindOverloaded: "Out of CPU",
