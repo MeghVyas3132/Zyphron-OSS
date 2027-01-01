@@ -397,3 +397,35 @@ func TestRestoreKeepsOwnersAndPrivileges(t *testing.T) {
 		}
 	}
 }
+
+// A clock that was ahead for a while leaves a backup dated in the future.
+// Retention must not take it for the day's latest and remove the new ones.
+func TestABackupDatedAheadDoesNotCostTheNewOnes(t *testing.T) {
+	e := setup(t, "right")
+	if err := Init(e.ctx, e.d, e.target); err != nil {
+		t.Fatal(err)
+	}
+	src := Sources{PostgresContainer: e.pg, DBName: "zyphron", DBUser: "zyphron"}
+	keep := Keep{Daily: 1}
+	old, err := Run(e.ctx, e.d, e.target, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Minute).UTC().Format("2006-01-02 15:04:05")
+	if _, err := restic(e.ctx, e.d, e.target, nil, "rewrite", "--forget", "--new-time", at, old); err != nil {
+		t.Fatal(err)
+	}
+	id, err := Run(e.ctx, e.d, e.target, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Forget(e.ctx, e.d, e.target, src, keep); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := pick(e.ctx, e.d, e.target, TagDatabase, ""); err != nil || got != id {
+		t.Fatalf("the latest is %.8s, want the new one %.8s: %v", got, id, err)
+	}
+	if snaps, err := Snapshots(e.ctx, e.d, e.target); err != nil || len(snaps) != 2 {
+		t.Fatalf("%+v %v", snaps, err)
+	}
+}

@@ -157,8 +157,41 @@ func Forget(ctx context.Context, d runtime.Execer, t Target, src Sources, keep K
 	if _, err := restic(ctx, d, t, nil, "unlock"); err != nil {
 		return err
 	}
+	if err := markAhead(ctx, d, t); err != nil {
+		return err
+	}
 	_, err := restic(ctx, d, t, nil, args...)
 	return err
+}
+
+// markAhead tags the snapshots dated later than now, and untags those whose time
+// has come. Retention keeps the latest of each day and counts by tags: among the
+// others, one dated ahead would have every new backup removed as soon as it is made.
+func markAhead(ctx context.Context, d runtime.Execer, t Target) error {
+	snaps, err := Snapshots(ctx, d, t)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	var add, remove []string
+	for _, s := range snaps {
+		ours := slices.ContainsFunc(s.Tags, func(t string) bool { return strings.HasPrefix(t, TagDatabase) || strings.HasPrefix(t, TagFiles) })
+		switch marked := slices.Contains(s.Tags, tagAhead); {
+		case ours && !marked && s.ahead(now):
+			add = append(add, s.ID)
+		case marked && !s.ahead(now):
+			remove = append(remove, s.ID)
+		}
+	}
+	for flag, ids := range map[string][]string{"--add": add, "--remove": remove} {
+		if len(ids) == 0 {
+			continue
+		}
+		if _, err := restic(ctx, d, t, nil, append([]string{"tag", "--retry-lock", "10m", flag, tagAhead}, ids...)...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // backupFiles backs up the host paths and named volumes as one snapshot. A

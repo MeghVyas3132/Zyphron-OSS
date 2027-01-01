@@ -15,6 +15,7 @@ import (
 	"path"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/MeghVyas3132/Zyphron-OSS/internal/runtime"
 )
@@ -29,6 +30,9 @@ const (
 	// tagPartial is on files snapshots that miss what could not be read. They
 	// have their own retention, and are never the latest.
 	tagPartial = "zyphron-files-incomplete"
+	// tagAhead is on snapshots dated later than now: the clock was wrong when
+	// they were made, or is now.
+	tagAhead = "zyphron-dated-ahead"
 )
 
 const (
@@ -55,6 +59,12 @@ type Snapshot struct {
 	Tags  []string `json:"tags"`
 	Paths []string `json:"paths"`
 	Host  string   `json:"hostname"`
+}
+
+// ahead reports whether s is dated later than now.
+func (s Snapshot) ahead(now time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, s.Time)
+	return err == nil && at.After(now)
 }
 
 func (t Target) job(args ...string) runtime.Job {
