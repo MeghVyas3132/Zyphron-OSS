@@ -156,10 +156,18 @@ func pick(ctx context.Context, d runtime.Execer, t Target, tag, id string) (stri
 	if err != nil {
 		return "", err
 	}
+	ahead := "" // dated later than now: the latest only if there is no other
 	for _, s := range slices.Backward(snaps) {
-		if slices.Contains(s.Tags, tag) && strings.HasPrefix(s.ID, id) {
+		if !slices.Contains(s.Tags, tag) || !strings.HasPrefix(s.ID, id) {
+			continue
+		}
+		if id != "" || !s.ahead(time.Now()) {
 			return s.ID, nil
 		}
+		ahead = cmp.Or(ahead, s.ID)
+	}
+	if ahead != "" {
+		return ahead, nil
 	}
 	if id == "" {
 		return "", fmt.Errorf("the repository has no snapshot tagged %s", tag)
