@@ -790,7 +790,8 @@ The agent backs up on the schedule, also while Zyphron's server is down, and
 reads changes to the file within a minute. A backup missed while the machine
 was off runs when it is back. Old snapshots are removed after each backup.
 A failure is emailed at once, retried every hour, emailed again each day it
-lasts, and once more when it passes. Each source is backed up whatever happens
+lasts, and once more when it passes. Storage that stays silent for five minutes
+ends the backup, and is reported. Otherwise each source is backed up whatever happens
 to the others, and a path or volume that does not exist is a failure, not an
 empty backup: the others are backed up, and the message names it. When a file
 cannot be read, the backup of the files is marked `zyphron-files-incomplete`: it

@@ -81,19 +81,40 @@ func Run(ctx context.Context, d runtime.Execer, t Target, src Sources) (string, 
 	}
 	// Every source is attempted, whatever happened to the others; the failures
 	// are reported together. An app's data matters no less than Zyphron's.
-	var errs []error
-	id, err := backupDatabase(ctx, d, t, zyphronSource(src))
-	if err != nil {
-		errs = append(errs, fmt.Errorf("database zyphron: %w", err))
-	}
-	for _, db := range src.Databases {
-		if _, err := backupDatabase(ctx, d, t, db.source()); err != nil {
-			errs = append(errs, fmt.Errorf("database %s: %w", db.Name, err))
+	var id string
+	steps := []func() error{func() (err error) {
+		if id, err = backupDatabase(ctx, d, t, zyphronSource(src)); err != nil {
+			return fmt.Errorf("database zyphron: %w", err)
 		}
+		return nil
+	}}
+	for _, db := range src.Databases {
+		steps = append(steps, func() error {
+			if _, err := backupDatabase(ctx, d, t, db.source()); err != nil {
+				return fmt.Errorf("database %s: %w", db.Name, err)
+			}
+			return nil
+		})
 	}
 	if len(src.Paths)+len(src.Volumes) > 0 {
-		if err := backupFiles(ctx, d, t, src); err != nil {
-			errs = append(errs, fmt.Errorf("files: %w", err))
+		steps = append(steps, func() error {
+			if err := backupFiles(ctx, d, t, src); err != nil {
+				return fmt.Errorf("files: %w", err)
+			}
+			return nil
+		})
+	}
+	var errs []error
+	ask := true // before the first, and whenever one failed
+	for _, step := range steps {
+		if ask {
+			if err := answers(ctx, d, t); err != nil {
+				return id, errors.Join(append(errs, err)...)
+			}
+		}
+		err := step()
+		if ask = err != nil; ask {
+			errs = append(errs, err)
 		}
 	}
 	return id, errors.Join(errs...)
@@ -102,6 +123,9 @@ func Run(ctx context.Context, d runtime.Execer, t Target, src Sources) (string, 
 // RunAll is a scheduled backup: every source, then the retention.
 func RunAll(ctx context.Context, d runtime.Execer, c Config) (string, error) {
 	id, err := Run(ctx, d, c.Target, c.Sources)
+	if errors.Is(err, errNoAnswer) {
+		return id, err
+	}
 	if ferr := Forget(ctx, d, c.Target, c.Sources, c.Keep); ferr != nil {
 		err = errors.Join(err, fmt.Errorf("retention: %w", ferr))
 	}
@@ -394,6 +418,12 @@ func srcPaths(ps []string) []string {
 // same for each further database (checking it has tables). Every database is
 // tested; the failures are reported together.
 func RestoreTest(ctx context.Context, d runtime.Execer, t Target, dbs []Database) error {
+	if err := ensureImage(ctx, d, ResticImage); err != nil {
+		return err
+	}
+	if err := answers(ctx, d, t); err != nil {
+		return err
+	}
 	snaps, err := Snapshots(ctx, d, t)
 	if err != nil {
 		return err
