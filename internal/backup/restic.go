@@ -113,6 +113,26 @@ func restic(ctx context.Context, d runtime.Execer, t Target, stdin io.Reader, ar
 	return out.Bytes(), nil
 }
 
+// answerTimeout is how long storage may stay silent. Storage that works answers
+// in seconds, and a router that restarts is back within minutes.
+const answerTimeout = 5 * time.Minute
+
+var errNoAnswer = errors.New("the backup storage does not answer")
+
+// answers asks the storage for the repository's settings. restic tries each
+// command again for a quarter of an hour: without asking first, a backup of many
+// sources to silent storage would take hours to fail. Only silence is an error
+// here; anything else that is wrong, the command that follows says itself.
+func answers(ctx context.Context, d runtime.Execer, t Target) error {
+	actx, cancel := context.WithTimeout(ctx, answerTimeout)
+	defer cancel()
+	_, err := restic(actx, d, t, nil, "cat", "config", "--no-lock")
+	if err == nil || ctx.Err() != nil || !errors.Is(actx.Err(), context.DeadlineExceeded) {
+		return ctx.Err()
+	}
+	return fmt.Errorf("%w: %w", errNoAnswer, err)
+}
+
 // Init creates the repository. It is safe to call on an existing repository.
 func Init(ctx context.Context, d runtime.Execer, t Target) error {
 	if err := ensureImage(ctx, d, ResticImage); err != nil {
